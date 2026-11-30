@@ -2469,8 +2469,17 @@ namespace TABCoopMod.Determinism
         private static long _asyncWaitStartTs;
         private static double _diagAsyncWaitMs;
         private static double _diagWorkerLogicMs;
+        internal enum DeferredPostQueueKind : byte
+        {
+            FinishFrame = 0,
+            SafeLogicAndDrawing = 1,
+            StartFrame = 2
+        }
+
         private static readonly object _deferredAsyncLock = new object();
-        private static readonly List<Action> _deferredAsyncPostMethods = new List<Action>();
+        private static readonly List<Action> _deferredAsyncFinishFrame = new List<Action>();
+        private static readonly List<Action> _deferredAsyncSafeLogic = new List<Action>();
+        private static readonly List<Action> _deferredAsyncStartFrame = new List<Action>();
 
         // Persistent high-priority dedicated worker thread executing sequential deterministic logic
         // + UpdatePhysics control plane so Core 1 never competes with shared ThreadPool tasks.
@@ -2651,7 +2660,7 @@ namespace TABCoopMod.Determinism
             _diagWorkerLogicMs = 0.0;
             Volatile.Write(ref _lastAsyncWorkerWorkTicks, 0L);
             ResetPerfRingBuffer();
-            lock (_deferredAsyncLock) { _deferredAsyncPostMethods.Clear(); }
+            ClearDeferredAsyncPostMethods();
             LockstepClock._physPullWorkerCount = 0;
             LockstepClock._physPullLevel = null;
             CMovableSpriteProgressSyncPatch.ResetCache();
@@ -2659,10 +2668,34 @@ namespace TABCoopMod.Determinism
             LockstepClock.InvalidateAllStage4Caches();
         }
 
-        internal static void EnqueueDeferredAsyncPostMethod(Action action)
+        private static void ClearDeferredAsyncPostMethods()
+        {
+            lock (_deferredAsyncLock)
+            {
+                _deferredAsyncFinishFrame.Clear();
+                _deferredAsyncSafeLogic.Clear();
+                _deferredAsyncStartFrame.Clear();
+            }
+        }
+
+        internal static void EnqueueDeferredAsyncPostMethod(DeferredPostQueueKind kind, Action action)
         {
             if (action == null) return;
-            lock (_deferredAsyncLock) { _deferredAsyncPostMethods.Add(action); }
+            lock (_deferredAsyncLock)
+            {
+                switch (kind)
+                {
+                    case DeferredPostQueueKind.FinishFrame:
+                        _deferredAsyncFinishFrame.Add(action);
+                        break;
+                    case DeferredPostQueueKind.SafeLogicAndDrawing:
+                        _deferredAsyncSafeLogic.Add(action);
+                        break;
+                    default:
+                        _deferredAsyncStartFrame.Add(action);
+                        break;
+                }
+            }
         }
 
         internal static void FlushPendingAsyncTick(DXGame game)
@@ -3411,11 +3444,64 @@ namespace TABCoopMod.Determinism
                 if (__instance == null || __instance.Disposing || !LockstepClock.IsDeterministicModeActive
                     || LockstepClock.LoadingLevel || DXScene.Current == null || !(DXScene.Current.RootObject is DXIsometricGridObject))
                 {
-                    lock (_deferredAsyncLock) { _deferredAsyncPostMethods.Clear(); }
+                    ClearDeferredAsyncPostMethods();
                     return;
                 }
 
                 long mainFinalizeStartTs = System.Diagnostics.Stopwatch.GetTimestamp();
+
+                // Transfer worker-queued callbacks into their respective DXPostMethodManager queues BEFORE
+                // any fallback unchained UpdatePhysics() and BEFORE ExecuteAll() drains them:
+                // 1) Pre-tick FlushDueTurnCommands callbacks already sit at the head of each queue, so
+                //    command-time component attaches (e.g. Upgrade/Repair/Train b__40_1) ALWAYS execute
+                //    ahead of worker-time detaches (b__40_0), preventing FIFO inversion crashes.
+                // 2) Preserves exact OnFinishFrame -> OnSafeLogicAndDrawing -> OnStartFrame ordering so
+                //    async overlapped ticks settle identically to multi-tick sync catchup ticks.
+                List<Action> defFinish = null;
+                List<Action> defSafe = null;
+                List<Action> defStart = null;
+                lock (_deferredAsyncLock)
+                {
+                    if (_deferredAsyncFinishFrame.Count > 0)
+                    {
+                        defFinish = new List<Action>(_deferredAsyncFinishFrame);
+                        _deferredAsyncFinishFrame.Clear();
+                    }
+                    if (_deferredAsyncSafeLogic.Count > 0)
+                    {
+                        defSafe = new List<Action>(_deferredAsyncSafeLogic);
+                        _deferredAsyncSafeLogic.Clear();
+                    }
+                    if (_deferredAsyncStartFrame.Count > 0)
+                    {
+                        defStart = new List<Action>(_deferredAsyncStartFrame);
+                        _deferredAsyncStartFrame.Clear();
+                    }
+                }
+                if (defFinish != null && __instance.PostMethods_OnFinishFrame != null)
+                {
+                    for (int i = 0; i < defFinish.Count; i++)
+                    {
+                        Action act = defFinish[i];
+                        __instance.PostMethods_OnFinishFrame.Invoke(() => LockstepClock.RunInDeterministicContext(act));
+                    }
+                }
+                if (defSafe != null && __instance.PostMethods_OnSafeLogicAndDrawing != null)
+                {
+                    for (int i = 0; i < defSafe.Count; i++)
+                    {
+                        Action act = defSafe[i];
+                        __instance.PostMethods_OnSafeLogicAndDrawing.Invoke(() => LockstepClock.RunInDeterministicContext(act));
+                    }
+                }
+                if (defStart != null && __instance.PostMethods_OnStartFrame != null)
+                {
+                    for (int i = 0; i < defStart.Count; i++)
+                    {
+                        Action act = defStart[i];
+                        __instance.PostMethods_OnStartFrame.Invoke(() => LockstepClock.RunInDeterministicContext(act));
+                    }
+                }
 
                 if (!didChainedPhysics && DXGame.IsIADeterministic && _mUpdatePhysics != null)
                 {
@@ -3437,15 +3523,6 @@ namespace TABCoopMod.Determinism
                     CSpritePullIsolationPatch.RunDeterministicPullUpdates(__instance);
                 }
 
-                List<Action> deferred = null;
-                lock (_deferredAsyncLock)
-                {
-                    if (_deferredAsyncPostMethods.Count > 0)
-                    {
-                        deferred = new List<Action>(_deferredAsyncPostMethods);
-                        _deferredAsyncPostMethods.Clear();
-                    }
-                }
                 {
                     long tDrainStart = System.Diagnostics.Stopwatch.GetTimestamp();
                     bool prevRendering = __instance.RenderingFrame;
@@ -3454,11 +3531,6 @@ namespace TABCoopMod.Determinism
                     LockstepClock.InDeterministicContext = false;
                     try
                     {
-                        if (deferred != null)
-                        {
-                            for (int i = 0; i < deferred.Count; i++)
-                                LockstepClock.RunInDeterministicContext(deferred[i]);
-                        }
                         // Flush nested/queued post-methods deterministically BEFORE StateChecksum so
                         // async ticks settle at the exact same tick boundary as sync catchup ticks.
                         __instance.PostMethods_OnFinishFrame?.ExecuteAll();
@@ -6541,19 +6613,129 @@ namespace TABCoopMod.Determinism
             }
 
             // When _TaskLogic runs concurrently with RenderFrame(), defer OnStartFrame/OnFinishFrame/
-            // OnSafeLogicAndDrawing callbacks enqueued from the worker thread until WaitForGameLogic
-            // finishes so render timing can never change which tick executes a simulation callback.
+            // OnSafeLogicAndDrawing callbacks enqueued from the worker thread into their per-queue lists
+            // until WaitForGameLogic finishes so render timing can never change which tick executes a
+            // simulation callback AND pre-tick FlushDueTurnCommands callbacks preserve strict FIFO order.
             var game = DXGame.Current;
-            if (DeterministicSandboxPatches.IsAsyncTickInFlight && !onMain && game != null
-                && (object.ReferenceEquals(__instance, game.PostMethods_OnStartFrame)
-                    || object.ReferenceEquals(__instance, game.PostMethods_OnFinishFrame)
-                    || object.ReferenceEquals(__instance, game.PostMethods_OnSafeLogicAndDrawing)))
+            if (DeterministicSandboxPatches.IsAsyncTickInFlight && !onMain && game != null)
             {
-                DeterministicSandboxPatches.EnqueueDeferredAsyncPostMethod(wrapped);
-                return false;
+                if (object.ReferenceEquals(__instance, game.PostMethods_OnStartFrame))
+                {
+                    DeterministicSandboxPatches.EnqueueDeferredAsyncPostMethod(
+                        DeterministicSandboxPatches.DeferredPostQueueKind.StartFrame, wrapped);
+                    return false;
+                }
+                if (object.ReferenceEquals(__instance, game.PostMethods_OnFinishFrame))
+                {
+                    DeterministicSandboxPatches.EnqueueDeferredAsyncPostMethod(
+                        DeterministicSandboxPatches.DeferredPostQueueKind.FinishFrame, wrapped);
+                    return false;
+                }
+                if (object.ReferenceEquals(__instance, game.PostMethods_OnSafeLogicAndDrawing))
+                {
+                    DeterministicSandboxPatches.EnqueueDeferredAsyncPostMethod(
+                        DeterministicSandboxPatches.DeferredPostQueueKind.SafeLogicAndDrawing, wrapped);
+                    return false;
+                }
             }
 
             method = () => LockstepClock.RunInDeterministicContext(wrapped);
+            return true;
+        }
+    }
+
+    internal static class DXComponentDeferredAttachTracker
+    {
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DXComponent, object> _skipped =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<DXComponent, object>();
+        private static readonly object _marker = new object();
+        private static readonly object _sync = new object();
+
+        internal static void MarkSkipped(DXComponent comp)
+        {
+            if (comp == null) return;
+            lock (_sync)
+            {
+                _skipped.Remove(comp);
+                _skipped.Add(comp, _marker);
+            }
+        }
+
+        internal static void ClearSkipped(DXComponent comp)
+        {
+            if (comp == null) return;
+            lock (_sync) { _skipped.Remove(comp); }
+        }
+
+        internal static bool ConsumeSkipped(DXComponent comp)
+        {
+            if (comp == null) return false;
+            lock (_sync) { return _skipped.Remove(comp); }
+        }
+    }
+
+    /// <summary>
+    /// Guards DXComponent.&lt;set_Entity&gt;b__40_1 (queued via InvokeOnStartFrame when a component is
+    /// added to an in-scene entity) against NullReferenceException or stale _ComponentsPerType
+    /// registration when the component was already detached or its entity left the scene/disposed
+    /// before PostMethods_OnStartFrame drained.
+    /// </summary>
+    [HarmonyPatch]
+    public static class DXComponentSetEntityAttachGuardPatch
+    {
+        private static MethodBase TargetMethod() => GameBridge.MethodDXComponentSetEntityAttachLambda;
+
+        [HarmonyPrefix]
+        public static bool Prefix(DXComponent __instance)
+        {
+            if (__instance == null) return false;
+            DXEntity ent = __instance.Entity;
+            if (ent == null)
+                return false;
+
+            DXObject sceneObj = ent.SceneObject;
+            var comps = ent.Components;
+            if (ent.Disposed || sceneObj == null || sceneObj.Scene == null || comps == null || !comps.Contains(__instance))
+            {
+                DXComponentDeferredAttachTracker.MarkSkipped(__instance);
+                return false;
+            }
+
+            DXComponentDeferredAttachTracker.ClearSkipped(__instance);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Guards DXComponent.&lt;set_Entity&gt;b__40_0 (queued via InvokeOnStartFrame when a component is
+    /// removed from an in-scene entity) against unpaired OnSceneRemoved() calls or NullReferenceException
+    /// when Entity / Entity.SceneObject became null before PostMethods_OnStartFrame drained.
+    /// </summary>
+    [HarmonyPatch]
+    public static class DXComponentSetEntityDetachGuardPatch
+    {
+        private static MethodBase TargetMethod() => GameBridge.MethodDXComponentSetEntityDetachLambda;
+
+        [HarmonyPrefix]
+        public static bool Prefix(DXComponent __instance)
+        {
+            if (__instance == null) return false;
+            DXEntity ent = __instance.Entity;
+            bool stillAttached = ent != null && ent.Components != null && ent.Components.Contains(__instance);
+            if (DXComponentDeferredAttachTracker.ConsumeSkipped(__instance))
+            {
+                if (!stillAttached)
+                    GameBridge.ClearComponentEntityFieldOnly(__instance);
+                return false;
+            }
+
+            if (ent == null || ent.SceneObject == null)
+            {
+                if (!stillAttached)
+                    GameBridge.ClearComponentDetachedSafely(__instance);
+                return false;
+            }
+
             return true;
         }
     }

@@ -215,9 +215,39 @@ namespace TABCoopMod.Sync
             }
             _contextStack.Clear();
             byte rest = GetRestingPlayerId();
-            _activeLevelStateOwner = rest;
+            if (_activeLevelStateOwner >= 1 && _activeLevelStateOwner <= 3 && _activeLevelStateOwner != rest)
+                FlushActiveOwnerFromLevelState();
             LoadOwnerIntoLevelState(rest);
             RecalculateAllFactions();
+        }
+
+        /// <summary>
+        /// Ensures ZXLevelState's resting ledger matches the local player's FactionSlot whenever
+        /// ContextDepth == 0 (e.g., after LobbyRosterSync, seat-swap, reconnect, or synced level entry).
+        /// </summary>
+        public static void SyncRestingOwnerIfIdle()
+        {
+            if (!CoopSessionManager.IsMultiFactionActive || !IsInitialized || _contextStack.Count > 0)
+                return;
+            EnsureSimIdleOnMainThread();
+            if (_contextStack.Count > 0)
+                return;
+
+            byte rest = GetRestingPlayerId();
+            var restLedger = GetLedger(rest);
+            if (_activeLevelStateOwner != rest)
+            {
+                if (_activeLevelStateOwner >= 1 && _activeLevelStateOwner <= 3)
+                    FlushActiveOwnerFromLevelState();
+                LoadOwnerIntoLevelState(rest);
+                Commands.CommandExecutor.RequestCommandPanelRefresh();
+                ModLogger.Info($"[FactionContext] Synced resting ZXLevelState ledger to local P{rest}.");
+            }
+            else if (restLedger != null && !ReferenceEquals(GameBridge.GetLevelOnlyOneCommandsDict(), restLedger.OnlyOneExecutedCommands))
+            {
+                LoadOwnerIntoLevelState(rest);
+                Commands.CommandExecutor.RequestCommandPanelRefresh();
+            }
         }
 
         private static void EnsureSimIdleOnMainThread()
@@ -399,16 +429,40 @@ namespace TABCoopMod.Sync
                     enhancers.Sort(GameBridge.CompareEntitiesDeterministically);
             }
 
-            var allStructures = new List<DXEntity>(128);
-            Type tStructure = GameBridge.TypeStructure;
-            if (tStructure != null)
+            var resFood = new int[4];
+            var resWork = new int[4];
+            var resEng = new int[4];
+            var resWoodProd = new int[4];
+            var resStoneProd = new int[4];
+            var resIronProd = new int[4];
+            var resOilProd = new int[4];
+            if (!Patches.CommandInterceptor.InQueueAutoAdvance)
             {
-                foreach (var ent in game.EntitiesOfType(tStructure))
+                Type tStructure = GameBridge.TypeStructure;
+                if (tStructure != null)
                 {
-                    if (ent == null || ent.Disposed) continue;
-                    if (!GameBridge.IsPlayerEntity(ent) || !GameBridge.IsEntityAlive(ent) || GameBridge.IsBuildingInfected(ent))
-                        continue;
-                    allStructures.Add(ent);
+                    foreach (var ent in game.EntitiesOfType(tStructure))
+                    {
+                        if (ent == null || ent.Disposed || !GameBridge.HasActiveOrQueuedOrders(ent))
+                            continue;
+                        if (!GameBridge.IsPlayerEntity(ent) || !GameBridge.IsEntityAlive(ent) || GameBridge.IsBuildingInfected(ent))
+                            continue;
+                        int fr = 0, wr = 0, er = 0, wpr = 0, spr = 0, ipr = 0, opr = 0;
+                        GameBridge.AccumulateStructureActiveReservations(ent, ref fr, ref wr, ref er, ref wpr, ref spr, ref ipr, ref opr);
+                        if ((fr | wr | er | wpr | spr | ipr | opr) == 0)
+                            continue;
+                        byte sOwner = FactionOwnershipTracker.ResolveOrAssignOwner(ent);
+                        if (sOwner >= 1 && sOwner <= 3)
+                        {
+                            resFood[sOwner] += fr;
+                            resWork[sOwner] += wr;
+                            resEng[sOwner] += er;
+                            resWoodProd[sOwner] += wpr;
+                            resStoneProd[sOwner] += spr;
+                            resIronProd[sOwner] += ipr;
+                            resOilProd[sOwner] += opr;
+                        }
+                    }
                 }
             }
 
@@ -466,24 +520,13 @@ namespace TABCoopMod.Sync
                 var e = ledger.Economy;
                 if (!Patches.CommandInterceptor.InQueueAutoAdvance)
                 {
-                    int foodRes = 0, workRes = 0, engRes = 0;
-                    int woodProdRes = 0, stoneProdRes = 0, ironProdRes = 0, oilProdRes = 0;
-                    for (int i = 0; i < allStructures.Count; i++)
-                    {
-                        var st = allStructures[i];
-                        if (FactionOwnershipTracker.ResolveOrAssignOwner(st) != pid) continue;
-                        GameBridge.AccumulateStructureActiveReservations(
-                            st,
-                            ref foodRes, ref workRes, ref engRes,
-                            ref woodProdRes, ref stoneProdRes, ref ironProdRes, ref oilProdRes);
-                    }
-                    e.FoodReserved = foodRes;
-                    e.WorkersReserved = workRes;
-                    e.EnergyReserved = engRes;
-                    e.WoodProdRes = woodProdRes;
-                    e.StoneProdRes = stoneProdRes;
-                    e.IronProdRes = ironProdRes;
-                    e.OilProdRes = oilProdRes;
+                    e.FoodReserved = resFood[pid];
+                    e.WorkersReserved = resWork[pid];
+                    e.EnergyReserved = resEng[pid];
+                    e.WoodProdRes = resWoodProd[pid];
+                    e.StoneProdRes = resStoneProd[pid];
+                    e.IronProdRes = resIronProd[pid];
+                    e.OilProdRes = resOilProd[pid];
                     ledger.Economy = e;
                 }
 
@@ -1171,7 +1214,22 @@ namespace TABCoopMod.Sync
                 h = Mix(h, (uint)e.IronProdRes);
                 h = Mix(h, (uint)e.OilProdRes);
                 h = Mix(h, (uint)e.NMarkets);
-                h = Mix(h, (uint)l.OnlyOneExecutedCommands.Count);
+                ulong techSum = 0UL;
+                ulong techXor = 0UL;
+                int activeTechCount = 0;
+                foreach (var kv in l.OnlyOneExecutedCommands)
+                {
+                    if (kv.Value <= 0) continue;
+                    activeTechCount++;
+                    ulong entry = ((ulong)(uint)kv.Key * 0x9E3779B97F4A7C15UL) ^ ((ulong)(uint)kv.Value * 0xBF58476D1CE4E5B9UL);
+                    entry ^= entry >> 30;
+                    entry *= 0xBF58476D1CE4E5B9UL;
+                    techSum = unchecked(techSum + entry);
+                    techXor ^= entry;
+                }
+                h = Mix(h, (uint)activeTechCount);
+                h = Mix(h, techSum);
+                h = Mix(h, techXor);
                 h = Mix(h, (uint)l.BonusEntityTemplates.Count);
             }
             return h;

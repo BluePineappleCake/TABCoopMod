@@ -430,6 +430,12 @@ namespace TABCoopMod.Sync
         private static double _clientRxLastSampleTicks = -1.0;
         private static double _clientSmoothedRxBps;
         private static bool _clientWaitingSessionStartAfterAck;
+        private static int _lastAssembledSaveBytes;
+        private static int _lastAssembledChunks;
+        private static string _lastAssembledCheckContent = string.Empty;
+        private static int _lastAssembledSeed;
+        private static long _lastAssembledIdCounter;
+        private static double _lastAssembledAtTicks = -1.0;
 
         private const double SnapshotAckPostTransferTimeoutMs = 90000.0;
         private static int _snapshotTxTotalBytes;
@@ -1369,6 +1375,10 @@ namespace TABCoopMod.Sync
                 CommandInterceptor.LocalPlayerId = slot;
                 ModLogger.Info($"[CoopSessionManager] Local FactionSlot bound to P{slot} (TransportPlayerId={Transport.LocalPlayerId}).");
             }
+            if (IsMultiFactionActive && FactionContextManager.IsInitialized)
+            {
+                FactionContextManager.SyncRestingOwnerIfIdle();
+            }
         }
 
         private static byte AllocateFreeFactionSlotForJoiningPeer(PeerInfo peer, byte? preferredSlot = null)
@@ -1782,6 +1792,12 @@ namespace TABCoopMod.Sync
             _clientRxLastSampleTicks = -1.0;
             _clientSmoothedRxBps = 0.0;
             _clientWaitingSessionStartAfterAck = false;
+            _lastAssembledSaveBytes = 0;
+            _lastAssembledChunks = 0;
+            _lastAssembledCheckContent = string.Empty;
+            _lastAssembledSeed = 0;
+            _lastAssembledIdCounter = 0;
+            _lastAssembledAtTicks = -1.0;
             _lastSnapshotRxTicks = -1.0;
             _lastSnapshotChunkRequestTicks = -1.0;
             _firstUnheadedChunkRxTicks = -1.0;
@@ -1890,6 +1906,12 @@ namespace TABCoopMod.Sync
             _clientRxLastSampleTicks = -1.0;
             _clientSmoothedRxBps = 0.0;
             _clientWaitingSessionStartAfterAck = false;
+            _lastAssembledSaveBytes = 0;
+            _lastAssembledChunks = 0;
+            _lastAssembledCheckContent = string.Empty;
+            _lastAssembledSeed = 0;
+            _lastAssembledIdCounter = 0;
+            _lastAssembledAtTicks = -1.0;
             _lastSnapshotRxTicks = -1.0;
             _lastSnapshotChunkRequestTicks = -1.0;
             _firstUnheadedChunkRxTicks = -1.0;
@@ -3164,7 +3186,11 @@ namespace TABCoopMod.Sync
                         GameBridge.SetLevelSysCurrentCommandCenter(myCc);
                 }
                 if (FactionContextManager.IsInitialized)
+                {
+                    FactionContextManager.SyncRestingOwnerIfIdle();
                     FactionContextManager.RecalculateAllFactions();
+                }
+                Commands.CommandExecutor.RequestCommandPanelRefresh();
             }
 
             if (!isFirstEntry)
@@ -4941,6 +4967,24 @@ namespace TABCoopMod.Sync
                     string newCheckContent = r.ReadString();
                     int newRandomSeed = r.ReadInt32();
                     long newEntityIdCounter = r.ReadInt64();
+
+                    bool isDuplicateOfAssembled = _expectedChunks <= 0
+                        && _lastAssembledChunks > 0
+                        && _lastAssembledSaveBytes == newSaveBytes
+                        && _lastAssembledChunks == newExpectedChunks
+                        && _lastAssembledSeed == newRandomSeed
+                        && _lastAssembledIdCounter == newEntityIdCounter
+                        && string.Equals(_lastAssembledCheckContent, newCheckContent ?? string.Empty, StringComparison.Ordinal)
+                        && (_awaitingSnapshotLoad
+                            || !string.IsNullOrEmpty(_pendingClientSnapshotLoadPath)
+                            || _clientWaitingSessionStartAfterAck
+                            || LockstepClock.LoadingLevel
+                            || (IsInSyncedLevel && _lastAssembledAtTicks > 0.0 && DXHelper_Environment.Ticks - _lastAssembledAtTicks < 30000.0));
+                    if (isDuplicateOfAssembled)
+                    {
+                        ModLogger.Info($"[CoopSessionManager] Ignored late duplicate SnapshotBegin ({newSaveBytes:N0} bytes, {newExpectedChunks} chunks, seed={newRandomSeed}) for already-assembled snapshot.");
+                        break;
+                    }
 
                     bool isDuplicateOfActive = _expectedChunks > 0
                         && _expectedSaveBytes == newSaveBytes
@@ -8718,11 +8762,11 @@ namespace TABCoopMod.Sync
 
                 if (RoomPhase == LobbyRoomPhase.HostLoadingLevel
                     && _clientHostLoadingPhaseSinceTicks > 0.0
-                    && now - _clientHostLoadingPhaseSinceTicks >= 5000.0
-                    && (_lastSnapshotChunkRequestTicks <= 0.0 || now - _lastSnapshotChunkRequestTicks >= 4000.0))
+                    && now - _clientHostLoadingPhaseSinceTicks >= 12000.0
+                    && (_lastSnapshotChunkRequestTicks <= 0.0 || now - _lastSnapshotChunkRequestTicks >= 5000.0))
                 {
                     _lastSnapshotChunkRequestTicks = now;
-                    ModLogger.Warn("[CoopSessionManager] No SnapshotBegin received 5s+ into HostLoadingLevel; probing Host for SnapshotBegin...");
+                    ModLogger.Warn("[CoopSessionManager] No SnapshotBegin received 12s+ into HostLoadingLevel; probing Host for SnapshotBegin...");
                     Transport.SendToPeer(1, SendChannel.ReliableCommand, PacketType.SnapshotChunkRequest, w =>
                     {
                         w.Write(true);
@@ -8773,6 +8817,12 @@ namespace TABCoopMod.Sync
                 Buffer.BlockCopy(part, 0, savBytes, offset, part.Length);
                 offset += part.Length;
             }
+            _lastAssembledSaveBytes = _expectedSaveBytes > 0 ? _expectedSaveBytes : total;
+            _lastAssembledChunks = _expectedChunks;
+            _lastAssembledCheckContent = _incomingCheckContent ?? string.Empty;
+            _lastAssembledSeed = _incomingRandomSeed;
+            _lastAssembledIdCounter = _incomingEntityIdCounter;
+            _lastAssembledAtTicks = DXHelper_Environment.Ticks;
             _incomingChunks.Clear();
             _expectedChunks = 0;
             _expectedSaveBytes = 0;

@@ -483,5 +483,6 @@ namespace TABCoopMod.Core
         public const string Type_Repair                            = "ZX.Commands.Repair";
         public const string Method_CCommandable_BuildAvailableCmds = "#=zRhI5xDfzIk02";
         public const string Field_CCommandable_StaticCmdCache      = "#=zLGijJIRgCor_hMppCw==";
+        public const string Method_SystemBuilder_NotifyResearchComplete = "#=zalinkamoakzVjdmD2zQ3iqw=";
     }
 }

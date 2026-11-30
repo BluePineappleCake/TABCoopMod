@@ -371,6 +371,11 @@ namespace TABCoopMod.Commands
 
         private static volatile bool _pendingCommandPanelRefresh;
 
+        public static void RequestCommandPanelRefresh()
+        {
+            _pendingCommandPanelRefresh = true;
+        }
+
         internal static bool ConsumePendingCommandPanelRefresh()
         {
             if (!_pendingCommandPanelRefresh) return false;
@@ -535,6 +540,8 @@ namespace TABCoopMod.Commands
 
                             if (TABCoopMod.Sync.CoopSessionManager.IsMultiFactionActive && TABCoopMod.Sync.FactionContextManager.IsInitialized)
                                 GameBridge.GrantMayorRewardsToOtherFactions(netCmd.MayorId, netCmd.PlayerId);
+
+                            _pendingCommandPanelRefresh = true;
 
                             string mayorName = GameBridge.GetMayorNameById(netCmd.MayorId);
                             string mfSuffix = (TABCoopMod.Sync.CoopSessionManager.IsMultiFactionActive
