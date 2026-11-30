@@ -38,11 +38,26 @@ Copy-Item "$binDir\0Harmony.dll" "$GameDir\0Harmony.dll" -Force -ErrorAction Sil
 [System.IO.File]::WriteAllText("$GameDir\steam_appid.txt", "644930")
 
 $configPath = "$GameDir\TheyAreBillions.exe.config"
-$backupPath = "$GameDir\TheyAreBillions.exe.config.bak"
+$legacyBakPath = "$GameDir\TheyAreBillions.exe.config.bak"
+$backupDir = "$GameDir\TABCoopMod_Logs\ConfigBackup"
+$backupPath = "$backupDir\TheyAreBillions.exe.config.vanilla"
 
-if (-not (Test-Path $backupPath)) {
-    Write-Host "[3/3] Backing up original TheyAreBillions.exe.config to TheyAreBillions.exe.config.bak..."
-    Copy-Item $configPath $backupPath -Force
+if (Test-Path $legacyBakPath) {
+    New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+    if (-not (Test-Path $backupPath)) {
+        Copy-Item $legacyBakPath $backupPath -Force
+    }
+    Remove-Item $legacyBakPath -Force
+    Write-Host "[3/3] Migrated legacy TheyAreBillions.exe.config.bak out of game root to TABCoopMod_Logs\ConfigBackup\..."
+}
+
+if ((-not (Test-Path $backupPath)) -and (Test-Path $configPath)) {
+    $existingXml = [System.IO.File]::ReadAllText($configPath)
+    if ($existingXml -notmatch "ModAppDomainManager") {
+        New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+        Write-Host "[3/3] Backing up original TheyAreBillions.exe.config to TABCoopMod_Logs\ConfigBackup\..."
+        Copy-Item $configPath $backupPath -Force
+    }
 }
 
 Write-Host "[3/3] Updating TheyAreBillions.exe.config with ModAppDomainManager bootstrap..."
@@ -53,7 +68,7 @@ $configXml = @"
     <supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.6"/>
   </startup>
   <runtime>
-    <appDomainManagerAssembly value="TABCoopMod, Version=0.2.15.0, Culture=neutral, PublicKeyToken=null" />
+    <appDomainManagerAssembly value="TABCoopMod, Version=0.2.16.0, Culture=neutral, PublicKeyToken=null" />
     <appDomainManagerType value="TABCoopMod.Bootstrap.ModAppDomainManager" />
   </runtime>
 </configuration>

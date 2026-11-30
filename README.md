@@ -137,8 +137,8 @@
 ### 安装步骤
 1. 完全关闭游戏。
 2. 在 Steam 中右键《They Are Billions》→ **管理** → **浏览本地文件**，打开游戏根目录。
-3. **备份**游戏根目录中原有的 `TheyAreBillions.exe.config`（例如重命名为 `TheyAreBillions.exe.config.bak`）。
-4. 下载发行压缩包（如 `TABCoopMod-v0.2.12.zip`），将压缩包内的所有文件**直接解压到游戏根目录**，提示替换 `TheyAreBillions.exe.config` 时选择覆盖。
+3. **（可选）在游戏目录外备份**原有的 `TheyAreBillions.exe.config`（**注意：切勿在游戏根目录下保留 `.bak` / `.ori` 等后缀文件**，否则会触发游戏原版根目录文件名校验；旧版遗留的 `.config.bak` 也会在新版启动时自动迁移至 `TABCoopMod_Logs\ConfigBackup\`）。
+4. 下载发行压缩包（如 `TABCoopMod-v0.2.16.zip`），将压缩包内的所有文件**直接解压到游戏根目录**，提示替换 `TheyAreBillions.exe.config` 时选择覆盖。
 5. 通过 Steam 正常启动游戏，主菜单出现【多人合作模式】按钮即安装成功。
 
 ### 快速开黑流程
@@ -150,7 +150,7 @@
 
 ### 卸载步骤
 1. 关闭游戏，删除游戏根目录下的 `TABCoopMod.dll`、`TABCoopMod.pdb`、`0Harmony.dll`、`steam_appid.txt`、`TABCoopMod.log`、`TABCoopMod_Logs\` 目录与 `TABCoopMod_使用说明.txt`。
-2. 还原之前备份的 `TheyAreBillions.exe.config.bak`（或通过 Steam “验证游戏文件的完整性”恢复原版配置）。
+2. 用游戏目录外的原版备份（或 `TABCoopMod_Logs\ConfigBackup\TheyAreBillions.exe.config.vanilla`）覆盖还原 `TheyAreBillions.exe.config`，也可直接通过 Steam “验证游戏文件的完整性”恢复原版配置。
 
 ---
 

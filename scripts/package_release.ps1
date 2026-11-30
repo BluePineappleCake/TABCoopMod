@@ -4,7 +4,7 @@
 
 param(
     [string]$WorkspaceDir = "",
-    [string]$Version = "v0.2.15"
+    [string]$Version = "v0.2.16"
 )
 
 $ErrorActionPreference = "Stop"
@@ -38,7 +38,7 @@ Copy-Item (Join-Path $binDir "0Harmony.dll") (Join-Path $stageDir "0Harmony.dll"
 
 [System.IO.File]::WriteAllText((Join-Path $stageDir "steam_appid.txt"), "644930")
 
-$asmVersion = "0.2.15.0"
+$asmVersion = "0.2.16.0"
 if ($Version -match '(\d+)\.(\d+)\.(\d+)') {
     $asmVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0"
 }
@@ -71,8 +71,9 @@ $guideText = @"
   1. 完全关闭正在运行的《They Are Billions》游戏。
   2. 打开 Steam 客户端 -> 右键《They Are Billions》-> 管理 -> 浏览本地文件，
      打开游戏根目录（即包含 TheyAreBillions.exe 的文件夹）。
-  3. 【强烈建议先备份】将游戏根目录中原有的 TheyAreBillions.exe.config
-     复制一份命名为 TheyAreBillions.exe.config.bak（方便日后卸载还原）。
+  3. 【可选备份（注意存放位置）】如需备份原有的 TheyAreBillions.exe.config，
+     请将其复制到【游戏目录以外】的其他文件夹（例如桌面）；切勿在游戏根目录下
+     保留 .bak / .ori 等后缀的备份文件，否则会触发游戏原版目录名校验异常！
   4. 将本压缩包内的所有文件直接解压复制到游戏根目录，提示替换
      TheyAreBillions.exe.config 时选择“替换/覆盖”。
 
@@ -122,8 +123,9 @@ $guideText = @"
        TABCoopMod_Logs\ 目录（如存在）
        TABCoopMod_使用说明.txt
   3. 还原 TheyAreBillions.exe.config：
-     - 若此前备份了 TheyAreBillions.exe.config.bak，删掉当前的
-       TheyAreBillions.exe.config 并把 .bak 改回原名即可；
+     - 若此前在游戏目录外（或 TABCoopMod_Logs\ConfigBackup\ 下）留有原版备份，
+       将其复制回游戏根目录覆盖 TheyAreBillions.exe.config 即可（注意不要在
+       游戏根目录下留下 .bak 文件）；
      - 若未备份，可在 Steam 中右键游戏 -> 属性 -> 已安装文件 ->
        “验证游戏文件的完整性”自动恢复原版文件，或将 TheyAreBillions.exe.config
        内容改回以下 3 行原版内容：
