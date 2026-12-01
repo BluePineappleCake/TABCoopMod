@@ -213,6 +213,33 @@ namespace TABCoopMod.Sync
                 InitializeFromCurrentLevelState(count);
                 return;
             }
+
+            // Ensure every participating slot has a valid non-null ledger (e.g. if an older/partial save was loaded).
+            byte[] slots = FactionOwnershipTracker.GetParticipatingSlotsSorted();
+            if (slots != null && slots.Length > 0)
+            {
+                FactionLedger template = null;
+                for (byte p = 1; p <= 3; p++)
+                {
+                    if (_factions[p] != null) { template = _factions[p]; break; }
+                }
+                if (template == null)
+                {
+                    InitializeFromCurrentLevelState(slots.Length);
+                    return;
+                }
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    byte s = slots[i];
+                    if (s >= 1 && s <= 3 && _factions[s] == null)
+                    {
+                        var cloned = template.Clone();
+                        cloned.BonusEntityTemplates.Clear();
+                        _factions[s] = cloned;
+                    }
+                }
+            }
+
             _contextStack.Clear();
             byte rest = GetRestingPlayerId();
             if (_activeLevelStateOwner >= 1 && _activeLevelStateOwner <= 3 && _activeLevelStateOwner != rest)
@@ -1098,7 +1125,10 @@ namespace TABCoopMod.Sync
         public static void WriteState(BinaryWriter w)
         {
             FlushActiveOwnerFromLevelState();
-            w.Write(IsInitialized);
+            // Header byte: bit 0 = IsInitialized, bits 7..1 = context format version (v2 adds TestExtraColonists).
+            // Old saves wrote Boolean (0x00 or 0x01 => ctxVer == 0).
+            byte hdr = (byte)((IsInitialized ? 1 : 0) | (2 << 1));
+            w.Write(hdr);
             w.Write(ZeroTransferFeeActive);
             w.Write(SharedEnergyGridActive);
             w.Write(SharedEnergySupply);
@@ -1119,7 +1149,9 @@ namespace TABCoopMod.Sync
                 w.Write(e.Colonists); w.Write(e.GoldByCc); w.Write(e.TotalStock);
                 w.Write(e.WoodProd); w.Write(e.StoneProd); w.Write(e.IronProd); w.Write(e.OilProd); w.Write(e.GoldProd);
                 w.Write(e.NMarkets); w.Write(e.MaxGoldExport); w.Write(e.ArmyGold); w.Write(e.ArmyFoodPen); w.Write(e.StructGold); w.Write(e.GoldPerColonist);
-                w.Write(l.OwnEnergySupply); w.Write(l.OwnEnergyNeeded); w.Write(l.TestExtraStorage); w.Write(l.TestExtraWorkers); w.Write(l.TestExtraFood); w.Write(l.TestExtraEnergy); w.Write(l.ShowFullMap);
+                w.Write(l.OwnEnergySupply); w.Write(l.OwnEnergyNeeded);
+                w.Write(l.TestExtraStorage); w.Write(l.TestExtraWorkers); w.Write(l.TestExtraFood); w.Write(l.TestExtraEnergy); w.Write(l.TestExtraColonists);
+                w.Write(l.ShowFullMap);
 
                 w.Write(l.BonusEntityTemplates.Count);
                 foreach (var kv in l.BonusEntityTemplates.OrderBy(k => k.Key))
@@ -1136,12 +1168,17 @@ namespace TABCoopMod.Sync
 
         public static void ReadState(BinaryReader r)
         {
+            // Stage into locals first so any malformed or pre-v2 legacy save stream throws cleanly
+            // WITHOUT leaving IsInitialized=true with half-populated or zeroed _factions[] ledgers!
             Reset();
-            IsInitialized = r.ReadBoolean();
-            ZeroTransferFeeActive = r.ReadBoolean();
-            SharedEnergyGridActive = r.ReadBoolean();
-            SharedEnergySupply = r.ReadInt32();
-            SharedEnergyNeeded = r.ReadInt32();
+            byte hdr = r.ReadByte();
+            bool init = (hdr & 1) != 0;
+            int ctxVer = hdr >> 1; // 0 = legacy unversioned Boolean, 2 = current format with TestExtraColonists
+            bool zeroFee = r.ReadBoolean();
+            bool sharedEng = r.ReadBoolean();
+            int sharedSup = r.ReadInt32();
+            int sharedNeed = r.ReadInt32();
+            var staged = new FactionLedger[4];
             for (byte p = 1; p <= 3; p++)
             {
                 bool has = r.ReadBoolean();
@@ -1164,23 +1201,56 @@ namespace TABCoopMod.Sync
                 l.TestExtraWorkers = r.ReadInt32();
                 l.TestExtraFood = r.ReadInt32();
                 l.TestExtraEnergy = r.ReadInt32();
+                if (ctxVer >= 2)
+                    l.TestExtraColonists = r.ReadInt32();
                 l.ShowFullMap = r.ReadBoolean();
                 l.Economy = e;
 
                 int bc = r.ReadInt32();
+                if (bc < 0 || bc > 65536) throw new InvalidDataException($"Invalid BonusEntityTemplates count={bc}");
                 for (int i = 0; i < bc; i++) l.BonusEntityTemplates[r.ReadUInt64()] = r.ReadInt32();
                 int tc = r.ReadInt32();
+                if (tc < 0 || tc > 65536) throw new InvalidDataException($"Invalid OnlyOneExecutedCommands count={tc}");
                 for (int i = 0; i < tc; i++) l.OnlyOneExecutedCommands[r.ReadInt32()] = r.ReadInt32();
-                _factions[p] = l;
+                staged[p] = l;
             }
+
+            for (byte p = 1; p <= 3; p++)
+                _factions[p] = staged[p];
+            IsInitialized = init;
+            ZeroTransferFeeActive = zeroFee;
+            SharedEnergyGridActive = sharedEng;
+            SharedEnergySupply = sharedSup;
+            SharedEnergyNeeded = sharedNeed;
             if (IsInitialized)
             {
                 _activeLevelStateOwner = GetRestingPlayerId();
                 LoadOwnerIntoLevelState(_activeLevelStateOwner);
+                RecalculateAllFactions();
             }
         }
 
-        public static ulong ComputeEconomyHash()
+        public static void GetTotalResourceStocks(out int gold, out int wood, out int stone, out int iron, out int oil)
+        {
+            gold = 0; wood = 0; stone = 0; iron = 0; oil = 0;
+            if (!IsInitialized) return;
+            FlushActiveOwnerFromLevelState();
+            const int maxP = 3;
+            for (byte p = 1; p <= maxP; p++)
+            {
+                if (!FactionOwnershipTracker.IsSlotParticipating(p)) continue;
+                var l = _factions[p];
+                if (l == null) continue;
+                var e = l.Economy;
+                gold += e.Gold;
+                wood += e.Wood;
+                stone += e.Stone;
+                iron += e.Iron;
+                oil += e.Oil;
+            }
+        }
+
+        public static ulong ComputeEconomyHash(bool includeStock = true)
         {
             if (!IsInitialized) return 0UL;
             FlushActiveOwnerFromLevelState();
@@ -1195,11 +1265,14 @@ namespace TABCoopMod.Sync
                 if (l == null) continue;
                 var e = l.Economy;
                 h = Mix(h, p);
-                h = Mix(h, (uint)e.Gold);
-                h = Mix(h, (uint)e.Wood);
-                h = Mix(h, (uint)e.Stone);
-                h = Mix(h, (uint)e.Iron);
-                h = Mix(h, (uint)e.Oil);
+                if (includeStock)
+                {
+                    h = Mix(h, (uint)e.Gold);
+                    h = Mix(h, (uint)e.Wood);
+                    h = Mix(h, (uint)e.Stone);
+                    h = Mix(h, (uint)e.Iron);
+                    h = Mix(h, (uint)e.Oil);
+                }
                 h = Mix(h, (uint)e.FoodSupply);
                 h = Mix(h, (uint)e.FoodNeeded);
                 h = Mix(h, (uint)e.WorkersSupply);

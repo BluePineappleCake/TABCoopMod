@@ -1633,14 +1633,42 @@ namespace TABCoopMod.Patches
         [HarmonyPostfix]
         public static void Postfix(object __instance)
         {
-            if (!CoopSessionManager.IsMultiFactionActive || !WonderCrowdfundManager.IsInitialized || !(__instance is DXEntity ent))
+            if (LockstepClock.LoadingLevel || !(__instance is DXEntity ent))
                 return;
 
-            if (ent.GetType() == GameBridge.TypeCommandCenter)
+            Type entType = ent.GetType();
+            if (!CoopSessionManager.IsMultiFactionActive)
+            {
+                if (entType == GameBridge.TypeCommandCenter
+                    && LockstepClock.IsDeterministicModeActive
+                    && !GameBridge.GetLevelStateShowFullMap()
+                    && !GameBridge.IsBuildingBeingBuilt(ent)
+                    && GameBridge.GetCommandCenterTelescopeEnabled(ent)
+                    && !GameBridge.IsLoadingSaveLevel())
+                {
+                    object cBuildable = GameBridge.TypeCBuildable != null ? GameBridge.FindComponent(ent, GameBridge.TypeCBuildable) : null;
+                    bool finished = cBuildable == null || GameBridge.GetBuildableFactor(cBuildable) >= 0.999f;
+                    if (finished)
+                    {
+                        GameBridge.SetLevelStateShowFullMap(true);
+                        GameBridge.SetFogEnabled(false);
+                        GameBridge.SetShadowEnabled(false);
+                        ModLogger.Info($"[WonderSync] Archon Silent Beholder completed deterministically at Tick={DXGame.Current?.IAIterationInt ?? 0} -> ShowFullMap=true.");
+                    }
+                }
+                return;
+            }
+
+            if (!WonderCrowdfundManager.IsInitialized)
+                return;
+
+            if (entType == GameBridge.TypeCommandCenter)
             {
                 var st = WonderCrowdfundManager.GetState(FunctionalWonderType.Telescope);
                 if (st != null && st.Phase == WonderPhase.Building
-                    && GameBridge.GetCommandCenterTelescopeEnabled(ent))
+                    && !GameBridge.IsBuildingBeingBuilt(ent)
+                    && GameBridge.GetCommandCenterTelescopeEnabled(ent)
+                    && !GameBridge.IsLoadingSaveLevel())
                 {
                     object cBuildable = GameBridge.TypeCBuildable != null ? GameBridge.FindComponent(ent, GameBridge.TypeCBuildable) : null;
                     bool finished = cBuildable == null || GameBridge.GetBuildableFactor(cBuildable) >= 0.999f;
@@ -1648,10 +1676,12 @@ namespace TABCoopMod.Patches
                         WonderCrowdfundManager.HandleConstructionCompleted(FunctionalWonderType.Telescope, ent);
                 }
             }
-            else if (WonderCrowdfundManager.TryClassifyEntityType(ent.GetType(), out var fKind))
+            else if (WonderCrowdfundManager.TryClassifyEntityType(entType, out var fKind))
             {
                 var st = WonderCrowdfundManager.GetState(fKind);
-                if (st != null && st.Phase == WonderPhase.Building && !GameBridge.IsBuildingBeingBuilt(ent))
+                if (st != null && st.Phase == WonderPhase.Building
+                    && !GameBridge.IsBuildingBeingBuilt(ent)
+                    && !GameBridge.IsLoadingSaveLevel())
                 {
                     WonderCrowdfundManager.HandleConstructionCompleted(fKind, ent);
                 }
@@ -1660,8 +1690,42 @@ namespace TABCoopMod.Patches
     }
 
     /// <summary>
-    /// Prevents blocking single-player "WONDER COMPLETED" fullscreen modals from pausing all co-op peers
-    /// in Multi-Faction mode when a Wonder finishes construction.
+    /// Isolates ZXSystemBuilder.#=zIwycfxEZxdY3 (unit/building completion HUD & audio notifications,
+    /// including the throwaway `new TheGreatTelescope()` dummy entity allocated when Silent Beholder
+    /// completes on CommandCenter) inside VisualVfxContext so UI allocations never shift _syncedEntityIdCounter.
+    /// </summary>
+    [HarmonyPatch]
+    public static class Patch_SystemBuilder_NotifyEntityComplete_VfxIsolation
+    {
+        public static MethodBase TargetMethod()
+        {
+            Type tBuilderSys = GameBridge.GameAssembly?.GetType(ObfuscatedSymbols.Type_ZXSystemBuilder);
+            if (tBuilderSys == null || GameBridge.TypeZXEntity == null)
+                return null;
+            return AccessTools.Method(
+                tBuilderSys,
+                ObfuscatedSymbols.Method_SystemBuilder_NotifyEntityComplete,
+                new[] { GameBridge.TypeZXEntity });
+        }
+
+        [HarmonyPrefix]
+        public static void Prefix(out bool __state)
+        {
+            LockstepClock.EnterVisualVfxContext();
+            __state = true;
+        }
+
+        [HarmonyFinalizer]
+        public static void Finalizer(bool __state)
+        {
+            if (__state)
+                LockstepClock.ExitVisualVfxContext();
+        }
+    }
+
+    /// <summary>
+    /// Prevents blocking single-player "WONDER COMPLETED" fullscreen modals from pausing or stealing
+    /// input on co-op peers in both Multi-Faction and Archon multiplayer sessions.
     /// </summary>
     [HarmonyPatch]
     public static class Patch_LevelSystem_SuppressWonderModal
@@ -1676,19 +1740,40 @@ namespace TABCoopMod.Patches
         [HarmonyPrefix]
         public static bool Prefix(object __0)
         {
-            if (!CoopSessionManager.IsMultiFactionActive || !WonderCrowdfundManager.IsInitialized)
-                return true;
-
-            if (__0 is DXEntity ent && WonderCrowdfundManager.TryClassifyEntityType(ent.GetType(), out var fKind))
+            if (CoopSessionManager.IsMultiFactionActive && WonderCrowdfundManager.IsInitialized)
             {
-                var st = WonderCrowdfundManager.GetState(fKind);
-                if (st != null && st.Phase == WonderPhase.Building)
-                    WonderCrowdfundManager.HandleConstructionCompleted(fKind, ent);
-                string label = WonderCrowdfundManager.GetDisplayName(fKind);
-                string extra = fKind == FunctionalWonderType.Spire
-                    ? $" (+{WonderCrowdfundManager.GetScaledSpireEnergy(800)} Shared Energy Grid)"
-                    : (fKind == FunctionalWonderType.Academy ? " (Global Veteran Rank)" : " (Global Full Map)");
-                GameBridge.ShowTopBanner($"{label} Completed!{extra}", Color.LimeGreen, 4500);
+                if (__0 is DXEntity ent && WonderCrowdfundManager.TryClassifyEntityType(ent.GetType(), out var fKind))
+                {
+                    var st = WonderCrowdfundManager.GetState(fKind);
+                    if (st != null && st.Phase == WonderPhase.Building)
+                        WonderCrowdfundManager.HandleConstructionCompleted(fKind, ent);
+                    string label = WonderCrowdfundManager.GetDisplayName(fKind);
+                    string extra = fKind == FunctionalWonderType.Spire
+                        ? $" (+{WonderCrowdfundManager.GetScaledSpireEnergy(800)} Shared Energy Grid)"
+                        : (fKind == FunctionalWonderType.Academy ? " (Global Veteran Rank)" : " (Global Full Map)");
+                    GameBridge.ShowTopBanner($"{label} Completed!{extra}", Color.LimeGreen, 4500);
+                    return false;
+                }
+                return true;
+            }
+
+            if (CoopSessionManager.IsSessionActive && __0 is DXEntity wonderEnt)
+            {
+                if (WonderCrowdfundManager.TryClassifyEntityType(wonderEnt.GetType(), out var aKind))
+                {
+                    if (aKind == FunctionalWonderType.Telescope)
+                    {
+                        GameBridge.SetLevelStateShowFullMap(true);
+                        GameBridge.SetFogEnabled(false);
+                        GameBridge.SetShadowEnabled(false);
+                    }
+                    string label = WonderCrowdfundManager.GetDisplayName(aKind);
+                    GameBridge.ShowTopBanner($"{label} Completed!", Color.LimeGreen, 4000);
+                }
+                else
+                {
+                    GameBridge.ShowTopBanner($"{wonderEnt.GetType().Name} Completed!", Color.LimeGreen, 4000);
+                }
                 return false;
             }
             return true;
@@ -2089,6 +2174,64 @@ namespace TABCoopMod.Patches
             return anyChanged;
         }
 
+        private static readonly Dictionary<Type, int> _unitEnergyNeedCache = new Dictionary<Type, int>(32);
+        private static int _anyHumanNeedsEnergyState; // 0 = unknown, 1 = none, 2 = yes
+
+        private static int GetCachedUnitEnergyNeed(DXEntity unit)
+        {
+            Type ut = unit.GetType();
+            if (_unitEnergyNeedCache.TryGetValue(ut, out int cached))
+                return cached;
+            object udp = GameBridge.GetEntityDefaultParamsBoxed(unit);
+            int eng = 0;
+            if (udp != null)
+            {
+                GameBridge.ReadDefaultParamsStats(udp, out _, out _, out _, out _, out _, out _, out _,
+                    out _, out _, out eng, out _, out _, out _, out _, out _, out _, out _, out _, out _);
+            }
+            _unitEnergyNeedCache[ut] = eng;
+            return eng;
+        }
+
+        private static bool AnyHumanTemplateNeedsEnergy()
+        {
+            int st = _anyHumanNeedsEnergyState;
+            if (st != 0) return st == 2;
+            Type tHuman = GameBridge.TypeHuman;
+            var proj = DXProject.Current;
+            if (tHuman == null || proj?.EntityTemplates == null)
+                return false;
+            bool any = false;
+            foreach (var kv in proj.EntityTemplates)
+            {
+                var tplEnt = kv.Value?.Entity;
+                if (tplEnt == null || !tHuman.IsInstanceOfType(tplEnt)) continue;
+                if (GetCachedUnitEnergyNeed(tplEnt) > 0)
+                {
+                    any = true;
+                    break;
+                }
+            }
+            _anyHumanNeedsEnergyState = any ? 2 : 1;
+            return any;
+        }
+
+        public static void RefreshNow()
+        {
+            if (!LockstepClock.IsDeterministicModeActive || LockstepClock.LoadingLevel)
+                return;
+            bool prevSim = LockstepClock.InDeterministicContext;
+            LockstepClock.InDeterministicContext = true;
+            try
+            {
+                Prefix();
+            }
+            finally
+            {
+                LockstepClock.InDeterministicContext = prevSim;
+            }
+        }
+
         [HarmonyPrefix]
         public static bool Prefix()
         {
@@ -2188,6 +2331,40 @@ namespace TABCoopMod.Patches
                             byOwner[bOwner].Add((b, engNeed, skip));
                             if (!FactionOwnershipTracker.IsExiled(bOwner))
                                 sharedGroup.Add((b, engNeed, skip));
+                        }
+                    }
+
+                    // Match FactionContextManager.RecalculateAllFactions() by including unit & DefensiveMachine
+                    // energy upkeep (e.g. Executor 10 energy, GreatBallista 2 energy, Wasp 1 energy).
+                    // Vanilla Human units all have EnergyNeeded==0, so skip scanning hundreds of Human units in O(1).
+                    Type tHuman = GameBridge.TypeHuman;
+                    if (tHuman != null && AnyHumanTemplateNeedsEnergy())
+                    {
+                        foreach (var u in game.EntitiesOfType(tHuman))
+                        {
+                            if (u == null || u.Disposed || !GameBridge.IsPlayerEntity(u) || !GameBridge.IsEntityAlive(u))
+                                continue;
+                            int uEngNeed = GetCachedUnitEnergyNeed(u);
+                            if (uEngNeed <= 0) continue;
+                            byte uOwner = FactionOwnershipTracker.ResolveOrAssignOwner(u);
+                            if (uOwner >= 1 && uOwner <= 3)
+                                neededByOwner[uOwner] += uEngNeed;
+                        }
+                    }
+                    Type tDefMachine = GameBridge.TypeDefensiveMachine;
+                    if (tDefMachine != null)
+                    {
+                        foreach (var dm in game.EntitiesOfType(tDefMachine))
+                        {
+                            if (dm == null || dm.Disposed || !GameBridge.IsPlayerEntity(dm) || !GameBridge.IsEntityAlive(dm))
+                                continue;
+                            if (tHuman != null && tHuman.IsInstanceOfType(dm))
+                                continue;
+                            int uEngNeed = GetCachedUnitEnergyNeed(dm);
+                            if (uEngNeed <= 0) continue;
+                            byte uOwner = FactionOwnershipTracker.ResolveOrAssignOwner(dm);
+                            if (uOwner >= 1 && uOwner <= 3)
+                                neededByOwner[uOwner] += uEngNeed;
                         }
                     }
 

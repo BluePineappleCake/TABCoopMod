@@ -1350,8 +1350,24 @@ namespace TABCoopMod.Sync
 
                     if (ver >= 2 && r.BaseStream.Position < r.BaseStream.Length)
                     {
-                        FactionContextManager.ReadState(r);
-                        WonderCrowdfundManager.ReadState(r);
+                        try
+                        {
+                            FactionContextManager.ReadState(r);
+                            WonderCrowdfundManager.ReadState(r);
+                        }
+                        catch (Exception innerEx)
+                        {
+                            // Older pre-v0.2.16 Multi-Faction saves had fewer fields in FactionContextManager;
+                            // preserve the restored EntityOwnerMap above and rebuild clean symmetric ledgers!
+                            ModLogger.Warn($"[FactionOwnership] Legacy FactionContext stream in v{ver} save ({innerEx.Message}); rebuilding ledgers from live level.");
+                            FactionContextManager.Reset();
+                            if (mode == CoopGameMode.MultiFaction && initialized)
+                            {
+                                FactionContextManager.InitializeFromCurrentLevelState(playerCount);
+                                WonderCrowdfundManager.Initialize(playerCount);
+                            }
+                            r.BaseStream.Position = r.BaseStream.Length;
+                        }
                     }
                     else if (mode == CoopGameMode.MultiFaction && initialized)
                     {

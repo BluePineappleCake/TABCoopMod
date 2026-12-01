@@ -315,9 +315,6 @@ namespace TABCoopMod.Determinism
             if (!LockstepClock.IsDeterministicModeActive)
                 return _origIsExplored == null || mapLayers == null || _origIsExplored(mapLayers, cell);
 
-            if (GameBridge.GetLevelStateShowFullMap())
-                return true;
-
             DXEntity owner = _getBDataOwner != null && bData != null ? _getBDataOwner(bData) : null;
             if (owner == null || !GameBridge.IsZombieType(owner.GetType()))
                 return true;
@@ -325,8 +322,9 @@ namespace TABCoopMod.Determinism
             if (!ZombieWatcherCoarseGrid.IsReadyForCurrentTick())
                 return true;
 
-            // Keep shrouded zombies at the 5x cadence identically on all peers, and step up to 1x
-            // whenever any player unit/building is within coarse watch proximity (~16-24 cells).
+            // Keep far-field zombies at the 5x cadence identically on all peers regardless of ShowFullMap
+            // (The Silent Beholder / -RevealMap), and step up to 1x whenever any player unit/building is
+            // within coarse watch proximity (~16-24 cells).
             return !ZombieWatcherCoarseGrid.IsAreaEmptyAroundZombie(cell.X, cell.Y, 15.0f);
         }
 

@@ -77,11 +77,45 @@ namespace TABCoopMod.Testing
         /// <summary>Enables full deterministic multicore sandbox on standalone loads without Coop/ReplayVerifier (TABCOOP_DET_SOLO=1).</summary>
         public static bool SoloDeterministicMode { get; private set; }
 
-        /// <summary>Enables deterministic adaptive Chipmunk2D solver iterations (TABCOOP_ADAPTIVE_PHYS_ITER=1).</summary>
-        public static bool AdaptivePhysicsIterations { get; private set; }
+        /// <summary>Enables deterministic adaptive Chipmunk2D solver iterations (default on; TABCOOP_ADAPTIVE_PHYS_ITER=0 disables).</summary>
+        public static bool AdaptivePhysicsIterations { get; private set; } = true;
 
         /// <summary>Disables Stage 4D two-phase CEntityWatcher perception precomputation (TABCOOP_DISABLE_PERCEPTION=1).</summary>
         public static bool DisablePerceptionPrecompute { get; private set; }
+
+        /// <summary>Disables Stage 5A far-field silent zombie dormancy (TABCOOP_DISABLE_ZOMBIE_DORMANCY=1).</summary>
+        public static bool DisableZombieDormancy { get; private set; }
+
+        /// <summary>Disables Stage 5B three-zone phase-congruent zombie behaviour throttling (TABCOOP_DISABLE_BEHAVIOUR_LOD=1).</summary>
+        public static bool DisableBehaviourLod { get; private set; }
+
+        /// <summary>Disables Stage 5C physics Loop 1 resting dormant zombie bypass (TABCOOP_DISABLE_PHYS1_BYPASS=1).</summary>
+        public static bool DisablePhys1Bypass { get; private set; }
+
+        /// <summary>
+        /// Optional heterogeneous CPU probe: perturbs moving dynamic bodies' post-Space_Step raw float
+        /// positions and velocities by deterministic +-1..N ULPs before midpoint observation/quantization
+        /// (TABCOOP_HETERO_PHYS_ULP=1..16, default 0). Simulates Intel vs AMD UCRT/rsqrtss mantissa variance.
+        /// </summary>
+        public static int HeteroPhysUlp { get; private set; }
+
+        /// <summary>
+        /// Optional heterogeneous FPU/SSE probe: enables Flush-To-Zero / Denormals-Are-Zero (_DN_FLUSH)
+        /// on simulation and physics threads when set to "ftz" or "1" (TABCOOP_HETERO_MXCSR).
+        /// </summary>
+        public static bool HeteroMxcsrFtz { get; private set; }
+
+        /// <summary>
+        /// Optional render-thread jank spike duration in ms and interval in ms (TABCOOP_SIM_JANK_SPIKE="150:3000").
+        /// </summary>
+        public static int SimJankSpikeMs { get; private set; }
+        public static int SimJankIntervalMs { get; private set; } = 3000;
+
+        /// <summary>
+        /// Optional multiplier for network/barrier timeouts when running under heavy CPU emulation such as
+        /// Intel SDE (TABCOOP_TIMEOUT_SCALE=1..50, default 1.0).
+        /// </summary>
+        public static double TimeoutScale { get; private set; } = 1.0;
 
         /// <summary>True when the MCP control server is enabled (TABCOOP_CONTROL_PORT set).</summary>
         public static bool ControlEnabled => ControlPort > 0;
@@ -124,8 +158,33 @@ namespace TABCoopMod.Testing
             InvulnerableCommandCenters = Env("TABCOOP_CC_INVULN") == "1";
             ForcePerfDiag = Env("TABCOOP_PERF_DIAG") == "1";
             SoloDeterministicMode = Env("TABCOOP_DET_SOLO") == "1";
-            AdaptivePhysicsIterations = Env("TABCOOP_ADAPTIVE_PHYS_ITER") == "1";
+            AdaptivePhysicsIterations = Env("TABCOOP_ADAPTIVE_PHYS_ITER") != "0";
             DisablePerceptionPrecompute = Env("TABCOOP_DISABLE_PERCEPTION") == "1";
+            DisableZombieDormancy = Env("TABCOOP_DISABLE_ZOMBIE_DORMANCY") == "1";
+            DisableBehaviourLod = Env("TABCOOP_DISABLE_BEHAVIOUR_LOD") == "1";
+            DisablePhys1Bypass = Env("TABCOOP_DISABLE_PHYS1_BYPASS") == "1";
+            HeteroPhysUlp = Math.Max(0, Math.Min(16, ParseInt(Env("TABCOOP_HETERO_PHYS_ULP"), 0)));
+            string mxcsrSpec = Env("TABCOOP_HETERO_MXCSR");
+            HeteroMxcsrFtz = !string.IsNullOrEmpty(mxcsrSpec)
+                && (string.Equals(mxcsrSpec, "1", StringComparison.OrdinalIgnoreCase)
+                    || mxcsrSpec.IndexOf("ftz", StringComparison.OrdinalIgnoreCase) >= 0);
+
+            string jankSpec = Env("TABCOOP_SIM_JANK_SPIKE");
+            if (!string.IsNullOrEmpty(jankSpec))
+            {
+                string[] parts = jankSpec.Split(':');
+                SimJankSpikeMs = Math.Max(0, Math.Min(500, ParseInt(parts[0], 0)));
+                if (parts.Length > 1)
+                    SimJankIntervalMs = Math.Max(200, ParseInt(parts[1], 3000));
+            }
+
+            string scaleStr = Env("TABCOOP_TIMEOUT_SCALE");
+            if (!string.IsNullOrEmpty(scaleStr)
+                && double.TryParse(scaleStr, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double ts)
+                && ts >= 1.0 && ts <= 50.0)
+            {
+                TimeoutScale = ts;
+            }
 
             string logDir = null;
             try { logDir = Path.GetDirectoryName(ModLogger.LogFilePath); } catch { }
@@ -135,9 +194,9 @@ namespace TABCoopMod.Testing
             if (string.IsNullOrEmpty(ReplayOut))
                 ReplayOut = Path.Combine(OutputDirectory, "coop_replay_run" + (ReplayRun > 0 ? ReplayRun.ToString() : "0") + ".timeline");
 
-            if (Enabled)
+            if (Enabled || HeteroPhysUlp > 0 || HeteroMxcsrFtz || SimJankSpikeMs > 0 || TimeoutScale > 1.0)
             {
-                ModLogger.Info($"[TestHarness] enabled: replaySave={ReplaySave ?? "(none)"}, ticks={ReplayTicks}, run={ReplayRun}, gate={TickGate}, intercept={Intercept}, scenario={Scenario}, role={Role}, chaos={ChaosSpec ?? "(none)"}, physQuant={PhysicsQuantScale}/{PhysicsVelQuantScale}, workers={ParallelWorkers}");
+                ModLogger.Info($"[TestHarness] enabled={Enabled}: replaySave={ReplaySave ?? "(none)"}, ticks={ReplayTicks}, run={ReplayRun}, gate={TickGate}, intercept={Intercept}, scenario={Scenario}, role={Role}, chaos={ChaosSpec ?? "(none)"}, physQuant={PhysicsQuantScale}/{PhysicsVelQuantScale}, workers={ParallelWorkers}, heteroUlp={HeteroPhysUlp}, heteroFtz={HeteroMxcsrFtz}, jank={SimJankSpikeMs}:{SimJankIntervalMs}, timeoutScale={TimeoutScale:F1}");
             }
         }
 
