@@ -341,6 +341,7 @@ namespace TABCoopMod.Core
         private static PropertyInfo _propLevelEventMessage;
         private static PropertyInfo _propLevelEventGenerators;
         private static PropertyInfo _propLevelEventCurrentUnitGenerators;
+        private static PropertyInfo _propLevelEventCurrentIDGenerators;
         private static Type _typeCUnitGenerator;
         private static Type _typeGenerationRequest;
         private static PropertyInfo _propUnitGenConfig;
@@ -795,6 +796,7 @@ namespace TABCoopMod.Core
                     _propLevelEventMessage = AccessTools.Property(_typeZXLevelEvent, "Message");
                     _propLevelEventGenerators = AccessTools.Property(_typeZXLevelEvent, "Generators");
                     _propLevelEventCurrentUnitGenerators = AccessTools.Property(_typeZXLevelEvent, "CurrentUnitGenerators");
+                    _propLevelEventCurrentIDGenerators = AccessTools.Property(_typeZXLevelEvent, "CurrentIDGenerators");
                 }
 
                 _typeCUnitGenerator = GameAssembly.GetType(ObfuscatedSymbols.Type_CUnitGenerator);
@@ -1346,6 +1348,7 @@ namespace TABCoopMod.Core
                 Check(_propLevelEventMaxRepetitions, "ZXLevelEvent.MaxRepetitions");
                 Check(_propLevelEventAttackCC, "ZXLevelEvent.AttackCommandCenter");
                 Check(_propLevelEventCurrentUnitGenerators, "ZXLevelEvent.CurrentUnitGenerators");
+                Check(_propLevelEventCurrentIDGenerators, "ZXLevelEvent.CurrentIDGenerators");
                 Check(_typeCUnitGenerator, "Type ZX.Components.CUnitGenerator");
                 Check(_propUnitGenConfigName, "CUnitGenerator.Configuration.Name");
                 Check(_propGenReqIDEvent, "GenerationRequest.IDEvent");
@@ -2448,6 +2451,10 @@ namespace TABCoopMod.Core
         }
 
         public static bool IsZombieType(Type type) => type != null && _typeZombie != null && _typeZombie.IsAssignableFrom(type);
+
+        public static bool IsBossZombieType(Type type) =>
+            type != null && ((TypeZombieGiant != null && TypeZombieGiant.IsAssignableFrom(type))
+                          || (TypeZombieMutant != null && TypeZombieMutant.IsAssignableFrom(type)));
 
         public static bool IsColonistType(Type type) => type != null && TypeColonist != null && TypeColonist.IsAssignableFrom(type);
 
@@ -6140,6 +6147,95 @@ namespace TABCoopMod.Core
             }
         }
 
+        /// <summary>
+        /// In async-alignment multiplayer sessions, an 8h market/colonist tick or micro-combat bounty
+        /// can leave one peer 1..80 Gold or 1..20 Wood/Stone/Iron/Oil behind at the exact command tick.
+        /// When a command's tech/building prerequisites and Energy/Food/Workers supplies are satisfied
+        /// and only a small raw stock shortfall blocks CanExecuteCommandOnEntity, bridges that exact
+        /// shortfall (with a revert callback if a downstream placement check fails) so the building or
+        /// unit order executes on both peers instead of causing permanent structural divergence;
+        /// AsyncEconAlign reconciles the remaining stock delta within 2 seconds.
+        /// </summary>
+        public static bool TryBridgeSmallStockShortfallForReplay(
+            object command,
+            object executor,
+            out Action rollbackIfAborted,
+            out string bridgeDiag)
+        {
+            rollbackIfAborted = null;
+            bridgeDiag = null;
+            if (command == null || executor == null)
+                return false;
+
+            object ls = CurrentLevelState;
+            if (ls == null)
+                return false;
+
+            try
+            {
+                if (_methodIsVisibleCmd != null && !(bool)_methodIsVisibleCmd.Invoke(command, new[] { executor }))
+                    return false;
+                if (!TryGetCommandResourceCost(command, executor, out PendingResourceCost cost))
+                    return false;
+
+                if (cost.Energy > 0 && _methodLevelStateAvailEnergy != null
+                    && Convert.ToInt32(_methodLevelStateAvailEnergy.Invoke(ls, null)) < cost.Energy)
+                    return false;
+                if (cost.Food > 0 && _methodLevelStateAvailFood != null
+                    && Convert.ToInt32(_methodLevelStateAvailFood.Invoke(ls, null)) < cost.Food)
+                    return false;
+                if (cost.Workers > 0 && _methodLevelStateAvailWorkers != null
+                    && Convert.ToInt32(_methodLevelStateAvailWorkers.Invoke(ls, null)) < cost.Workers)
+                    return false;
+
+                int curGold = GetLevelInt("Gold");
+                int curWood = GetLevelInt("Wood");
+                int curStone = GetLevelInt("Stone");
+                int curIron = GetLevelInt("Iron");
+                int curOil = GetLevelInt("Oil");
+
+                int needGold = cost.Gold > 0 && curGold < cost.Gold ? cost.Gold - curGold : 0;
+                int needWood = cost.Wood > 0 && curWood < cost.Wood ? cost.Wood - curWood : 0;
+                int needStone = cost.Stone > 0 && curStone < cost.Stone ? cost.Stone - curStone : 0;
+                int needIron = cost.Iron > 0 && curIron < cost.Iron ? cost.Iron - curIron : 0;
+                int needOil = cost.Oil > 0 && curOil < cost.Oil ? cost.Oil - curOil : 0;
+
+                if (needGold + needWood + needStone + needIron + needOil <= 0)
+                    return false;
+                if (needGold > 80 || needWood > 20 || needStone > 20 || needIron > 15 || needOil > 15)
+                    return false;
+
+                if (needGold > 0) AddLevelResourceDelta("Gold", needGold);
+                if (needWood > 0) AddLevelResourceDelta("Wood", needWood);
+                if (needStone > 0) AddLevelResourceDelta("Stone", needStone);
+                if (needIron > 0) AddLevelResourceDelta("Iron", needIron);
+                if (needOil > 0) AddLevelResourceDelta("Oil", needOil);
+
+                Action revert = () =>
+                {
+                    if (needGold > 0) AddLevelResourceDelta("Gold", curGold - GetLevelInt("Gold"));
+                    if (needWood > 0) AddLevelResourceDelta("Wood", curWood - GetLevelInt("Wood"));
+                    if (needStone > 0) AddLevelResourceDelta("Stone", curStone - GetLevelInt("Stone"));
+                    if (needIron > 0) AddLevelResourceDelta("Iron", curIron - GetLevelInt("Iron"));
+                    if (needOil > 0) AddLevelResourceDelta("Oil", curOil - GetLevelInt("Oil"));
+                };
+
+                if (!CanExecuteCommandOnEntity(command, executor))
+                {
+                    revert();
+                    return false;
+                }
+
+                rollbackIfAborted = revert;
+                bridgeDiag = $"G+{needGold},W+{needWood},S+{needStone},I+{needIron},O+{needOil}";
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static bool IsAttackCommand(object cmdObj)
         {
             if (cmdObj == null) return false;
@@ -9303,7 +9399,12 @@ namespace TABCoopMod.Core
 
         public static void SetLevelEventCurrentGenerators(object levelEvent, IList typedList)
         {
-            if (levelEvent != null && _propLevelEventCurrentUnitGenerators != null)
+            if (levelEvent == null) return;
+            // Always clear serialized CurrentIDGenerators as well: otherwise ZXLevelEvent.CurrentUnitGenerators
+            // getter rebuilds from stale CurrentIDGenerators strings after snapshot load and skips #=zUMCW0sQ=().
+            if (_propLevelEventCurrentIDGenerators != null)
+                _propLevelEventCurrentIDGenerators.SetValue(levelEvent, null);
+            if (_propLevelEventCurrentUnitGenerators != null)
                 _propLevelEventCurrentUnitGenerators.SetValue(levelEvent, typedList);
         }
 
@@ -10037,6 +10138,8 @@ namespace TABCoopMod.Core
 
                 if (!Determinism.LockstepClock.LoadingLevel && !IsLoadingSaveLevel())
                 {
+                    Patches.MultiWaveSwarmContext.InvalidateCachedSwarmPlans();
+
                     if (Sync.CoopSessionManager.IsMultiFactionActive && Sync.FactionContextManager.IsInitialized)
                         Sync.FactionContextManager.RecalculateAllFactions();
 
@@ -10078,6 +10181,11 @@ namespace TABCoopMod.Core
 
                 if (!Determinism.LockstepClock.LoadingLevel && !IsLoadingSaveLevel())
                 {
+                    Patches.MultiWaveSwarmContext.InvalidateCachedSwarmPlans();
+
+                    if (!Sync.FactionOwnershipTracker.IsApplyingSyncedCcState)
+                        Sync.CoopSessionManager.DispatchHostCommandCenterStateSync(cc.ID, 3);
+
                     if (Sync.CoopSessionManager.IsMultiFactionActive && Sync.FactionContextManager.IsInitialized)
                         Sync.FactionContextManager.RecalculateAllFactions();
 
@@ -10173,7 +10281,10 @@ namespace TABCoopMod.Core
                     }
 
                     if (IsCommandCenter(building))
+                    {
                         InvalidateCommandCenterCache();
+                        Patches.MultiWaveSwarmContext.InvalidateCachedSwarmPlans();
+                    }
 
                     InvokeBuildingRefreshEnergy(building, true);
                     InvokeStructureUpdateEnabled(building);
@@ -10207,7 +10318,10 @@ namespace TABCoopMod.Core
                     }
 
                     if (IsCommandCenter(building))
+                    {
                         InvalidateCommandCenterCache();
+                        Patches.MultiWaveSwarmContext.InvalidateCachedSwarmPlans();
+                    }
 
                     InvokeStructureUpdateEnabled(building);
                     return true;

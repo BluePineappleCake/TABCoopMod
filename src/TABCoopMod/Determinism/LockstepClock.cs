@@ -311,10 +311,25 @@ namespace TABCoopMod.Determinism
 
         public static long CurrentSyncedEntityIdCounter => _syncedEntityIdCounter;
 
+        /// <summary>
+        /// Vanilla DXGuid.New() draws two non-negative 31-bit ints via System.Random.Next(), so Bit 31
+        /// (0x80000000) is always 0 and DXEntity.HashCode = (int)ID is never negative. Preserve that
+        /// invariant across all deterministic counters so engine modulo sites (e.g. DXComponentRandomImage)
+        /// never see a negative Entity.HashCode.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static long SkipNegativeLow32Id(long value)
+        {
+            if (value <= 0L) return 1L;
+            if ((value & 0x80000000L) != 0L)
+                value = ((value & ~0xFFFFFFFFL) + 0x100000000L) | 1L;
+            return value;
+        }
+
         /// <summary>Adopt the Host's entity-id counter captured in the snapshot header.</summary>
         public static void SetSyncedEntityIdCounter(long value)
         {
-            if (value > 0) _syncedEntityIdCounter = value;
+            if (value > 0) _syncedEntityIdCounter = SkipNegativeLow32Id(value);
         }
 
         /// <summary>Record the current (render/frame) thread for load-vs-UI thread classification.</summary>
@@ -323,7 +338,7 @@ namespace TABCoopMod.Determinism
         public static void EnableDeterministicSandbox(int initialSeed, long startingEntityIdCounter = 100000L)
         {
             _syncedRandomSeed = initialSeed;
-            _syncedEntityIdCounter = startingEntityIdCounter;
+            _syncedEntityIdCounter = SkipNegativeLow32Id(startingEntityIdCounter);
             _syncedGlobalRandom = new DXRandom(initialSeed);
             _auxGlobalRandom = new DXRandom(unchecked(initialSeed ^ 0x5EEDBEEF));
             _renderGlobalRandom = new DXRandom(unchecked(initialSeed ^ 0x1234ABCD));
@@ -428,8 +443,15 @@ namespace TABCoopMod.Determinism
 
         public static ulong NextSyncedGuid()
         {
-            long next = Interlocked.Increment(ref _syncedEntityIdCounter);
-            return (ulong)next;
+            while (true)
+            {
+                long next = Interlocked.Increment(ref _syncedEntityIdCounter);
+                if ((next & 0x80000000L) == 0L)
+                    return (ulong)next;
+                long jumped = SkipNegativeLow32Id(next);
+                if (Interlocked.CompareExchange(ref _syncedEntityIdCounter, jumped, next) == next)
+                    return (ulong)jumped;
+            }
         }
 
         public static void EnterProjectileGuidContext() => _projectileGuidDepth++;
@@ -438,8 +460,15 @@ namespace TABCoopMod.Determinism
 
         public static ulong NextSyncedProjectileGuid()
         {
-            long next = Interlocked.Increment(ref _syncedProjectileIdCounter);
-            return 0x4000000000000000UL | ((ulong)next & 0x1FFFFFFFFFFFFFFFUL);
+            while (true)
+            {
+                long next = Interlocked.Increment(ref _syncedProjectileIdCounter);
+                if ((next & 0x80000000L) == 0L)
+                    return 0x4000000000000000UL | ((ulong)next & 0x1FFFFFFFFFFFFFFFUL);
+                long jumped = SkipNegativeLow32Id(next);
+                if (Interlocked.CompareExchange(ref _syncedProjectileIdCounter, jumped, next) == next)
+                    return 0x4000000000000000UL | ((ulong)jumped & 0x1FFFFFFFFFFFFFFFUL);
+            }
         }
 
         // Per-spawner deterministic entity ID sub-space:
@@ -447,7 +476,8 @@ namespace TABCoopMod.Determinism
         //     - Bit 63 == 0 => included in StateHasher, PosDriftSync, ControlServer, and save files.
         //     - Bits 63..62 == 01 => excluded from _syncedEntityIdCounter / hostMaxId calibration.
         //     - Bit 61 == 1 => disjoint from NextSyncedProjectileGuid (0x4000..., Bit 61 == 0).
-        //   Bits 60..28 = 33-bit SplitMix64 bucket derived from owner spawner Entity.ID.
+        //   Bits 60..28 = 33-bit SplitMix64 bucket derived from owner spawner Entity.ID (with bucket Bit 3
+        //                 cleared so GUID Bit 31 is always 0 and DXEntity.HashCode = (int)ID >= 0).
         //   Bits 27..0  = 28-bit monotonic per-spawner counter (up to 268M GUIDs per spawner).
         // Isolating each CUnitGenerator / CInfectionNest / InfectedHole / DoomBuilding / infected
         // building into its own ID stream ensures a 1-entity spawn difference in one nest can never
@@ -466,7 +496,30 @@ namespace TABCoopMod.Determinism
             z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
             z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
             z ^= z >> 31;
-            ulong b = z & 0x1FFFFFFFFUL;
+            ulong b = (z & 0x1FFFFFFFFUL) & ~0x8UL; // Keep GUID Bit 31 (bucket Bit 3 << 28) == 0
+            return b != 0UL ? b : 1UL;
+        }
+
+        /// <summary>
+        /// Folds a synchronized player/system command's deterministic parameters into a 33-bit
+        /// SpawnerScopedGuid bucket (with Bit 3 cleared so GUID Bit 31 == 0). Isolating command
+        /// entity allocations (PlaceBuilding, Mayor bonuses, Inn mercenaries, overflow pickables)
+        /// into a per-command bucket prevents a rejected command on one peer (e.g. a 1-gold race
+        /// or local terrain obstruction) from shifting _syncedEntityIdCounter for all future spawns.
+        /// </summary>
+        internal static ulong FoldCommandGuidBucket(int targetTick, byte playerId, byte cmdType, int cmdId, System.Drawing.PointF pos, ulong firstExecId)
+        {
+            int qx = float.IsNaN(pos.X) || float.IsInfinity(pos.X) ? 0 : (int)Math.Round(pos.X * 16.0f);
+            int qy = float.IsNaN(pos.Y) || float.IsInfinity(pos.Y) ? 0 : (int)Math.Round(pos.Y * 16.0f);
+            ulong z = 0x434D444755494431UL;
+            z ^= (ulong)(uint)targetTick * 0x9E3779B97F4A7C15UL;
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+            z ^= ((ulong)playerId << 40) | ((ulong)cmdType << 32) | (uint)cmdId;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+            z ^= (((ulong)(uint)qx << 32) | (uint)qy) ^ (firstExecId * 0xD6E8FEB86659FD93UL);
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+            z ^= z >> 31;
+            ulong b = (z & 0x1FFFFFFFFUL) & ~0x8UL;
             return b != 0UL ? b : 1UL;
         }
 
@@ -490,7 +543,8 @@ namespace TABCoopMod.Determinism
 
         internal static void PushSpawnerGuidBucket(ulong bucket33)
         {
-            if (bucket33 == 0UL) return;
+            ulong clean = (bucket33 & 0x1FFFFFFFFUL) & ~0x8UL;
+            if (clean == 0UL) clean = 1UL;
             var stack = _spawnerGuidScopeStack;
             if (stack == null)
             {
@@ -500,7 +554,7 @@ namespace TABCoopMod.Determinism
             int idx = _spawnerGuidScopeDepth;
             _spawnerGuidScopeDepth = idx + 1;
             if (idx < MaxSpawnerGuidScopeDepth)
-                stack[idx] = bucket33 & 0x1FFFFFFFFUL;
+                stack[idx] = clean;
         }
 
         internal static void PopSpawnerGuidScope()
@@ -532,7 +586,7 @@ namespace TABCoopMod.Determinism
         public static ulong NextLocalUiGuid()
         {
             long next = Interlocked.Increment(ref _localUiIdCounter);
-            return 0x8000000000000000UL | (ulong)next;
+            return 0x8000000000000000UL | ((ulong)next & 0x7FFFFFFFUL);
         }
 
         public static DXRandom GetSyncedGlobalRandom()
@@ -915,9 +969,10 @@ namespace TABCoopMod.Determinism
                     }
                     else if ((ent.ID & SpawnerScopedGuidMask) == SpawnerScopedGuidPrefix)
                     {
-                        ulong bucket33 = (ent.ID >> 28) & 0x1FFFFFFFFUL;
+                        ulong bucket33 = ((ent.ID >> 28) & 0x1FFFFFFFFUL) & ~0x8UL;
+                        if (bucket33 == 0UL) bucket33 = 1UL;
                         int seq28 = (int)(ent.ID & 0x0FFFFFFFUL);
-                        if (bucket33 != 0UL && seq28 < 0x0FFFFFFF - 1024)
+                        if (seq28 < 0x0FFFFFFF - 1024)
                         {
                             int nextStart = seq28 + 64;
                             _spawnerIdCounters.AddOrUpdate(bucket33, nextStart, (_, prev) => Math.Max(prev, nextStart));
@@ -927,9 +982,10 @@ namespace TABCoopMod.Determinism
             }
             // Stay clear of long.MaxValue: saved IDs are already close to 2^63-1 on late saves.
             long start = maxId > long.MaxValue - 8192L ? long.MaxValue - 8192L : maxId + 1000L;
-            _syncedProjectileIdCounter = maxProjId > (long)(0x1FFFFFFFFFFFFFFFUL - 8192UL)
-                ? (long)(0x1FFFFFFFFFFFFFFFUL - 8192UL)
-                : maxProjId + 1000L;
+            _syncedProjectileIdCounter = SkipNegativeLow32Id(
+                maxProjId > (long)(0x1FFFFFFFFFFFFFFFUL - 8192UL)
+                    ? (long)(0x1FFFFFFFFFFFFFFFUL - 8192UL)
+                    : maxProjId + 1000L);
             EnableDeterministicSandbox(seed, start);
         }
 
@@ -985,7 +1041,7 @@ namespace TABCoopMod.Determinism
             // A Client adopts the Host's snapshot-time counter so entities spawned on either side
             // after the snapshot share one ID space. Only move forward, never rewind below loaded IDs.
             if (snapshotCounter > _syncedEntityIdCounter)
-                _syncedEntityIdCounter = snapshotCounter;
+                _syncedEntityIdCounter = SkipNegativeLow32Id(snapshotCounter);
             RenderVisualInterpolationPatch.Reset();
             InvalidateAllStage4Caches();
             LoadingLevel = false;
@@ -2650,6 +2706,26 @@ namespace TABCoopMod.Determinism
             else
                 __result = LockstepClock.GetRenderGlobalRandom();
             return false;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int NonNegativeRemainder(int rem) => rem < 0 ? -rem : rem;
+
+        // 2b. Guard DXComponentRandomImage.UpdateImage() against negative modulo indices when an entity
+        // loaded from an older save has Bit 31 set in ID (HashCode < 0) or sits at offscreen preview coords (-999,-999).
+        [HarmonyPatch(typeof(DXComponentRandomImage), "UpdateImage")]
+        [HarmonyTranspiler]
+        public static IEnumerable<CodeInstruction> DXComponentRandomImage_UpdateImage_Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var fixMethod = AccessTools.Method(typeof(DeterministicSandboxPatches), nameof(NonNegativeRemainder));
+            foreach (var code in instructions)
+            {
+                yield return code;
+                if (code.opcode == OpCodes.Rem && fixMethod != null)
+                {
+                    yield return new CodeInstruction(OpCodes.Call, fixMethod);
+                }
+            }
         }
 
         private static readonly MethodInfo _mUpdateGameLogic = AccessTools.Method(typeof(DXGame), "UpdateGameLogic");
@@ -7819,11 +7895,15 @@ namespace TABCoopMod.Determinism
                     targetList.Add(m);
             }
 
-            var list = new List<MethodBase>(8);
+            var list = new List<MethodBase>(16);
             TryAdd("ZX.Components.CUnitGenerator", "#=zzHXxhbjNa0Zf", Type.EmptyTypes, list);
             TryAdd("ZX.Components.CInfectionNest", "#=z5GPRaBw=", Type.EmptyTypes, list);
             TryAdd("ZX.Components.CInfectionNest", "#=zhLBqOyoki5Mmzj47tAxLxu8=", new[] { typeof(float) }, list);
+            TryAdd("ZX.Entities.TheInn", "OnUpdate", Type.EmptyTypes, list);
             TryAdd("ZX.Entities.InfectedHole", "#=zU_6ExxgtTzKNDVbh$g==", Type.EmptyTypes, list);
+            TryAdd("ZX.Entities.Locomotive", "#=zLy9fAtQPdqXfWKLk$RnIUUk=", Type.EmptyTypes, list);
+            TryAdd("ZX.Entities.Dwelling", "#=zc79$InrAZEEj6AnLM9kicU8=", Type.EmptyTypes, list);
+            TryAdd(Core.ObfuscatedSymbols.Type_CUnitsHolder, Core.ObfuscatedSymbols.Method_CUnitsHolder_LayoutUnits, Type.EmptyTypes, list);
             TryAdd("ZX.Entities.DoomBuildingLarge", "get_EntitiesToCreateOnDestroy", Type.EmptyTypes, list);
             TryAdd("ZX.Entities.DoomBuildingMedium", "get_EntitiesToCreateOnDestroy", Type.EmptyTypes, list);
             TryAdd("ZX.Entities.DoomBuildingSmall", "get_EntitiesToCreateOnDestroy", Type.EmptyTypes, list);
@@ -7860,6 +7940,56 @@ namespace TABCoopMod.Determinism
         {
             if (__state)
                 LockstepClock.PopSpawnerGuidScope();
+        }
+    }
+
+    /// <summary>
+    /// Isolates progressive command completion spawns (ZX.Commands.Train unit creation and
+    /// ZX.Commands.Upgrade building replacement, invoked from public wrapper ZXCommand.#=zThX9FxI=)
+    /// into the executor building's deterministic 0x6000... ID bucket and RNG stream. Targets the
+    /// clean 5-line public wrapper #=zThX9FxI=(ZXEntity) so protected virtual #=znpSJWcQ= never needs
+    /// direct patching.
+    /// </summary>
+    [HarmonyPatch]
+    public static class ScopedCommandCompletionIsolationPatch
+    {
+        public static MethodBase TargetMethod()
+        {
+            var tCmd = Core.GameBridge.GameAssembly?.GetType("ZX.Commands.ZXCommand");
+            return tCmd != null
+                ? AccessTools.Method(tCmd, Core.ObfuscatedSymbols.Method_ZXCommand_OnFinishProgress)
+                : null;
+        }
+
+        [HarmonyPrefix]
+        public static void Prefix(object __0, out byte __state)
+        {
+            __state = 0;
+            var executor = __0 as DXEntity;
+            if (!LockstepClock.IsDeterministicModeActive || executor == null || LockstepClock.LoadingLevel)
+                return;
+
+            ulong id = executor.ID;
+            if (id == 0UL || (id & 0x8000000000000000UL) != 0UL)
+                return;
+
+            LockstepClock.PushRngScope(id, LockstepClock.RngDomainTag.CommandReplay);
+            __state |= 1;
+
+            if (Sync.CoopSessionManager.IsInSyncedLevel || Testing.DeterministicReplayVerifier.IsRunning)
+            {
+                LockstepClock.PushSpawnerGuidScopeByEntity(id);
+                __state |= 2;
+            }
+        }
+
+        [HarmonyFinalizer]
+        public static void Finalizer(byte __state)
+        {
+            if ((__state & 2) != 0)
+                LockstepClock.PopSpawnerGuidScope();
+            if ((__state & 1) != 0)
+                LockstepClock.PopRngScope();
         }
     }
 

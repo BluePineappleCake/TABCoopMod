@@ -64,6 +64,8 @@ namespace TABCoopMod.Sync
         private static readonly Dictionary<ulong, byte> _entityOwners = new Dictionary<ulong, byte>();
         private static readonly Dictionary<ulong, byte> _pendingCcOwners = new Dictionary<ulong, byte>();
         private static readonly HashSet<byte> _exiledPlayers = new HashSet<byte>();
+        private static readonly HashSet<ulong> _handledDestroyedCcIds = new HashSet<ulong>();
+        [ThreadStatic] internal static bool IsApplyingSyncedCcState;
         private static readonly Dictionary<ulong, byte> _subSwarmEventTargets = new Dictionary<ulong, byte>();
         private static readonly Dictionary<ulong, byte> _zombieSwarmTargets = new Dictionary<ulong, byte>();
         private static readonly Dictionary<byte, SlotPlayerBinding> _slotBindings = new Dictionary<byte, SlotPlayerBinding>();
@@ -322,6 +324,7 @@ namespace TABCoopMod.Sync
             {
                 _entityOwners.Clear();
                 _exiledPlayers.Clear();
+                _handledDestroyedCcIds.Clear();
                 _subSwarmEventTargets.Clear();
                 _zombieSwarmTargets.Clear();
                 _slotBindings.Clear();
@@ -516,6 +519,17 @@ namespace TABCoopMod.Sync
             bool usedGeographyFallback = false;
             if (owner == 0 && IsInitialized && GameBridge.IsPlayerEntity(entity))
             {
+                // Unplaced local UI placement previews / template clones (e.g. (-999,-999) or (0,0) not
+                // registered in DXGame.Current) belong to the local hovering player and must never fall back
+                // to nearest-CC geography or pollute synced _entityOwners.
+                var game = DXGame.Current;
+                if ((entity.ID & 0x8000000000000000UL) != 0
+                    || entity.CellX < 0 || entity.CellY < 0
+                    || (game != null && !ReferenceEquals(game.GetEntityByID(entity.ID), entity)))
+                {
+                    return Patches.CommandInterceptor.LocalPlayerId;
+                }
+
                 var ccs = GameBridge.GetAllCommandCenters(aliveOnly: true);
                 byte bestPid = 0;
                 long bestDistSq = long.MaxValue;
@@ -716,6 +730,7 @@ namespace TABCoopMod.Sync
             {
                 _entityOwners.Clear();
                 _exiledPlayers.Clear();
+                _handledDestroyedCcIds.Clear();
 
                 var usedPids = new HashSet<byte>();
                 var assignedCcs = new byte[ccs.Count];
@@ -841,9 +856,16 @@ namespace TABCoopMod.Sync
             if (destroyedCc == null || !CoopSessionManager.IsMultiFactionActive)
                 return;
 
+            lock (_sync)
+            {
+                if (destroyedCc.ID != 0UL && !_handledDestroyedCcIds.Add(destroyedCc.ID))
+                    return;
+            }
+
             byte deadOwner = GetOwner(destroyedCc.ID);
             RememberInstanceOwnerBeforeDispose(destroyedCc);
             RemoveEntity(destroyedCc.ID);
+            Patches.MultiWaveSwarmContext.InvalidateCachedSwarmPlans();
 
             var allCcs = GameBridge.GetAllCommandCenters(aliveOnly: true);
             var remaining = new List<DXEntity>(allCcs.Count);
@@ -951,6 +973,64 @@ namespace TABCoopMod.Sync
                     $"盟友 P{deadOwner} 指挥中心沦陷！其剩余部队已移交 P{targetAllyId}",
                     Color.Orange,
                     4500);
+            }
+        }
+
+        /// <summary>
+        /// Applies a Host-authoritative CommandCenter lifecycle transition in lockstep:
+        /// actionKind 1 = repairable infection, 2 = destruction + exile handover, 3 = repair completed.
+        /// </summary>
+        public static void ApplySyncedCommandCenterState(ulong ccId, byte actionKind)
+        {
+            if (ccId == 0UL || actionKind == 0)
+                return;
+
+            bool prevApplying = IsApplyingSyncedCcState;
+            IsApplyingSyncedCcState = true;
+            try
+            {
+                DXEntity cc = DXGame.Current?.GetEntityByID(ccId);
+                if (cc == null || cc.Disposed || !GameBridge.IsCommandCenter(cc))
+                    return;
+
+                switch (actionKind)
+                {
+                    case 1:
+                        if (!GameBridge.IsBuildingInfected(cc)
+                            || (GameBridge.TypeCInfected != null && GameBridge.FindComponent(cc, GameBridge.TypeCInfected) == null))
+                        {
+                            if (GameBridge.TrySetSyncedBuildingInfectionState(cc, true))
+                            {
+                                GameBridge.RebuildEnergyGridNow();
+                                GameBridge.RefreshCommandPanel();
+                            }
+                        }
+                        break;
+
+                    case 2:
+                        GameBridge.TryCorrectLife(cc, 0, forceKill: true);
+                        GameBridge.InvalidateCommandCenterCache();
+                        HandleCommandCenterDestroyed(cc);
+                        break;
+
+                    case 3:
+                        if (GameBridge.IsBuildingInfected(cc)
+                            || (GameBridge.TypeCInfected != null && GameBridge.FindComponent(cc, GameBridge.TypeCInfected) != null))
+                        {
+                            GameBridge.TrySetSyncedBuildingInfectionState(cc, false);
+                            GameBridge.TryCorrectLife(cc, 9999999, forceKill: false);
+                            GameBridge.HandleCommandCenterRepaired(cc);
+                        }
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Warn($"[FactionOwnership] ApplySyncedCommandCenterState(ID={ccId}, kind={actionKind}) failed: {ex.Message}");
+            }
+            finally
+            {
+                IsApplyingSyncedCcState = prevApplying;
             }
         }
 
@@ -1336,6 +1416,7 @@ namespace TABCoopMod.Sync
                     lock (_sync)
                     {
                         _exiledPlayers.Clear();
+                        _handledDestroyedCcIds.Clear();
                         for (int i = 0; i < exiled.Count; i++)
                             _exiledPlayers.Add(exiled[i]);
                         _entityOwners.Clear();

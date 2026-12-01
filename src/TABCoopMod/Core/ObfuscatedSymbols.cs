@@ -349,6 +349,7 @@ namespace TABCoopMod.Core
         public const string Method_CSelectable_SetSelectedInternal = "#=zh0kwu2g=";
         public const string Type_Train                             = "ZX.Commands.Train";
         public const string Type_Upgrade                           = "ZX.Commands.Upgrade";
+        public const string Method_ZXCommand_OnFinishProgress      = "#=zThX9FxI=";
         public const string Method_Command_OnComplete              = "#=znpSJWcQ=";
         public const string Method_Command_ExecuteImpl             = "#=zfMM7feQ=";
         public const string Method_ZXEntity_TransferUpgradeState   = "#=z7k$1Q4oQNHe8";

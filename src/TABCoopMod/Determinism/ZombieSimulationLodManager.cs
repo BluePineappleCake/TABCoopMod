@@ -717,6 +717,7 @@ namespace TABCoopMod.Determinism
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void StampPlayerSourceFootprint(DXEntity e)
         {
+            if ((e.ID & 0x8000000000000000UL) != 0) return;
             int tx0, ty0, tx1, ty1;
             if (e.IsOneCellSize)
             {

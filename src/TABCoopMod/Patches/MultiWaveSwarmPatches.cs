@@ -39,10 +39,11 @@ namespace TABCoopMod.Patches
             public int MergeFactor = 1;
             public bool IsMerged => MergeFactor > 1;
             public bool IsLateCompressed;
+            public byte AlivePidMask;
         }
 
         private static readonly object _sync = new object();
-        private static readonly ConditionalWeakTable<object, PlannedDispatch> _plannedByEvent =
+        private static ConditionalWeakTable<object, PlannedDispatch> _plannedByEvent =
             new ConditionalWeakTable<object, PlannedDispatch>();
 
         [ThreadStatic]
@@ -73,6 +74,7 @@ namespace TABCoopMod.Patches
         {
             lock (_sync)
             {
+                _plannedByEvent = new ConditionalWeakTable<object, PlannedDispatch>();
                 TotalStreamsDispatched = 0;
                 TotalMergedWaves = 0;
                 TotalCompressedWaves = 0;
@@ -84,6 +86,63 @@ namespace TABCoopMod.Patches
             _activeTriggerPlan = null;
             _activeBeforeRequestCounts = null;
             _activeLateCompressed = false;
+        }
+
+        internal static List<byte> CollectAlivePlayerSlots(out byte aliveMask)
+        {
+            var alivePids = new List<byte>(3);
+            byte mask = 0;
+            for (byte pid = 1; pid <= 3; pid++)
+            {
+                if (FactionOwnershipTracker.GetAliveCommandCentersForPlayer(pid).Count > 0)
+                {
+                    alivePids.Add(pid);
+                    mask |= (byte)(1 << pid);
+                }
+            }
+            if (alivePids.Count == 0)
+            {
+                alivePids.Add(1);
+                mask = (byte)(1 << 1);
+            }
+            aliveMask = mask;
+            return alivePids;
+        }
+
+        /// <summary>
+        /// Invalidates pre-cached single/multi-stream dispatch plans and ZXLevelEvent generator lists
+        /// whenever any CommandCenter is infected, repaired, or destroyed so upcoming waves immediately
+        /// reflect the live set of healthy player bases.
+        /// </summary>
+        public static void InvalidateCachedSwarmPlans()
+        {
+            lock (_sync)
+            {
+                _plannedByEvent = new ConditionalWeakTable<object, PlannedDispatch>();
+            }
+            try
+            {
+                var events = GameBridge.GetCurrentLevelEvents();
+                if (events == null) return;
+                foreach (object ev in events)
+                {
+                    if (ev == null) continue;
+                    bool isPeriodic = GameBridge.IsLevelEventPeriodicSwarm(ev, out bool isFinal, out _, out bool attackCc, out _);
+                    if (isPeriodic && !isFinal && attackCc)
+                        GameBridge.SetLevelEventCurrentGenerators(ev, null);
+                }
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Warn($"[M4Swarm] InvalidateCachedSwarmPlans error: {ex.Message}");
+            }
+        }
+
+        internal static bool IsPickingCurrentTriggerWave(object levelEvent)
+        {
+            return levelEvent != null
+                && ReferenceEquals(_activeTriggerEvent, levelEvent)
+                && _activeTriggerPlan == null;
         }
 
         internal static void SetPlannedDispatch(object levelEvent, PlannedDispatch plan)
@@ -125,12 +184,18 @@ namespace TABCoopMod.Patches
         {
             _activeTriggerEvent = levelEvent;
             _activeTriggerPlan = GetPlannedDispatch(levelEvent);
+            if (_activeTriggerPlan != null)
+            {
+                CollectAlivePlayerSlots(out byte liveMask);
+                if (_activeTriggerPlan.AlivePidMask != liveMask)
+                    _activeTriggerPlan = null;
+            }
             if (_activeTriggerPlan == null && levelEvent != null)
             {
                 bool isPeriodic = GameBridge.IsLevelEventPeriodicSwarm(levelEvent, out bool isFinal, out _, out bool attackCc, out _);
                 if (isPeriodic && !isFinal && attackCc)
                 {
-                    // Clear any pre-MultiFaction cached single generator so #=zrITPs$A= invokes #=zUMCW0sQ=().
+                    // Clear cached CurrentUnitGenerators AND serialized CurrentIDGenerators so #=zrITPs$A= invokes #=zUMCW0sQ=().
                     GameBridge.SetLevelEventCurrentGenerators(levelEvent, null);
                 }
             }
@@ -419,14 +484,7 @@ namespace TABCoopMod.Patches
             }
             res["edgeGeneratorCount"] = byDir.Count;
 
-            int playerCount = Math.Max(2, (int)FactionOwnershipTracker.ActivePlayerCount);
-            var alivePids = new List<byte>();
-            for (byte pid = 1; pid <= playerCount; pid++)
-            {
-                if (FactionOwnershipTracker.GetAliveCommandCentersForPlayer(pid).Count > 0)
-                    alivePids.Add(pid);
-            }
-            if (alivePids.Count == 0) alivePids.Add(1);
+            var alivePids = CollectAlivePlayerSlots(out _);
             res["alivePlayers"] = alivePids.Count;
 
             int mapNCells = GameBridge.GridNCells > 0 ? GameBridge.GridNCells : 360;
@@ -584,17 +642,12 @@ namespace TABCoopMod.Patches
                 }
                 if (byDir.Count == 0) return;
 
-                int playerCount = Math.Max(2, (int)FactionOwnershipTracker.ActivePlayerCount);
-                var alivePids = new List<byte>(playerCount);
-                for (byte pid = 1; pid <= playerCount; pid++)
-                {
-                    if (FactionOwnershipTracker.GetAliveCommandCentersForPlayer(pid).Count > 0)
-                        alivePids.Add(pid);
-                }
-                if (alivePids.Count == 0)
-                    alivePids.Add(1);
+                var alivePids = MultiWaveSwarmContext.CollectAlivePlayerSlots(out byte aliveMask);
 
-                int nTriggered = GameBridge.GetLevelEventNTimesTriggered(__instance);
+                int rawTriggered = GameBridge.GetLevelEventNTimesTriggered(__instance);
+                int nTriggered = MultiWaveSwarmContext.IsPickingCurrentTriggerWave(__instance)
+                    ? Math.Max(0, rawTriggered - 1)
+                    : rawTriggered;
                 int eventId = MultiWaveSwarmContext.GetLevelEventId(__instance);
                 bool isMiniWave = maxReps > 5;
                 int mapNCells = GameBridge.GridNCells > 0 ? GameBridge.GridNCells : 360;
@@ -607,6 +660,7 @@ namespace TABCoopMod.Patches
                     byDir,
                     mapNCells,
                     out var orderedGenerators);
+                plan.AlivePidMask = aliveMask;
 
                 if (orderedGenerators != null && orderedGenerators.Count > 0)
                 {
