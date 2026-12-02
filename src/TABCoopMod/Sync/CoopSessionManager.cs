@@ -411,6 +411,14 @@ namespace TABCoopMod.Sync
         private static readonly Dictionary<byte, double> _peerRttSampleTicks = new Dictionary<byte, double>();
         private static readonly Dictionary<byte, int> _peerLastSimTick = new Dictionary<byte, int>();
         private static readonly Dictionary<byte, double> _peerLastSimTickWallMs = new Dictionary<byte, double>();
+        private static readonly Dictionary<byte, double> _peerSmoothedMsptMs = new Dictionary<byte, double>();
+        private static readonly Dictionary<byte, double> _peerSmoothedFrameMs = new Dictionary<byte, double>();
+        private static byte _syncedRoomBottleneckPid;
+        private static byte _syncedRoomBottleneckKind;
+        private const byte BottleneckKind_None = 0;
+        private const byte BottleneckKind_Compute = 1;
+        private const byte BottleneckKind_FrameRate = 2;
+        private const byte BottleneckKind_Network = 3;
         private const double RttProbeIntervalMs = 500.0;
         private const double RttStalePeerMs = 5000.0;
         private const double ClientLagStaleMs = 3500.0;
@@ -1123,6 +1131,10 @@ namespace TABCoopMod.Sync
             lock (_unitOwnershipSync) _unitOwnership.Clear();
             _peerLastSimTick.Clear();
             _peerLastSimTickWallMs.Clear();
+            _peerSmoothedMsptMs.Clear();
+            _peerSmoothedFrameMs.Clear();
+            _syncedRoomBottleneckPid = 0;
+            _syncedRoomBottleneckKind = BottleneckKind_None;
             CommandInterceptor.ClearPendingLocalBuilds();
             PauseSyncController.CancelCountdown();
             Patches.MayorSyncPatch.ResetTracking();
@@ -1871,6 +1883,10 @@ namespace TABCoopMod.Sync
             _peerRttSampleTicks.Clear();
             _peerLastSimTick.Clear();
             _peerLastSimTickWallMs.Clear();
+            _peerSmoothedMsptMs.Clear();
+            _peerSmoothedFrameMs.Clear();
+            _syncedRoomBottleneckPid = 0;
+            _syncedRoomBottleneckKind = BottleneckKind_None;
             _gateLastObservedTick = -1;
             _gateWaitStartTicks = -1.0;
             _awaitingSnapshotLoad = false;
@@ -1917,6 +1933,10 @@ namespace TABCoopMod.Sync
             _firstUnheadedChunkRxTicks = -1.0;
             _clientHostLoadingPhaseSinceTicks = -1.0;
             ClearActiveSnapshotCache();
+            _peerSmoothedMsptMs.Clear();
+            _peerSmoothedFrameMs.Clear();
+            _syncedRoomBottleneckPid = 0;
+            _syncedRoomBottleneckKind = BottleneckKind_None;
             _networkGate = new TurnInputTickGate();
             DXGame.LastGameTimeIAUpdate = 0.0;
             DXPhysicWorld.LastGameTimeUpdatePhysics = 0.0;
@@ -1988,6 +2008,10 @@ namespace TABCoopMod.Sync
             _peerRttSampleTicks.Clear();
             _peerLastSimTick.Clear();
             _peerLastSimTickWallMs.Clear();
+            _peerSmoothedMsptMs.Clear();
+            _peerSmoothedFrameMs.Clear();
+            _syncedRoomBottleneckPid = 0;
+            _syncedRoomBottleneckKind = BottleneckKind_None;
             _gateLastObservedTick = -1;
             _gateWaitStartTicks = -1.0;
             _awaitingSnapshotLoad = false;
@@ -2031,6 +2055,10 @@ namespace TABCoopMod.Sync
             _firstUnheadedChunkRxTicks = -1.0;
             _clientHostLoadingPhaseSinceTicks = -1.0;
             ClearActiveSnapshotCache();
+            _peerSmoothedMsptMs.Clear();
+            _peerSmoothedFrameMs.Clear();
+            _syncedRoomBottleneckPid = 0;
+            _syncedRoomBottleneckKind = BottleneckKind_None;
             _networkGate = new TurnInputTickGate();
             DXGame.LastGameTimeIAUpdate = 0.0;
             DXPhysicWorld.LastGameTimeUpdatePhysics = 0.0;
@@ -3662,15 +3690,14 @@ namespace TABCoopMod.Sync
             }
 
             string text;
-            if (TryGetSlowestClientLagTicks(out byte slowPid, out int lagTicks, out double sampleAgeMs, includeStale: true))
+            if (TryGetSlowestClientLagInfo(out byte slowPid, out int netLagTicks, out int rawLagTicks, out double sampleAgeMs, out _, includeStale: true))
             {
-                int backpressureLagThreshold = DeterministicSandboxPatches.DiagAvgTickLogicMs > 30.0
-                    ? 4
-                    : HostBackpressureSlowLagTicks;
+                string peerLabel = FormatCompactPeerLabel(slowPid);
+                int backpressureLagThreshold = DeterministicSandboxPatches.DiagAvgTickLogicMs > 30.0 ? 4 : 4;
                 if (sampleAgeMs >= 1200.0)
-                    text = $"等待 P{slowPid} 响应（{sampleAgeMs / 1000.0:F1}s 无上报）";
-                else if (lagTicks >= backpressureLagThreshold)
-                    text = $"等待 P{slowPid} 输入（落后 {lagTicks}t）";
+                    text = $"等待 {peerLabel} 响应（{sampleAgeMs / 1000.0:F1}s 无上报）";
+                else if (netLagTicks >= backpressureLagThreshold)
+                    text = $"等待 {peerLabel} 算力（净落后 {netLagTicks}t / 总 {rawLagTicks}t）";
                 else
                     text = "本机处理中...";
             }
@@ -4472,6 +4499,97 @@ namespace TABCoopMod.Sync
             return CurrentSmoothedRttMs > 0.0 ? CurrentSmoothedRttMs : -1.0;
         }
 
+        private static string FormatCompactPeerLabel(byte transportPid)
+        {
+            if (transportPid == 1) return "房主P1";
+            byte slot = GetFactionSlotForTransportId(transportPid);
+            string name = null;
+            var peers = GetEffectivePeers();
+            for (int i = 0; i < peers.Count; i++)
+            {
+                if (peers[i] != null && peers[i].PlayerId == transportPid)
+                {
+                    name = peers[i].PlayerName;
+                    break;
+                }
+            }
+            if (!string.IsNullOrEmpty(name))
+            {
+                int hashIdx = name.IndexOf('#');
+                if (hashIdx > 0) name = name.Substring(0, hashIdx);
+                name = name.Trim();
+                if (name.Length > 5) name = name.Substring(0, 5);
+                if (name.Length > 0)
+                    return $"P{slot}({name})";
+            }
+            return $"P{slot}";
+        }
+
+        private static void ComputeHostRoomBottleneck(out byte bottleneckPid, out byte bottleneckKind)
+        {
+            bottleneckPid = 0;
+            bottleneckKind = BottleneckKind_None;
+            if (!IsSessionActive || !IsInSyncedLevel || Transport == null || !Transport.IsHost)
+                return;
+            if (LockstepClock.PausedBySession || (DXGame.Current != null && DXGame.Current.Paused))
+                return;
+            if (DeterministicSandboxPatches.SecondsSinceLastSimPauseOrLoad < 1.5)
+                return;
+
+            double gameSpeed = DXGame.Current?.GameSpeed ?? 1.0;
+            double targetTps = 30.0 * Math.Max(0.1, gameSpeed);
+            DeterministicSandboxPatches.GetPerfMetrics(out double hostMspt, out double hostTps);
+            if (targetTps <= 0.1 || hostTps >= targetTps * 0.90)
+                return;
+
+            double tickBudgetMs = 1000.0 / Math.Max(1.0, targetTps);
+            double hostFrameMs = DeterministicSandboxPatches.DiagAvgFrameMs;
+
+            GetHostPaceAdjustment(out double paceMult, out int maxTicks);
+            if ((paceMult > 1.04 || maxTicks == 0)
+                && TryGetSlowestClientLagInfo(out byte slowPid, out int netLag, out _, out double sampleAgeMs, out double slowPeerMspt))
+            {
+                double peerRtt = IsFastLocalPath ? 0.0 : Math.Max(0.0, ResolveHostSidePeerRtt(slowPid, DXHelper_Environment.Ticks));
+                if (sampleAgeMs >= 900.0 || (peerRtt >= 110.0 && netLag <= 3 && slowPeerMspt < tickBudgetMs * 0.78))
+                {
+                    bottleneckPid = slowPid;
+                    bottleneckKind = BottleneckKind_Network;
+                    return;
+                }
+
+                _peerSmoothedFrameMs.TryGetValue(slowPid, out double peerFrameMs);
+                bottleneckPid = slowPid;
+                bottleneckKind = (slowPeerMspt > 0.5 && slowPeerMspt < tickBudgetMs * 0.72 && peerFrameMs > tickBudgetMs * 1.15)
+                    ? BottleneckKind_FrameRate
+                    : BottleneckKind_Compute;
+                return;
+            }
+
+            if (hostMspt >= tickBudgetMs * 0.80)
+            {
+                bottleneckPid = 1;
+                bottleneckKind = BottleneckKind_Compute;
+                return;
+            }
+
+            if (hostFrameMs > tickBudgetMs * 1.15 && hostMspt < tickBudgetMs * 0.78)
+            {
+                bottleneckPid = 1;
+                bottleneckKind = BottleneckKind_FrameRate;
+                return;
+            }
+
+            if (CurrentSmoothedRttMs >= 100.0)
+            {
+                bottleneckPid = 0;
+                bottleneckKind = BottleneckKind_Network;
+                return;
+            }
+
+            bottleneckPid = 1;
+            bottleneckKind = BottleneckKind_Compute;
+        }
+
         public static string ClassifyTpsBottleneck(double mspt, double tps, double targetTps, double avgFrameMs)
         {
             if (targetTps <= 0.1 || tps >= targetTps * 0.90)
@@ -4480,42 +4598,64 @@ namespace TABCoopMod.Sync
                 return string.Empty;
 
             double tickBudgetMs = 1000.0 / Math.Max(1.0, targetTps);
-            if (mspt >= tickBudgetMs * 0.85 || (avgFrameMs >= 65.0 && mspt >= 14.0))
-                return "算力瓶颈";
 
             if (!IsSessionActive || !IsInSyncedLevel || Transport == null)
-                return "算力瓶颈";
+            {
+                if (mspt < tickBudgetMs * 0.72 && avgFrameMs > tickBudgetMs * 1.15)
+                    return "帧率限速";
+                return "本机算力";
+            }
 
             if (Transport.IsHost)
             {
-                GetHostPaceAdjustment(out double paceMult, out int maxTicks);
-                if (paceMult > 1.05 || maxTicks == 0)
-                {
-                    if (TryGetSlowestClientLagTicks(out _, out int maxLagTicks, out _))
-                    {
-                        double effRtt = CurrentSmoothedRttMs > 0.0 ? CurrentSmoothedRttMs : 0.0;
-                        double expectedNetLagTicks = (effRtt / LockstepClock.MsPerLogicTick) + InputDelayTicks + 2.5;
-                        if (effRtt >= 80.0 && maxLagTicks <= expectedNetLagTicks)
-                            return "网络瓶颈";
-                        return "队友慢";
-                    }
-                    return CurrentSmoothedRttMs >= 80.0 ? "网络瓶颈" : "队友慢";
-                }
-                if (avgFrameMs >= 55.0)
-                    return "算力瓶颈";
-                return CurrentSmoothedRttMs >= 80.0 ? "网络瓶颈" : "算力瓶颈";
+                ComputeHostRoomBottleneck(out byte bPid, out byte bKind);
+                if (bKind == BottleneckKind_None)
+                    return string.Empty;
+                if (bKind == BottleneckKind_Network)
+                    return bPid > 1 ? $"网络:{FormatCompactPeerLabel(bPid)}" : "网络抖动";
+                if (bPid == 1)
+                    return bKind == BottleneckKind_FrameRate ? "本机帧率限速" : "本机算力";
+                string pLabel = FormatCompactPeerLabel(bPid);
+                return bKind == BottleneckKind_FrameRate ? $"受限:{pLabel}帧率" : $"受限:{pLabel}";
             }
 
-            long gateBlockTs = Volatile.Read(ref DeterministicSandboxPatches.LastClientNetGateBlockTs);
-            double sinceGateBlockMs = gateBlockTs > 0L
-                ? (Stopwatch.GetTimestamp() - gateBlockTs) * 1000.0 / Stopwatch.Frequency
-                : 99999.0;
+            // Client side: check local overload first, then Host-reported room bottleneck, then network.
+            if (mspt >= tickBudgetMs * 0.85)
+                return "本机算力";
+
+            if (_syncedRoomBottleneckKind != BottleneckKind_None)
+            {
+                byte bPid = _syncedRoomBottleneckPid;
+                byte bKind = _syncedRoomBottleneckKind;
+                if (bKind == BottleneckKind_Network)
+                    return bPid == Transport.LocalPlayerId ? "本机网络抖动" : "网络抖动";
+                if (bPid == Transport.LocalPlayerId)
+                    return bKind == BottleneckKind_FrameRate ? "本机帧率限速" : "本机算力";
+                if (bPid == 1)
+                    return bKind == BottleneckKind_FrameRate ? "受限:房主帧率" : "受限:房主算力";
+                if (bPid > 1)
+                {
+                    string allyLabel = FormatCompactPeerLabel(bPid);
+                    return bKind == BottleneckKind_FrameRate ? $"受限:{allyLabel}帧率" : $"受限:{allyLabel}";
+                }
+            }
+
+            if (mspt < tickBudgetMs * 0.72 && avgFrameMs > tickBudgetMs * 1.25)
+            {
+                long gateBlockTs = Volatile.Read(ref DeterministicSandboxPatches.LastClientNetGateBlockTs);
+                double sinceGateMs = gateBlockTs > 0L
+                    ? (Stopwatch.GetTimestamp() - gateBlockTs) * 1000.0 / Stopwatch.Frequency
+                    : 99999.0;
+                if (sinceGateMs > 800.0)
+                    return "本机帧率限速";
+            }
+
             double localRtt = GetLocalEffectiveRttToHostMs();
             double roomRtt = Math.Max(localRtt, CurrentSmoothedRttMs);
-            if (mspt < tickBudgetMs * 0.65 && (sinceGateBlockMs <= 1500.0 || roomRtt >= 70.0 || avgFrameMs < 55.0))
-                return "网络瓶颈";
+            if (roomRtt >= 110.0)
+                return "网络抖动";
 
-            return "算力瓶颈";
+            return "受限:房主/队友";
         }
 
         private static string ResolveHostSidePeerPath(byte peerId)
@@ -4656,6 +4796,7 @@ namespace TABCoopMod.Sync
             long timestamp = Stopwatch.GetTimestamp();
             float hostSmoothedRtt = IsFastLocalPath ? 0f : (float)CurrentSmoothedRttMs;
             var linkSnapshots = RefreshHostPeerLinkSnapshots();
+            ComputeHostRoomBottleneck(out byte roomBotPid, out byte roomBotKind);
             Transport.Broadcast(SendChannel.UnreliableSequenced, PacketType.RttPing, w =>
             {
                 w.Write(seq);
@@ -4678,6 +4819,8 @@ namespace TABCoopMod.Sync
                     w.Write(s.BulkPathSummary ?? string.Empty);
                     w.Write(s.BulkKbps);
                 }
+                w.Write(roomBotPid);
+                w.Write(roomBotKind);
             });
         }
 
@@ -4759,21 +4902,32 @@ namespace TABCoopMod.Sync
             _peerLastSimTickWallMs[peerId] = DXHelper_Environment.Ticks;
         }
 
-        private static bool TryGetSlowestClientLagTicks(
+        private static bool TryGetSlowestClientLagInfo(
             out byte slowestPlayerId,
-            out int maxLagTicks,
+            out int maxNetLagTicks,
+            out int maxRawLagTicks,
             out double slowestSampleAgeMs,
+            out double slowestPeerMsptMs,
             bool includeStale = false)
         {
             slowestPlayerId = 0;
-            maxLagTicks = 0;
+            maxNetLagTicks = 0;
+            maxRawLagTicks = 0;
             slowestSampleAgeMs = double.MaxValue;
+            slowestPeerMsptMs = 0.0;
             if (!IsSessionActive || !IsInSyncedLevel || Transport == null || !Transport.IsHost)
                 return false;
 
             int hostTick = DXGame.Current?.IAIterationInt ?? 0;
             double now = DXHelper_Environment.Ticks;
             bool found = false;
+
+            DeterministicSandboxPatches.GetPerfMetrics(out double hostMspt, out double hostTps);
+            double gameSpeed = DXGame.Current?.GameSpeed ?? 1.0;
+            double effTickMs = hostTps > 4.0
+                ? (1000.0 / hostTps)
+                : Math.Max(LockstepClock.MsPerLogicTick / Math.Max(0.1, gameSpeed), hostMspt);
+            effTickMs = Math.Max(16.0, Math.Min(120.0, effTickMs));
 
             foreach (var p in GetEffectivePeers())
             {
@@ -4786,12 +4940,24 @@ namespace TABCoopMod.Sync
                     if (!includeStale && ageMs > ClientLagStaleMs)
                         continue;
 
-                    int lag = Math.Max(0, hostTick - peerTick);
-                    if (!found || lag > maxLagTicks)
+                    int rawLag = Math.Max(0, hostTick - peerTick);
+                    double peerRttMs = IsFastLocalPath ? 0.0 : Math.Max(0.0, ResolveHostSidePeerRtt(p.PlayerId, now));
+                    int transitTicks = (int)Math.Round((peerRttMs + Math.Min(ageMs, 65.0)) / effTickMs);
+                    transitTicks = Math.Max(0, Math.Min(8, transitTicks));
+                    int netLag = Math.Max(0, rawLag - transitTicks);
+                    _peerSmoothedMsptMs.TryGetValue(p.PlayerId, out double peerMspt);
+
+                    bool isSlower = !found
+                        || netLag > maxNetLagTicks
+                        || (netLag == maxNetLagTicks && peerMspt > slowestPeerMsptMs + 1.0)
+                        || (netLag == maxNetLagTicks && Math.Abs(peerMspt - slowestPeerMsptMs) <= 1.0 && rawLag > maxRawLagTicks);
+                    if (isSlower)
                     {
                         slowestPlayerId = p.PlayerId;
-                        maxLagTicks = lag;
+                        maxNetLagTicks = netLag;
+                        maxRawLagTicks = rawLag;
                         slowestSampleAgeMs = ageMs;
+                        slowestPeerMsptMs = peerMspt;
                         found = true;
                     }
                 }
@@ -4800,9 +4966,9 @@ namespace TABCoopMod.Sync
         }
 
         /// <summary>
-        /// Backpressure for Host tick pacing so a slower Client cannot fall seconds behind Host
-        /// and accumulate multi-second input/pause latency. Bounded by ClientLagStaleMs (3.5s)
-        /// so a frozen/disconnected Client can never deadlock Host.
+        /// Backpressure for Host tick pacing driven by net compute backlog (after subtracting normal
+        /// per-peer RTT + report transit ticks) and smoothed Client MSPT rate matching, avoiding false
+        /// slowdowns on Virtual LAN / WAN links and eliminating sawtooth 9t hard-stop stalls.
         /// </summary>
         internal static void GetHostPaceAdjustment(out double paceMultiplier, out int maxTicks)
         {
@@ -4816,45 +4982,36 @@ namespace TABCoopMod.Sync
             if (LockstepClock.PausedBySession || _awaitingClientSnapshotAck || _hostWaitingOwnReload
                 || Testing.DeterministicReplayVerifier.IsRunning)
                 return;
-            if (!TryGetSlowestClientLagTicks(out _, out int maxLagTicks, out _))
+            if (!TryGetSlowestClientLagInfo(out byte slowPid, out int netLagTicks, out _, out _, out double slowPeerMspt))
                 return;
 
-            // During heavy final-wave slow ticks (DiagAvgTickLogicMs > 30ms), avoid the abrupt 9t hard-stop
-            // stutter by smoothly ramping paceMultiplier up to 2.5x and raising the hard-hold ceiling to 15t.
-            bool slowTickRegime = DeterministicSandboxPatches.DiagAvgTickLogicMs > 30.0;
-            if (slowTickRegime)
-            {
-                if (maxLagTicks >= 15)
-                {
-                    maxTicks = 0;
-                }
-                else if (maxLagTicks >= 4)
-                {
-                    maxTicks = 1;
-                    paceMultiplier = Math.Min(2.5, 1.15 + (maxLagTicks - 4) * 0.13);
-                }
-                return;
-            }
+            double baseStepMs = LockstepClock.MsPerLogicTick / Math.Max(0.1, gameSpeed);
+            bool slowTickRegime = DeterministicSandboxPatches.DiagAvgTickLogicMs > 30.0 || slowPeerMspt > 34.0;
+            int holdNetLag = speedCeil > 1
+                ? Math.Max(12, speedCeil * 4 + 4)
+                : (slowTickRegime ? 14 : 11);
 
-            // At elevated GameSpeed (>1x fast-forward), one render frame spans multiple sim ticks so RTT +
-            // inputDelay produce larger transient tick deltas without indicating Client overload.
-            int slowLag = speedCeil > 1 ? Math.Max(HostBackpressureSlowLagTicks, speedCeil * 2) : HostBackpressureSlowLagTicks;
-            int midLag = speedCeil > 1 ? Math.Max(6, speedCeil * 3) : 6;
-            int holdLag = speedCeil > 1 ? Math.Max(HostBackpressureHoldLagTicks, speedCeil * 4) : HostBackpressureHoldLagTicks;
-
-            if (maxLagTicks >= holdLag)
+            if (netLagTicks >= holdNetLag)
             {
                 maxTicks = 0;
+                return;
             }
-            else if (maxLagTicks >= midLag)
+
+            int startBackpressureLag = speedCeil > 1 ? Math.Max(4, speedCeil * 2) : 3;
+            if (netLagTicks >= startBackpressureLag)
             {
-                maxTicks = speedCeil > 1 ? Math.Max(1, speedCeil / 3) : 1;
-                paceMultiplier = 1.38;
-            }
-            else if (maxLagTicks >= slowLag)
-            {
-                maxTicks = speedCeil > 1 ? Math.Max(2, (speedCeil * 2) / 3) : 2;
-                paceMultiplier = 1.15;
+                double peerEffectiveStepMs = slowPeerMspt;
+                if (netLagTicks >= 5 && _peerSmoothedFrameMs.TryGetValue(slowPid, out double peerFrameMs) && peerFrameMs > peerEffectiveStepMs)
+                    peerEffectiveStepMs = Math.Min(peerFrameMs, Math.Max(peerEffectiveStepMs, baseStepMs) * 1.45);
+
+                double peerRateMult = (peerEffectiveStepMs > baseStepMs && baseStepMs > 1.0)
+                    ? Math.Min(2.25, (peerEffectiveStepMs * 1.02) / baseStepMs)
+                    : 1.0;
+                double drainMult = 1.0 + (netLagTicks - (startBackpressureLag - 1)) * 0.09;
+                paceMultiplier = Math.Min(2.40, Math.Max(peerRateMult, drainMult));
+                maxTicks = speedCeil > 1
+                    ? Math.Max(1, (speedCeil + 1) / 2)
+                    : (netLagTicks >= 6 ? 1 : 2);
             }
         }
 
@@ -4894,8 +5051,8 @@ namespace TABCoopMod.Sync
             string lagPart = string.Empty;
             if (Transport.IsHost)
             {
-                if (TryGetSlowestClientLagTicks(out byte slowPid, out int cLag, out _))
-                    lagPart = $" slow=P{slowPid} clientLag={cLag}t({cLag * 33.3:F0}ms)";
+                if (TryGetSlowestClientLagInfo(out byte slowPid, out int netLag, out int rawLag, out _, out double peerMspt))
+                    lagPart = $" slow={FormatCompactPeerLabel(slowPid)} clientLag={netLag}t(raw={rawLag}t,mspt={peerMspt:F1}ms)";
             }
             else
             {
@@ -5974,13 +6131,24 @@ namespace TABCoopMod.Sync
                                     existing.BulkKbps = bulkKbps;
                                 }
                             }
+                            if (r.BaseStream.Position + 2 <= r.BaseStream.Length)
+                            {
+                                _syncedRoomBottleneckPid = r.ReadByte();
+                                _syncedRoomBottleneckKind = r.ReadByte();
+                            }
                         }
                     }
+                    DeterministicSandboxPatches.GetPerfMetrics(out double localMspt, out _);
+                    double localFrameMs = DeterministicSandboxPatches.DiagAvgFrameMs;
+                    ushort encMsptX10 = (ushort)Math.Min(60000, Math.Max(0, (int)Math.Round(localMspt * 10.0)));
+                    ushort encFrameX10 = (ushort)Math.Min(60000, Math.Max(0, (int)Math.Round(localFrameMs * 10.0)));
                     Transport.SendToPeer(1, SendChannel.UnreliableSequenced, PacketType.RttPong, w =>
                     {
                         w.Write(seq);
                         w.Write(hostTs);
                         w.Write(DXGame.Current?.IAIterationInt ?? 0);
+                        w.Write(encMsptX10);
+                        w.Write(encFrameX10);
                     });
                     break;
                 }
@@ -5994,6 +6162,23 @@ namespace TABCoopMod.Sync
                     {
                         int clientTick = r.ReadInt32();
                         UpdatePeerSimTick(senderId, clientTick);
+                    }
+                    if (r.BaseStream.Position + 4 <= r.BaseStream.Length)
+                    {
+                        double cMspt = r.ReadUInt16() * 0.1;
+                        double cFrame = r.ReadUInt16() * 0.1;
+                        if (cMspt >= 0.0 && cMspt <= 2000.0)
+                        {
+                            _peerSmoothedMsptMs[senderId] = _peerSmoothedMsptMs.TryGetValue(senderId, out double prevM) && prevM > 0.0
+                                ? prevM * 0.70 + cMspt * 0.30
+                                : cMspt;
+                        }
+                        if (cFrame >= 0.0 && cFrame <= 2000.0)
+                        {
+                            _peerSmoothedFrameMs[senderId] = _peerSmoothedFrameMs.TryGetValue(senderId, out double prevF) && prevF > 0.0
+                                ? prevF * 0.70 + cFrame * 0.30
+                                : cFrame;
+                        }
                     }
                     double rttMs = (Stopwatch.GetTimestamp() - hostTs) * 1000.0 / Stopwatch.Frequency;
                     if (rttMs < 0.0 || rttMs > 2000.0 || double.IsNaN(rttMs) || double.IsInfinity(rttMs))

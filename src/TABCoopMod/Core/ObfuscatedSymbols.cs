@@ -278,6 +278,10 @@ namespace TABCoopMod.Core
         public const string Method_ZXMapTheme_GetThemes        = "#=z4k5FO$EclQhr";
         public const string Type_ZXLevelExtension              = "ZX.GameSystems.ZXLevelExtension";
         public const string Type_ZXMapDrawer                   = "ZX.GameSystems.ZXMapDrawer";
+        public const string Method_ZXMapDrawer_Apply           = "#=zl2XxwLg=";
+        public const string Method_ZXMapDrawer_GetTheme        = "#=zdOGPDkb1HWU5";
+        public const string Type_ZXGameConfiguration           = "ZX.ZXGameConfiguration";
+        public const string Field_ZXGameConfig_GrassQuality    = "#=zPuWkRr5PFj8BYx6eOA==";
         public const string Type_ZXLevelEvent                  = "ZX.GameSystems.ZXLevelEvent";
         public const string Method_ZXLevelEvent_ScalePopulation = "#=z0XSLMcBEuHC4";
         public const string Type_CommandCenter                 = "ZX.Entities.CommandCenter";

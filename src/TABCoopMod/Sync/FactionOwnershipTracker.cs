@@ -1313,6 +1313,18 @@ namespace TABCoopMod.Sync
             return null;
         }
 
+        private static bool IsNonBlockingCosmeticEntity(DXEntity e)
+        {
+            if (e == null || e.Disposed) return true;
+            // Local 0x8000... cosmetic entities (GrassHerb, ambient street Colonists, Ravens, VFX)
+            // and non-ZXEntity decorative decals with PhysicalType == None never block buildings or units.
+            if ((e.ID & 0x8000000000000000UL) != 0UL) return true;
+            Type tZx = GameBridge.TypeZXEntity;
+            if (tZx != null && !tZx.IsInstanceOfType(e) && e.PhysicalType == DXBodyType.None)
+                return true;
+            return false;
+        }
+
         private static bool IsLiveAreaClearForCC(int cx, int cy, ZXTerrainResourceType[,] terrain, int nCells, bool requireMountainMargin = true)
         {
             // CC footprint is 5x5; require walkable Earth/Grass in 7x7 and mountain overhang buffer [-6..+5].
@@ -1341,7 +1353,7 @@ namespace TABCoopMod.Sync
                 for (int i = 0; i < entities.Count; i++)
                 {
                     var e = entities[i];
-                    if (e != null && !e.Disposed && !GameBridge.IsZombieType(e.GetType()))
+                    if (!IsNonBlockingCosmeticEntity(e) && !GameBridge.IsZombieType(e.GetType()))
                         return false;
                 }
             }
@@ -1363,7 +1375,19 @@ namespace TABCoopMod.Sync
                         var t = terrain[cx, cy];
                         if (t != ZXTerrainResourceType.Earth && t != ZXTerrainResourceType.Grass) continue;
                         var ents = DXWorldGrid.EntitiesAtCellArea(new Rectangle(cx, cy, 1, 1), uint.MaxValue);
-                        if (ents == null || ents.Count == 0)
+                        bool blocked = false;
+                        if (ents != null)
+                        {
+                            for (int i = 0; i < ents.Count; i++)
+                            {
+                                if (!IsNonBlockingCosmeticEntity(ents[i]))
+                                {
+                                    blocked = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!blocked)
                             return new Point(cx, cy);
                     }
                 }
