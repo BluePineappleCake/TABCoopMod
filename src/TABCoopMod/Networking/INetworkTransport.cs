@@ -42,6 +42,8 @@ namespace TABCoopMod.Networking
         SnapshotChunkRequest = 0x15,
         BandwidthProbeChunk = 0x16,
         BandwidthProbeAck = 0x17,
+        LanTcpEndpointExchange = 0x18,
+        LanTcpCutoverSync = 0x19,
         ClientInputReport = 0x20,
         TurnInputBroadcast = 0x21,
         HostPauseKeepalive = 0x22,
@@ -133,7 +135,7 @@ namespace TABCoopMod.Networking
     {
         public const int DefaultPort = 27099;
 
-        private sealed class TcpPeerSendWorker : IDisposable
+        internal sealed class TcpPeerSendWorker : IDisposable
         {
             private const int BulkWriteSliceBytes = 16 * 1024;
             private const int MaxUnreliableBacklogWhenBulkActive = 8;
@@ -659,7 +661,7 @@ namespace TABCoopMod.Networking
             }
         }
 
-        private static byte[] BuildFrameFromPayload(byte senderId, PacketType type, byte[] payload)
+        internal static byte[] BuildFrameFromPayload(byte senderId, PacketType type, byte[] payload)
         {
             int plen = payload?.Length ?? 0;
             byte[] frame = new byte[8 + plen];
@@ -1052,7 +1054,7 @@ namespace TABCoopMod.Networking
             return winner;
         }
 
-        private static bool IsLoopbackOrPrivateAddress(string host)
+        internal static bool IsLoopbackOrPrivateAddress(string host)
         {
             if (string.IsNullOrWhiteSpace(host)) return false;
             host = host.Trim();
@@ -1060,7 +1062,7 @@ namespace TABCoopMod.Networking
             return IPAddress.TryParse(host, out var ip) && IsLoopbackOrPrivateAddress(ip);
         }
 
-        private static bool IsLoopbackOrPrivateAddress(IPAddress ip)
+        internal static bool IsLoopbackOrPrivateAddress(IPAddress ip)
         {
             if (ip == null) return false;
             if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
@@ -1072,6 +1074,7 @@ namespace TABCoopMod.Networking
                 return b[0] == 10
                     || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
                     || (b[0] == 192 && b[1] == 168)
+                    || (b[0] == 100 && b[1] >= 64 && b[1] <= 127)
                     || (b[0] == 169 && b[1] == 254);
             }
 
@@ -1084,7 +1087,7 @@ namespace TABCoopMod.Networking
             return false;
         }
 
-        private static bool IsSocketDisconnected(TcpClient client)
+        internal static bool IsSocketDisconnected(TcpClient client)
         {
             try
             {

@@ -110,10 +110,10 @@ namespace TABCoopMod.Sync
             UnwrapTransport() is LocalTcpLoopbackTransport lan && lan.IsLanMode;
 
         /// <summary>
-        /// True only for genuinely local transports (same-machine loopback, or LAN peers that
-        /// joined via a loopback/private address) with chaos injection disabled. In this case
-        /// the host can keep input delay at one tick instead of treating frame-scheduling jitter
-        /// as WAN latency. frp/public LAN paths are excluded.
+        /// True only for genuinely local transports (same-machine loopback, LAN TCP peers, or Steam
+        /// peers upgraded onto LAN/Virtual-LAN TCP with &lt;=15ms RTT) with chaos injection disabled.
+        /// In this case the host keeps input delay at one tick instead of treating frame-scheduling
+        /// jitter as WAN latency.
         /// </summary>
         public static bool IsFastLocalPath
         {
@@ -122,37 +122,73 @@ namespace TABCoopMod.Sync
                 if (Transport == null) return false;
                 if (Transport is ChaosTransport chaos && chaos.IsChaosActive) return false;
 
-                if (!(UnwrapTransport() is LocalTcpLoopbackTransport local)) return false;
-                if (!local.IsLanMode) return true;
-                if (!local.IsHost)
+                var unwrapped = UnwrapTransport();
+                if (unwrapped is LocalTcpLoopbackTransport local)
                 {
-                    if (!local.IsLoopbackOrPrivateLanTarget) return false;
-                    // Mixed rooms (e.g. LAN + frp WAN) raise InputDelayTicks above 1t, and
-                    // Client-to-Host frp tunnels still appear as 127.0.0.1 despite WAN RTT.
-                    return InputDelayTicks <= MinInputDelayTicks
-                        && (LocalRttToHostMs < 0.0 || LocalRttToHostMs <= 15.0);
-                }
-
-                var peers = Transport.ConnectedPeers;
-                if (peers == null || peers.Count == 0) return false;
-
-                double now = DXHelper_Environment.Ticks;
-                bool hasClient = false;
-                for (int i = 0; i < peers.Count; i++)
-                {
-                    var p = peers[i];
-                    if (p == null || p.PlayerId == 1) continue;
-                    hasClient = true;
-                    if (!p.IsLocalOrPrivateLan) return false;
-                    if (_peerSmoothedRttMs.TryGetValue(p.PlayerId, out double peerRtt)
-                        && _peerRttSampleTicks.TryGetValue(p.PlayerId, out double sampleTs)
-                        && (now - sampleTs <= RttStalePeerMs || now < sampleTs)
-                        && peerRtt > 15.0)
+                    if (!local.IsLanMode) return true;
+                    if (!local.IsHost)
                     {
-                        return false;
+                        if (!local.IsLoopbackOrPrivateLanTarget) return false;
+                        // Mixed rooms (e.g. LAN + frp WAN) raise InputDelayTicks above 1t, and
+                        // Client-to-Host frp tunnels still appear as 127.0.0.1 despite WAN RTT.
+                        return InputDelayTicks <= MinInputDelayTicks
+                            && (LocalRttToHostMs < 0.0 || LocalRttToHostMs <= 15.0);
                     }
+
+                    var peers = Transport.ConnectedPeers;
+                    if (peers == null || peers.Count == 0) return false;
+
+                    double now = DXHelper_Environment.Ticks;
+                    bool hasClient = false;
+                    for (int i = 0; i < peers.Count; i++)
+                    {
+                        var p = peers[i];
+                        if (p == null || p.PlayerId == 1) continue;
+                        hasClient = true;
+                        if (!p.IsLocalOrPrivateLan) return false;
+                        if (_peerSmoothedRttMs.TryGetValue(p.PlayerId, out double peerRtt)
+                            && _peerRttSampleTicks.TryGetValue(p.PlayerId, out double sampleTs)
+                            && (now - sampleTs <= RttStalePeerMs || now < sampleTs)
+                            && peerRtt > 15.0)
+                        {
+                            return false;
+                        }
+                    }
+                    return hasClient;
                 }
-                return hasClient;
+
+                if (unwrapped is SteamP2PTransport steam)
+                {
+                    if (!steam.IsHost)
+                    {
+                        if (!steam.IsPeerLanTcpActive(1)) return false;
+                        return InputDelayTicks <= MinInputDelayTicks
+                            && (LocalRttToHostMs < 0.0 || LocalRttToHostMs <= 15.0);
+                    }
+
+                    var peers = Transport.ConnectedPeers;
+                    if (peers == null || peers.Count == 0) return false;
+
+                    double now = DXHelper_Environment.Ticks;
+                    bool hasClient = false;
+                    for (int i = 0; i < peers.Count; i++)
+                    {
+                        var p = peers[i];
+                        if (p == null || p.PlayerId == 1) continue;
+                        hasClient = true;
+                        if (!p.IsLocalOrPrivateLan && !steam.IsPeerLanTcpActive(p.PlayerId)) return false;
+                        if (_peerSmoothedRttMs.TryGetValue(p.PlayerId, out double peerRtt)
+                            && _peerRttSampleTicks.TryGetValue(p.PlayerId, out double sampleTs)
+                            && (now - sampleTs <= RttStalePeerMs || now < sampleTs)
+                            && peerRtt > 15.0)
+                        {
+                            return false;
+                        }
+                    }
+                    return hasClient;
+                }
+
+                return false;
             }
         }
 
@@ -4670,7 +4706,11 @@ namespace TABCoopMod.Sync
                 if (diag != null && diag.TryGetPeerDiagnostics(p.PlayerId, out var pDiag)
                     && pDiag.IsDirectUdp && pDiag.DirectRttMs > 0.0)
                 {
-                    peerDelayRtt = pDiag.DirectRttMs;
+                    // Keep sub-15ms physical LAN at 1 tick, while on >15ms VirtualLan/WAN UDP links
+                    // include up to +28ms of main-thread frame jitter so Client TickGate cushion matches LAN TCP.
+                    peerDelayRtt = pDiag.DirectRttMs <= 15.0
+                        ? pDiag.DirectRttMs
+                        : Math.Max(pDiag.DirectRttMs, mainRtt > 0.0 ? Math.Min(mainRtt, pDiag.DirectRttMs + 28.0) : pDiag.DirectRttMs);
                 }
                 if (peerDelayRtt > maxEffectiveDelayRtt)
                     maxEffectiveDelayRtt = peerDelayRtt;
