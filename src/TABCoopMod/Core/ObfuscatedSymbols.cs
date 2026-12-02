@@ -450,8 +450,12 @@ namespace TABCoopMod.Core
         public const string Type_ZombieHarpy                       = "ZX.Entities.ZombieHarpy";
         public const string Type_ZombieDressedA                    = "ZX.Entities.ZombieDressedA";
         public const string Type_ZombieWeakA                       = "ZX.Entities.ZombieWeakA";
+        public const string Type_ZombieWeakB                       = "ZX.Entities.ZombieWeakB";
+        public const string Type_ZombieWeakC                       = "ZX.Entities.ZombieWeakC";
         public const string Type_ZombieMediumA                     = "ZX.Entities.ZombieMediumA";
+        public const string Type_ZombieMediumB                     = "ZX.Entities.ZombieMediumB";
         public const string Type_ZombieWorkerA                     = "ZX.Entities.ZombieWorkerA";
+        public const string Type_ZombieWorkerB                     = "ZX.Entities.ZombieWorkerB";
 
         // ====================================================================
         // 22. Deterministic Fog-of-War & Watcher Cadence Isolation

@@ -6107,7 +6107,7 @@ namespace TABCoopMod.Determinism
                 && Testing.TestHarnessConfig.SoloDeterministicMode
                 && !LockstepClock.IsDeterministicModeActive)
             {
-                Sync.FactionOwnershipTracker.TryLoadFromLevelScriptVariables();
+                Sync.FactionOwnershipTracker.TryLoadLevelMetadataFromScriptVariables();
                 LockstepClock.CalibrateEntityIdCounterFromLoadedLevel(20261109);
             }
             LockstepClock.OnLevelLoadComplete();

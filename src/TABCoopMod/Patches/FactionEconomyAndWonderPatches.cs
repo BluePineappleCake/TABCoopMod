@@ -1905,10 +1905,12 @@ namespace TABCoopMod.Patches
         {
             // confirmModal == false means actual save execution is running now.
             if (__2) return;
-            if ((CoopSessionManager.IsMultiFactionActive || FactionOwnershipTracker.IsInitialized)
-                && GameBridge.CurrentLevelState != null)
+            if (GameBridge.CurrentLevelState != null)
             {
-                FactionOwnershipTracker.SaveToLevelScriptVariables();
+                if (CoopSessionManager.IsMultiFactionActive || FactionOwnershipTracker.IsInitialized)
+                    FactionOwnershipTracker.SaveToLevelScriptVariables();
+                else if (FactionOwnershipTracker.IsModCreatedLevel)
+                    FactionOwnershipTracker.SaveOriginMetaToLevelScriptVariables();
             }
         }
     }
@@ -1937,6 +1939,10 @@ namespace TABCoopMod.Patches
             if (CoopSessionManager.IsMultiFactionActive || FactionOwnershipTracker.IsInitialized)
             {
                 FactionOwnershipTracker.SaveToLevelScriptVariables();
+            }
+            else if (FactionOwnershipTracker.IsModCreatedLevel)
+            {
+                FactionOwnershipTracker.SaveOriginMetaToLevelScriptVariables();
             }
         }
     }

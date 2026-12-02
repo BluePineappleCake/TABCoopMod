@@ -350,7 +350,10 @@ namespace TABCoopMod.Core
         private static PropertyInfo _propGenReqCount;
         private static PropertyInfo _propGenReqGenSpeed;
         private static PropertyInfo _propGenReqAttackCC;
+        private static PropertyInfo _propGenReqMaxDispersion;
+        private static PropertyInfo _propGenReqGenSeed;
         private static MethodInfo _methodGenReqGetTemplate;
+        private static MethodInfo _methodGenReqSetTemplate;
         private static MethodInfo _methodCatalogDoomNestLarge, _methodCatalogDoomNestMedium, _methodCatalogDoomNestSmall;
         private static Type _typeCInfectionNest;
         private static PropertyInfo _propInfectionNestConfig;
@@ -364,8 +367,12 @@ namespace TABCoopMod.Core
         public static Type TypeZombieHarpy { get; private set; }
         public static Type TypeZombieDressedA { get; private set; }
         public static Type TypeZombieWeakA { get; private set; }
+        public static Type TypeZombieWeakB { get; private set; }
+        public static Type TypeZombieWeakC { get; private set; }
         public static Type TypeZombieMediumA { get; private set; }
+        public static Type TypeZombieMediumB { get; private set; }
         public static Type TypeZombieWorkerA { get; private set; }
+        public static Type TypeZombieWorkerB { get; private set; }
 
         /// <summary>
         /// Optional predicate set by FactionOwnershipTracker in Multi-Faction mode
@@ -811,7 +818,10 @@ namespace TABCoopMod.Core
                         _propGenReqCount = AccessTools.Property(_typeGenerationRequest, "Count");
                         _propGenReqGenSpeed = AccessTools.Property(_typeGenerationRequest, "GenerationSpeed");
                         _propGenReqAttackCC = AccessTools.Property(_typeGenerationRequest, "AttackCommandCenter");
+                        _propGenReqMaxDispersion = AccessTools.Property(_typeGenerationRequest, "MaxCellDispersionGeneration");
+                        _propGenReqGenSeed = AccessTools.Property(_typeGenerationRequest, "GenerationSeed");
                         _methodGenReqGetTemplate = AccessTools.Method(_typeGenerationRequest, ObfuscatedSymbols.Method_GenerationRequest_GetTemplate, Type.EmptyTypes);
+                        _methodGenReqSetTemplate = AccessTools.Method(_typeGenerationRequest, ObfuscatedSymbols.Method_GenerationRequest_SetTemplate);
                     }
                 }
                 _typeCInfectionNest = GameAssembly.GetType(ObfuscatedSymbols.Type_CInfectionNest);
@@ -832,8 +842,12 @@ namespace TABCoopMod.Core
                 TypeZombieHarpy = GameAssembly.GetType(ObfuscatedSymbols.Type_ZombieHarpy);
                 TypeZombieDressedA = GameAssembly.GetType(ObfuscatedSymbols.Type_ZombieDressedA);
                 TypeZombieWeakA = GameAssembly.GetType(ObfuscatedSymbols.Type_ZombieWeakA);
+                TypeZombieWeakB = GameAssembly.GetType(ObfuscatedSymbols.Type_ZombieWeakB);
+                TypeZombieWeakC = GameAssembly.GetType(ObfuscatedSymbols.Type_ZombieWeakC);
                 TypeZombieMediumA = GameAssembly.GetType(ObfuscatedSymbols.Type_ZombieMediumA);
+                TypeZombieMediumB = GameAssembly.GetType(ObfuscatedSymbols.Type_ZombieMediumB);
                 TypeZombieWorkerA = GameAssembly.GetType(ObfuscatedSymbols.Type_ZombieWorkerA);
+                TypeZombieWorkerB = GameAssembly.GetType(ObfuscatedSymbols.Type_ZombieWorkerB);
                 var catalogBuildingsType = GameAssembly.GetType($"{ObfuscatedSymbols.Type_EntityTemplateCatalog}+{ObfuscatedSymbols.NestedType_Catalog_Buildings}");
                 if (catalogBuildingsType != null)
                 {
@@ -1354,7 +1368,10 @@ namespace TABCoopMod.Core
                 Check(_propGenReqIDEvent, "GenerationRequest.IDEvent");
                 Check(_propGenReqCount, "GenerationRequest.Count");
                 Check(_propGenReqGenSpeed, "GenerationRequest.GenerationSpeed");
+                Check(_propGenReqMaxDispersion, "GenerationRequest.MaxCellDispersionGeneration");
+                Check(_propGenReqGenSeed, "GenerationRequest.GenerationSeed");
                 Check(_methodGenReqGetTemplate, "GenerationRequest.GetTemplate");
+                Check(_methodGenReqSetTemplate, "GenerationRequest.SetTemplate");
                 Check(_typeCInfectionNest, "Type ZX.Components.CInfectionNest");
                 Check(_propInfectionNestFactor, "CInfectionNest.Configuration.InfectedFactor");
                 Check(_typeCMiniMapInfo, "Type ZX.Components.CMiniMapInfo");
@@ -1364,6 +1381,10 @@ namespace TABCoopMod.Core
                 Check(TypeZombieStrongA, "Type ZX.Entities.ZombieStrongA");
                 Check(TypeZombieVenom, "Type ZX.Entities.ZombieVenom");
                 Check(TypeZombieHarpy, "Type ZX.Entities.ZombieHarpy");
+                Check(TypeZombieWeakB, "Type ZX.Entities.ZombieWeakB");
+                Check(TypeZombieWeakC, "Type ZX.Entities.ZombieWeakC");
+                Check(TypeZombieMediumB, "Type ZX.Entities.ZombieMediumB");
+                Check(TypeZombieWorkerB, "Type ZX.Entities.ZombieWorkerB");
                 Check(_methodCatalogDoomNestLarge, "Catalog.DoomNestLarge");
                 Check(_methodCatalogDoomNestMedium, "Catalog.DoomNestMedium");
                 Check(_methodCatalogDoomNestSmall, "Catalog.DoomNestSmall");
@@ -1683,6 +1704,8 @@ namespace TABCoopMod.Core
             {
                 if (Sync.CoopSessionManager.IsMultiFactionActive || Sync.FactionOwnershipTracker.IsInitialized)
                     Sync.FactionOwnershipTracker.SaveToLevelScriptVariables();
+                else if (Sync.FactionOwnershipTracker.IsModCreatedLevel)
+                    Sync.FactionOwnershipTracker.SaveOriginMetaToLevelScriptVariables();
                 AccessTools.Method(typeof(ZXLevelState), ObfuscatedSymbols.Method_ZXLevelState_SaveTimeState)?.Invoke(ls, null);
             }
             _methodWriteSaveFile.Invoke(game, new object[] { fullFilePath });
@@ -6749,6 +6772,15 @@ namespace TABCoopMod.Core
                 }
                 PrepareForProgrammaticLoad();
 
+                if (Sync.CoopSessionManager.IsSessionActive && Sync.CoopSessionManager.Transport != null && Sync.CoopSessionManager.Transport.IsHost)
+                {
+                    bool wantModSurvival = (overrideMultiFaction ?? Sync.CoopSessionManager.IsMultiFactionActive)
+                        || (overridePlayerCount ?? Sync.CoopSessionManager.GetEffectivePeers().Count) >= 2;
+                    Sync.CoopSessionManager.SetHostLaunchIntent(wantModSurvival
+                        ? Sync.HostLaunchKind.NewSurvival
+                        : Sync.HostLaunchKind.None);
+                }
+
                 var game = ZXGameInstance;
                 var asyncTransitionMethod = AccessTools.Method(
                     TypeZXGame,
@@ -6817,6 +6849,13 @@ namespace TABCoopMod.Core
                         Sync.CoopBalanceManager.TestOverridePlayerCount = overridePlayerCount;
                         Sync.CoopBalanceManager.TestOverrideMultiFaction = overrideMultiFaction;
                         Sync.CoopBalanceManager.TestOverrideSpawnMode = overrideSpawnMode;
+                        if (overrideMultiFaction != true)
+                        {
+                            Sync.FactionOwnershipTracker.SetGeneratedMapMetadata(
+                                Sync.MultiFactionSpawnMode.Separated,
+                                Sync.MutationTendency.Balanced,
+                                seed);
+                        }
 
                         ModLogger.Info("[GameBridge] StartSurvivalAsync worker calling MapGenerator.Generate...");
                         generated = _methodMapGeneratorGenerate.Invoke(null, new[] { randParams }) as DXLevel;
@@ -6864,19 +6903,33 @@ namespace TABCoopMod.Core
                             else if (overrideMultiFaction == true && !Sync.CoopSessionManager.IsSessionActive)
                             {
                                 int pCount = Math.Max(2, Math.Min(3, overridePlayerCount ?? 2));
+                                var effPreset = overridePreset ?? Sync.CoopBalancePreset.Balanced;
                                 Sync.CoopSessionManager.ApplySyncedMultiFactionSettings(
                                     Sync.CoopGameMode.MultiFaction,
                                     Sync.CoopSessionManager.DefeatRule);
+                                Sync.CoopSessionManager.ApplySyncedBalancePreset(effPreset);
+                                Sync.FactionOwnershipTracker.MarkPendingModCreatedGeneration(
+                                    Sync.CoopGameMode.MultiFaction,
+                                    effPreset);
+                                Sync.FactionOwnershipTracker.ConsumePendingModCreatedGeneration(out _, out _);
                                 Sync.FactionOwnershipTracker.AssignInitialOwnershipFromLevel(pCount);
                                 Sync.FactionOwnershipTracker.SaveToLevelScriptVariables();
                                 Patches.MultiWaveSwarmContext.Reset();
                             }
                             else if (!Sync.CoopSessionManager.IsSessionActive)
                             {
+                                var effPreset = overridePreset ?? Sync.CoopBalancePreset.Vanilla;
+                                bool isModArchon = (overridePlayerCount ?? 1) >= 2;
                                 Sync.CoopSessionManager.ApplySyncedMultiFactionSettings(
                                     Sync.CoopGameMode.Archon,
                                     Sync.CoopSessionManager.DefeatRule);
-                                Sync.FactionOwnershipTracker.Reset();
+                                Sync.CoopSessionManager.ApplySyncedBalancePreset(effPreset);
+                                Sync.FactionOwnershipTracker.Reset(preservePendingGeneration: isModArchon);
+                                if (isModArchon)
+                                {
+                                    Sync.FactionOwnershipTracker.ConsumePendingModCreatedGeneration(out _, out _);
+                                    Sync.FactionOwnershipTracker.SaveOriginMetaToLevelScriptVariables();
+                                }
                             }
                         }
                         else
@@ -7052,6 +7105,9 @@ namespace TABCoopMod.Core
                 }
 
                 int trees16 = 0, grass16 = 0, water16 = 0, stone24 = 0, iron48 = 0, gold30 = 0;
+                double minMountainDist = 999.0;
+                int minMountainCheb = 999;
+                int landR14 = 0, walkOpen45 = 0, landReach45 = 0;
                 if (layerObj != null && layerTerrain != null && gN > 0)
                 {
                     int xMin = Math.Max(0, cx - 48), xMax = Math.Min(gN - 1, cx + 48);
@@ -7066,6 +7122,13 @@ namespace TABCoopMod.Core
                             if (d2 > 48 * 48) continue;
                             var o = layerObj[x, y];
                             var tr = layerTerrain[x, y];
+                            if (o == ZXMapLayerObjectType.Mountain)
+                            {
+                                double dm = Math.Sqrt(d2);
+                                if (dm < minMountainDist) minMountainDist = dm;
+                                int cheb = Math.Max(Math.Abs(dx), Math.Abs(dy));
+                                if (cheb < minMountainCheb) minMountainCheb = cheb;
+                            }
                             if (d2 <= 16 * 16)
                             {
                                 if (o == ZXMapLayerObjectType.Tree) trees16++;
@@ -7077,6 +7140,10 @@ namespace TABCoopMod.Core
                             if (o == ZXMapLayerObjectType.MineralIron) iron48++;
                         }
                     }
+
+                    Sync.MultiBaseMapGenerator.MeasureBaseFunnelDiagnostics(
+                        cx, cy, layerTerrain, layerObj, DXLevel.Current?.PlayableArea ?? RectangleF.Empty, gN,
+                        out landR14, out walkOpen45, out landReach45);
                 }
 
                 ccDetails.Add(new Dictionary<string, object>
@@ -7095,6 +7162,11 @@ namespace TABCoopMod.Core
                     ["iron48"] = iron48,
                     ["gold30"] = gold30,
                     ["oil48"] = oil48,
+                    ["minMountainDist"] = minMountainDist < 900.0 ? Math.Round(minMountainDist, 1) : -1.0,
+                    ["minMountainCheb"] = minMountainCheb < 900 ? minMountainCheb : -1,
+                    ["landR14"] = landR14,
+                    ["walkOpen45"] = walkOpen45,
+                    ["landReach45"] = landReach45,
                     ["nearestZombieDist"] = minZombieDist >= 0.0 ? Math.Round(minZombieDist, 1) : -1.0,
                     ["nearestDoomDist"] = minDoomDist >= 0.0 ? Math.Round(minDoomDist, 1) : -1.0
                 });
@@ -7138,6 +7210,13 @@ namespace TABCoopMod.Core
             res["mutationTendency"] = Sync.FactionOwnershipTracker.ActiveMutationTendency.ToString();
             res["allCcsConnected"] = allCcsConnected;
             res["cc1DistFromCenter"] = cc1CenterDist;
+            res["corridorsCarved"] = Sync.FactionOwnershipTracker.LastGenCorridorsCarved;
+            res["closeDoomQuotaRolled"] = Sync.FactionOwnershipTracker.LastGenCloseDoomQuotaRolled;
+            res["closeDoomExempted"] = Sync.FactionOwnershipTracker.LastGenCloseDoomExempted;
+            res["exemptedDoomEdgeDist"] = Sync.FactionOwnershipTracker.LastGenExemptedDoomEdgeDist >= 0.0
+                ? Math.Round(Sync.FactionOwnershipTracker.LastGenExemptedDoomEdgeDist, 1)
+                : -1.0;
+            res["rerollCount"] = Sync.FactionOwnershipTracker.LastGenRerollCount;
             return res;
         }
 
@@ -9418,6 +9497,48 @@ namespace TABCoopMod.Core
             return req != null && _propGenReqCount != null ? (int)_propGenReqCount.GetValue(req) : 0;
         }
 
+        public static void SetGenerationRequestCount(object req, int count)
+        {
+            if (req != null && _propGenReqCount != null)
+                _propGenReqCount.SetValue(req, Math.Max(0, count));
+        }
+
+        public static object CloneGenerationRequestForTemplate(object prototypeReq, DXEntityTemplate template, int count)
+        {
+            if (prototypeReq == null || template == null || count <= 0 || _typeGenerationRequest == null || _methodGenReqSetTemplate == null)
+                return null;
+            object inst = Activator.CreateInstance(_typeGenerationRequest);
+            if (_propGenReqIDEvent != null)
+                _propGenReqIDEvent.SetValue(inst, _propGenReqIDEvent.GetValue(prototypeReq));
+            if (_propGenReqAttackCC != null)
+                _propGenReqAttackCC.SetValue(inst, _propGenReqAttackCC.GetValue(prototypeReq));
+            if (_propGenReqMaxDispersion != null)
+                _propGenReqMaxDispersion.SetValue(inst, _propGenReqMaxDispersion.GetValue(prototypeReq));
+            if (_propGenReqGenSeed != null)
+                _propGenReqGenSeed.SetValue(inst, _propGenReqGenSeed.GetValue(prototypeReq));
+            if (_propGenReqGenSpeed != null)
+                _propGenReqGenSpeed.SetValue(inst, _propGenReqGenSpeed.GetValue(prototypeReq));
+            _methodGenReqSetTemplate.Invoke(inst, new object[] { template });
+            if (_propGenReqCount != null)
+                _propGenReqCount.SetValue(inst, count);
+            return inst;
+        }
+
+        public static float GetCurrentSurvivalZombiePopFactor()
+        {
+            try
+            {
+                object survivalParams = GetGameStateProperty("SurvivalModeParams");
+                if (survivalParams != null && _propRandomParamsFactorZombiePop != null)
+                {
+                    float v = (float)_propRandomParamsFactorZombiePop.GetValue(survivalParams);
+                    if (v > 0f) return v;
+                }
+            }
+            catch { }
+            return 1.0f;
+        }
+
         public static int GetGenerationRequestSpeed(object req)
         {
             return req != null && _propGenReqGenSpeed != null ? (int)_propGenReqGenSpeed.GetValue(req) : 6;
@@ -9427,6 +9548,28 @@ namespace TABCoopMod.Core
         {
             if (req != null && _propGenReqGenSpeed != null)
                 _propGenReqGenSpeed.SetValue(req, Math.Max(1, Math.Min(12, speed)));
+        }
+
+        public static int GetGenerationRequestMaxDispersion(object req)
+        {
+            return req != null && _propGenReqMaxDispersion != null ? (int)_propGenReqMaxDispersion.GetValue(req) : 0;
+        }
+
+        public static void SetGenerationRequestMaxDispersion(object req, int dispersion)
+        {
+            if (req != null && _propGenReqMaxDispersion != null)
+                _propGenReqMaxDispersion.SetValue(req, Math.Max(0, dispersion));
+        }
+
+        public static int GetGenerationRequestSeed(object req)
+        {
+            return req != null && _propGenReqGenSeed != null ? (int)_propGenReqGenSeed.GetValue(req) : 0;
+        }
+
+        public static void SetGenerationRequestSeed(object req, int seed)
+        {
+            if (req != null && _propGenReqGenSeed != null)
+                _propGenReqGenSeed.SetValue(req, seed);
         }
 
         public static DXEntityTemplate GetGenerationRequestTemplate(object req)

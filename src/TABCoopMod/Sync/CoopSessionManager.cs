@@ -37,6 +37,14 @@ namespace TABCoopMod.Sync
         InGame = 4
     }
 
+    public enum HostLaunchKind : byte
+    {
+        None = 0,
+        NewSurvival = 1,
+        LoadSave = 2,
+        CustomMap = 3
+    }
+
     public enum LobbyHostNoticeType : byte
     {
         PhaseChanged = 1,
@@ -71,6 +79,7 @@ namespace TABCoopMod.Sync
         public static MultiFactionDefeatRule DefeatRule { get; private set; } = MultiFactionDefeatRule.AllBasesLost;
         public static MultiFactionSpawnMode SpawnMode { get; private set; } = MultiFactionSpawnMode.Separated;
         public static bool IsMultiFactionActive => IsSessionActive && GameMode == CoopGameMode.MultiFaction;
+        public static HostLaunchKind HostLaunchIntent { get; private set; } = HostLaunchKind.None;
         public static string HostActionHint { get; private set; } = string.Empty;
         public static bool ShouldOpenLobbyOnMainMenu { get; set; }
         public static string HostOriginalSaveName { get; private set; } = string.Empty;
@@ -405,6 +414,7 @@ namespace TABCoopMod.Sync
         private static byte _deferredSessionStartProtoFlags;
         private static ushort _deferredSessionStartPosQuant;
         private static ushort _deferredSessionStartVelQuant;
+        private static CoopBalancePreset _deferredSessionStartBalancePreset;
         private static bool _hasEnteredSyncedLevelInMatch;
         private static ulong[][] _pendingResyncSelectionGroups;
         private static bool _lateJoinInProgress;
@@ -1178,9 +1188,16 @@ namespace TABCoopMod.Sync
             LobbyStateChanged?.Invoke();
         }
 
+        public static void SetHostLaunchIntent(HostLaunchKind kind)
+        {
+            HostLaunchIntent = kind;
+        }
+
         public static void SetHostRoomPhase(LobbyRoomPhase phase, string hint = "")
         {
             if (!IsSessionActive || !Transport.IsHost) return;
+            if (phase == LobbyRoomPhase.Idle || phase == LobbyRoomPhase.InLobby)
+                HostLaunchIntent = HostLaunchKind.None;
             RoomPhase = phase;
             HostActionHint = hint ?? string.Empty;
             BroadcastLobbyRoster();
@@ -1200,9 +1217,25 @@ namespace TABCoopMod.Sync
         public static void ToggleBalancePreset()
         {
             if (!IsSessionActive || !Transport.IsHost) return;
-            SetBalancePreset(BalancePreset == CoopBalancePreset.Balanced
-                ? CoopBalancePreset.Vanilla
-                : CoopBalancePreset.Balanced);
+            CoopBalancePreset next;
+            switch (BalancePreset)
+            {
+                case CoopBalancePreset.Balanced:
+                    next = CoopBalancePreset.BalancedPlus;
+                    break;
+                case CoopBalancePreset.BalancedPlus:
+                    next = CoopBalancePreset.Vanilla;
+                    break;
+                default:
+                    next = CoopBalancePreset.Balanced;
+                    break;
+            }
+            SetBalancePreset(next);
+        }
+
+        internal static void ApplySyncedBalancePreset(CoopBalancePreset preset)
+        {
+            BalancePreset = preset;
         }
 
         public static void SetGameMode(CoopGameMode mode)
@@ -1702,6 +1735,7 @@ namespace TABCoopMod.Sync
                 }
             }
             RoomPhase = LobbyRoomPhase.InLobby;
+            HostLaunchIntent = HostLaunchKind.None;
             BalancePreset = CoopBalancePreset.Balanced;
             GameMode = CoopGameMode.Archon;
             DefeatRule = MultiFactionDefeatRule.AllBasesLost;
@@ -1731,6 +1765,7 @@ namespace TABCoopMod.Sync
             Transport.ConnectToHost(targetAddressOrSteamId);
 
             RoomPhase = LobbyRoomPhase.InLobby;
+            HostLaunchIntent = HostLaunchKind.None;
             BalancePreset = CoopBalancePreset.Balanced;
             GameMode = CoopGameMode.Archon;
             DefeatRule = MultiFactionDefeatRule.AllBasesLost;
@@ -1752,6 +1787,7 @@ namespace TABCoopMod.Sync
             CommandExecutor.IsReplayingCommand = false;
             IsInSyncedLevel = false;
             RoomPhase = LobbyRoomPhase.Idle;
+            HostLaunchIntent = HostLaunchKind.None;
             BalancePreset = CoopBalancePreset.Balanced;
             GameMode = CoopGameMode.Archon;
             DefeatRule = MultiFactionDefeatRule.AllBasesLost;
@@ -2572,11 +2608,27 @@ namespace TABCoopMod.Sync
                 {
                     if (!FactionOwnershipTracker.IsInitialized)
                     {
-                        byte[] slots = GetOccupiedFactionSlotsSorted();
-                        FactionOwnershipTracker.EnsureExtraCommandCentersInLiveLevel(slots.Length, slots);
-                        FactionOwnershipTracker.AssignInitialOwnershipFromLevel(slots.Length, slots);
+                        if (FactionOwnershipTracker.HasPendingCcOwners)
+                        {
+                            byte[] slots = GetOccupiedFactionSlotsSorted();
+                            FactionOwnershipTracker.AssignInitialOwnershipFromLevel(slots.Length, slots);
+                        }
+                        else
+                        {
+                            ModLogger.Warn("[CoopSessionManager] Multi-Faction active without initialized or pending generated CCs; reverting non-mod map to Archon Vanilla.");
+                            FactionOwnershipTracker.Reset(preservePendingGeneration: false);
+                            ApplySyncedMultiFactionSettings(CoopGameMode.Archon, MultiFactionDefeatRule.AllBasesLost);
+                            ApplySyncedBalancePreset(CoopBalancePreset.Vanilla);
+                            SyncLocalFactionSlotFromRoster();
+                            BroadcastLobbyRoster();
+                        }
                     }
-                    FactionOwnershipTracker.SaveToLevelScriptVariables();
+                    if (IsMultiFactionActive)
+                        FactionOwnershipTracker.SaveToLevelScriptVariables();
+                }
+                else if (FactionOwnershipTracker.IsModCreatedLevel)
+                {
+                    FactionOwnershipTracker.SaveOriginMetaToLevelScriptVariables();
                 }
 
                 string curSaveName = GameBridge.CurrentGameStateName;
@@ -3058,13 +3110,15 @@ namespace TABCoopMod.Sync
                 w.Write(protoFlags);
                 w.Write((ushort)SyncedPhysicsPosQuantScale);
                 w.Write((ushort)SyncedPhysicsVelQuantScale);
+                w.Write((byte)BalancePreset);
             });
-            ModLogger.InfoImmediate($"[CoopSessionManager] Host+Client barrier satisfied; entered synced level and sent SessionStart at tick={startTick}, seed={CurrentSessionSeed}, inputDelay={InputDelayTicks}, physQuant={SyncedPhysicsPosQuantScale}/{SyncedPhysicsVelQuantScale}!");
+            ModLogger.InfoImmediate($"[CoopSessionManager] Host+Client barrier satisfied; entered synced level and sent SessionStart at tick={startTick}, seed={CurrentSessionSeed}, inputDelay={InputDelayTicks}, physQuant={SyncedPhysicsPosQuantScale}/{SyncedPhysicsVelQuantScale}, preset={BalancePreset}!");
         }
 
-        private static void ApplySessionStart(int startTick, int seed, long idCounter, byte hostDelay, byte protoFlags, ushort posQuant, ushort velQuant)
+        private static void ApplySessionStart(int startTick, int seed, long idCounter, byte hostDelay, byte protoFlags, ushort posQuant, ushort velQuant, CoopBalancePreset balancePreset = CoopBalancePreset.Balanced)
         {
             ResetSyncTrackingState();
+            BalancePreset = balancePreset;
             _useCompactWireProtocol = (protoFlags & SessionStartProtoFlag_CompactBinary) != 0;
             SyncedAdaptivePhysicsIterations = (protoFlags & SessionStartProtoFlag_AdaptivePhysIter) != 0;
             SyncedZombieDormancy = (protoFlags & SessionStartProtoFlag_ZombieDormancy) != 0;
@@ -3621,7 +3675,7 @@ namespace TABCoopMod.Sync
                 if (_hostSnapshotReloadPending && _hostWaitingOwnReload)
                 {
                     SyncLocalFactionSlotFromRoster();
-                    FactionOwnershipTracker.TryLoadFromLevelScriptVariables();
+                    FactionOwnershipTracker.TryLoadLevelMetadataFromScriptVariables();
                     if (FactionOwnershipTracker.IsInitialized)
                     {
                         FactionOwnershipTracker.EnsureUnownedPlayerEntitiesAssigned();
@@ -3661,20 +3715,54 @@ namespace TABCoopMod.Sync
                         HostOriginalSaveName = loadedSaveName;
                     }
 
-                    // Reset any stale static Multi-Faction state before probing the newly loaded/generated level,
-                    // while preserving _pendingCcOwners & map metadata if MultiBaseMapGenerator just ran.
-                    FactionOwnershipTracker.Reset(preservePendingGeneration: true);
+                    // Only preserve pending generated bases/origin if Host explicitly launched New Survival;
+                    // Load Save and Custom Map never inherit pending generation state.
+                    bool allowPendingGen = HostLaunchIntent == HostLaunchKind.NewSurvival;
+                    HostLaunchIntent = HostLaunchKind.None;
+                    FactionOwnershipTracker.Reset(preservePendingGeneration: allowPendingGen);
                     FactionContextManager.Reset();
                     WonderCrowdfundManager.Reset();
 
-                    bool restoredMultiFaction = FactionOwnershipTracker.TryLoadFromLevelScriptVariables();
-                    if (restoredMultiFaction)
+                    if (FactionOwnershipTracker.HasPendingCcOwners)
+                    {
+                        FactionOwnershipTracker.ConsumePendingModCreatedGeneration(out _, out var mfPreset);
+                        ApplySyncedMultiFactionSettings(CoopGameMode.MultiFaction, DefeatRule);
+                        ApplySyncedBalancePreset(mfPreset);
+                        BroadcastLobbyRoster();
+                    }
+                    else if (FactionOwnershipTracker.ConsumePendingModCreatedGeneration(out _, out var archonPreset))
+                    {
+                        ApplySyncedMultiFactionSettings(CoopGameMode.Archon, MultiFactionDefeatRule.AllBasesLost);
+                        ApplySyncedBalancePreset(archonPreset);
+                        FactionOwnershipTracker.SaveOriginMetaToLevelScriptVariables();
+                        SyncLocalFactionSlotFromRoster();
+                        BroadcastLobbyRoster();
+                    }
+                    else if (FactionOwnershipTracker.TryLoadFromLevelScriptVariables())
                     {
                         RestoreRosterSlotsFromSavedBindings();
                         SyncLocalFactionSlotFromRoster();
                         FactionOwnershipTracker.EnsureUnownedPlayerEntitiesAssigned();
                         FactionContextManager.EnsureInitializedAfterRestore();
                         BroadcastLobbyRoster();
+                    }
+                    else if (FactionOwnershipTracker.TryLoadOriginMetaFromScriptVariables(out _, out var savedArchonPreset))
+                    {
+                        ApplySyncedMultiFactionSettings(CoopGameMode.Archon, MultiFactionDefeatRule.AllBasesLost);
+                        ApplySyncedBalancePreset(savedArchonPreset);
+                        SyncLocalFactionSlotFromRoster();
+                        BroadcastLobbyRoster();
+                    }
+                    else
+                    {
+                        // Non-Mod-created map (Vanilla singleplayer save, Custom Map .zxmap, Workshop map, Challenge):
+                        // Ignore Lobby settings, default strictly to Archon + Vanilla rules, and never convert!
+                        FactionOwnershipTracker.Reset(preservePendingGeneration: false);
+                        ApplySyncedMultiFactionSettings(CoopGameMode.Archon, MultiFactionDefeatRule.AllBasesLost);
+                        ApplySyncedBalancePreset(CoopBalancePreset.Vanilla);
+                        SyncLocalFactionSlotFromRoster();
+                        BroadcastLobbyRoster();
+                        ModLogger.Info("[CoopSessionManager] Non-mod map/save loaded -> forced Archon mode & Vanilla rules (no multi-base conversion, no mod balance/wave alterations).");
                     }
 
                     SetHostRoomPhase(LobbyRoomPhase.HostLoadingLevel, "正在同步关卡...");
@@ -3687,7 +3775,7 @@ namespace TABCoopMod.Sync
 
             _awaitingSnapshotLoad = false;
             SyncLocalFactionSlotFromRoster();
-            FactionOwnershipTracker.TryLoadFromLevelScriptVariables();
+            FactionOwnershipTracker.TryLoadLevelMetadataFromScriptVariables();
             if (FactionOwnershipTracker.IsInitialized)
             {
                 FactionOwnershipTracker.EnsureUnownedPlayerEntitiesAssigned();
@@ -3715,7 +3803,8 @@ namespace TABCoopMod.Sync
                     _deferredSessionStartHostDelay,
                     _deferredSessionStartProtoFlags,
                     _deferredSessionStartPosQuant,
-                    _deferredSessionStartVelQuant);
+                    _deferredSessionStartVelQuant,
+                    _deferredSessionStartBalancePreset);
             }
         }
 
@@ -5212,6 +5301,13 @@ namespace TABCoopMod.Sync
                     byte protoFlags = r.BaseStream.Position < r.BaseStream.Length ? r.ReadByte() : (byte)0;
                     ushort posQuant = r.BaseStream.Position + 2 <= r.BaseStream.Length ? r.ReadUInt16() : (ushort)256;
                     ushort velQuant = r.BaseStream.Position + 2 <= r.BaseStream.Length ? r.ReadUInt16() : (ushort)256;
+                    CoopBalancePreset syncedPreset = BalancePreset;
+                    if (r.BaseStream.Position < r.BaseStream.Length)
+                    {
+                        byte rawPreset = r.ReadByte();
+                        if (rawPreset <= (byte)CoopBalancePreset.BalancedPlus)
+                            syncedPreset = (CoopBalancePreset)rawPreset;
+                    }
                     if (_awaitingSnapshotLoad || LockstepClock.LoadingLevel || !string.IsNullOrEmpty(_pendingClientSnapshotLoadPath))
                     {
                         _deferredSessionStartPending = true;
@@ -5222,10 +5318,11 @@ namespace TABCoopMod.Sync
                         _deferredSessionStartProtoFlags = protoFlags;
                         _deferredSessionStartPosQuant = posQuant;
                         _deferredSessionStartVelQuant = velQuant;
+                        _deferredSessionStartBalancePreset = syncedPreset;
                         ModLogger.InfoImmediate($"[CoopSessionManager] Deferred SessionStart from Host (tick={startTick}, localTick={DXGame.Current?.IAIterationInt ?? 0}) while local snapshot load completes.");
                         break;
                     }
-                    ApplySessionStart(startTick, seed, idCounter, hostDelay, protoFlags, posQuant, velQuant);
+                    ApplySessionStart(startTick, seed, idCounter, hostDelay, protoFlags, posQuant, velQuant, syncedPreset);
                     break;
                 }
 
