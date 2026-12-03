@@ -387,6 +387,9 @@ namespace TABCoopMod.Sync
         public const int MinInputDelayTicks = 1;
         public const int MaxInputDelayTicks = 4;
         public static int InputDelayTicks { get; private set; } = 1;
+
+        private static readonly int ForcedInputDelayTicks =
+            int.TryParse(Environment.GetEnvironmentVariable("TABCOOP_FORCE_INPUT_DELAY"), out int forcedDelay) ? forcedDelay : 0;
         public static double CurrentSmoothedRttMs { get; private set; }
         public static double LocalRttToHostMs { get; private set; } = -1.0;
 
@@ -4172,7 +4175,10 @@ namespace TABCoopMod.Sync
 
                 var gx = DXGame.Current;
                 bool hostEnginePaused = gx != null && gx.Paused;
-                if (!_levelEndedSynced && (hostEnginePaused || LockstepClock.PausedBySession || _hostLastBroadcastSimTick < 0))
+                // A sealed SetPaused(true) that never took effect (cur already past its tick) must not
+                // leave the gate starving: the tick-start emission is skipped while the gate is blocked.
+                bool sealStale = _hostSealedPauseAtTick >= 0 && (gx?.IAIterationInt ?? 0) > _hostSealedPauseAtTick;
+                if (!_levelEndedSynced && (hostEnginePaused || LockstepClock.PausedBySession || _hostLastBroadcastSimTick < 0 || sealStale))
                 {
                     int cur = gx?.IAIterationInt ?? 0;
                     EmitHostTurns(cur);
@@ -4567,7 +4573,12 @@ namespace TABCoopMod.Sync
 
             bool sessionPaused = LockstepClock.PausedBySession;
             bool engineModalPaused = !sessionPaused && DXGame.Current != null && DXGame.Current.Paused;
-            if (sessionPaused || (_hostSealedPauseAtTick >= 0 && cur >= _hostSealedPauseAtTick))
+            // Keep the seal alive through cur == sealedTick: OnSimulationTickStarting(T) runs BEFORE
+            // FlushDueTurnCommands(T) executes the SetPaused(true) stamped at T, so clearing the seal
+            // at cur == T would let this call broadcast fill turns up to T+delay. The host would then
+            // pause with _hostLastBroadcastTargetTick > pausedTick+1 and the later SetPaused(false)
+            // (stamped at that target tick) could never be flushed while paused -> resume deadlock.
+            if (sessionPaused || (_hostSealedPauseAtTick >= 0 && cur > _hostSealedPauseAtTick))
                 _hostSealedPauseAtTick = -1;
 
             if (engineModalPaused)
@@ -4620,7 +4631,7 @@ namespace TABCoopMod.Sync
             // Once a SetPaused(true) turn has been broadcast at _hostSealedPauseAtTick, do not advance
             // _hostLastBroadcastTargetTick past _hostSealedPauseAtTick while cur steps up to it (1-2 ticks),
             // so both peers enter PausedBySession with cur == _hostLastBroadcastTargetTick.
-            if (_hostSealedPauseAtTick >= 0 && cur < _hostSealedPauseAtTick)
+            if (_hostSealedPauseAtTick >= 0 && cur <= _hostSealedPauseAtTick)
                 return;
 
             bool hasTurn = false;
@@ -5157,6 +5168,10 @@ namespace TABCoopMod.Sync
             else if (effectiveDelayRtt > 64.0) desired = (cur >= 3 && effectiveDelayRtt >= 82.0) ? 3 : 2;
             else if (cur == 2 && effectiveDelayRtt >= 50.0) desired = 2;
             else desired = 1;
+
+            // Test-only override: loopback is always "fast local" (delay 1), so cross-machine
+            // delays of 2..4 ticks cannot otherwise be exercised by automated runs.
+            if (ForcedInputDelayTicks > 0) desired = ForcedInputDelayTicks;
 
             desired = Math.Max(MinInputDelayTicks, Math.Min(MaxInputDelayTicks, desired));
             if (desired == cur) return;
