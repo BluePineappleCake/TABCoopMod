@@ -580,12 +580,10 @@ namespace TABCoopMod.Patches
         {
             if (__instance == null || __instance.Disposed || LockstepClock.LoadingLevel)
                 return;
-            if (!CoopSessionManager.IsMultiFactionActive)
-                return;
 
             // DXEntity.~DXEntity() invokes Dispose() without GC.SuppressFinalize or checking Disposed.
             // After a snapshot reload, stale pre-reload DXEntity instances share identical IDs with the
-            // live entities; never erase ownership when a different live instance owns this ID.
+            // live entities; never erase ownership or debuff state when a different live instance owns this ID.
             var game = DXGame.Current;
             if (game != null)
             {
@@ -593,6 +591,11 @@ namespace TABCoopMod.Patches
                 if (live != null && !object.ReferenceEquals(live, __instance))
                     return;
             }
+
+            CoopTechManager.NotifyEntityDeadOrDisposed(__instance.ID);
+
+            if (!CoopSessionManager.IsMultiFactionActive)
+                return;
 
             FactionOwnershipTracker.RememberInstanceOwnerBeforeDispose(__instance);
             FactionOwnershipTracker.RemoveEntity(__instance.ID);

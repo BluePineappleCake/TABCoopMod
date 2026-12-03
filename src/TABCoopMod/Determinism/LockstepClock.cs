@@ -3324,8 +3324,11 @@ namespace TABCoopMod.Determinism
                 if (inCoop)
                 {
                     int pausedTick = __instance.IAIterationInt;
-                    if (LockstepClock.TickGate == null || LockstepClock.TickGate.IsTickReady(pausedTick))
-                        Sync.CoopSessionManager.FlushDueTurnCommands(pausedTick);
+                    int flushTick = (LockstepClock.TickGate == null || LockstepClock.TickGate.IsTickReady(pausedTick + 1))
+                        ? (pausedTick + 1)
+                        : pausedTick;
+                    if (LockstepClock.TickGate == null || LockstepClock.TickGate.IsTickReady(flushTick))
+                        Sync.CoopSessionManager.FlushDueTurnCommands(flushTick);
                 }
                 LockstepClock.ResetHostTickPacing();
                 LockstepClock.SetDeterministicGameTime(__instance, DXGame.LastGameTimeIAUpdate);
@@ -6569,6 +6572,8 @@ namespace TABCoopMod.Determinism
                 Sync.FactionOwnershipTracker.TryLoadLevelMetadataFromScriptVariables();
                 LockstepClock.CalibrateEntityIdCounterFromLoadedLevel(20261109);
             }
+            if (!Sync.CoopSessionManager.IsSessionActive)
+                Sync.CoopTechManager.RefreshSceneStateAfterLoad();
             LockstepClock.OnLevelLoadComplete();
             LockstepClock.InvalidateAllStage4Caches();
             Testing.DeterministicReplayVerifier.OnLevelLoadComplete();

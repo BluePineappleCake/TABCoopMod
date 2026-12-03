@@ -3790,6 +3790,7 @@ namespace TABCoopMod.Sync
                         FactionContextManager.EnsureInitializedAfterRestore();
                         LockstepClock.NormalizeMovablesAndPhysicsState();
                     }
+                    CoopTechManager.RefreshSceneStateAfterLoad();
                     if (!string.IsNullOrWhiteSpace(HostOriginalSaveName)
                         && string.Equals(GameBridge.CurrentGameStateName, "coop_host_snapshot", StringComparison.OrdinalIgnoreCase))
                     {
@@ -3875,6 +3876,7 @@ namespace TABCoopMod.Sync
                         ModLogger.Info("[CoopSessionManager] Non-mod map/save loaded -> forced Archon mode & Vanilla rules (no multi-base conversion, no mod balance/wave alterations).");
                     }
 
+                    CoopTechManager.RefreshSceneStateAfterLoad();
                     SetHostRoomPhase(LobbyRoomPhase.HostLoadingLevel, "正在同步关卡...");
                     RequestSnapshotBroadcast();
                 }
@@ -3892,6 +3894,7 @@ namespace TABCoopMod.Sync
                 FactionContextManager.EnsureInitializedAfterRestore();
                 LockstepClock.NormalizeMovablesAndPhysicsState();
             }
+            CoopTechManager.RefreshSceneStateAfterLoad();
             RestoreLocalControlGroupsAfterMidGameReload();
             IsInSyncedLevel = false;
             _clientWaitingSessionStartAfterAck = true;
@@ -4210,8 +4213,11 @@ namespace TABCoopMod.Sync
                 && GameBridge.IsCurrentLevelSystemEnabled())
             {
                 int pausedTick = DXGame.Current?.IAIterationInt ?? 0;
-                if (_networkGate == null || _networkGate.IsTickReady(pausedTick))
-                    LockstepClock.RunInDeterministicContext(() => FlushDueTurnCommands(pausedTick));
+                int flushTick = (LockstepClock.PausedBySession && (_networkGate == null || _networkGate.IsTickReady(pausedTick + 1)))
+                    ? (pausedTick + 1)
+                    : pausedTick;
+                if (_networkGate == null || _networkGate.IsTickReady(flushTick))
+                    LockstepClock.RunInDeterministicContext(() => FlushDueTurnCommands(flushTick));
             }
 
             // Deferred game-menu open: the menu request first applies a synchronized pause, then
@@ -4466,9 +4472,13 @@ namespace TABCoopMod.Sync
             return a.TraceId.CompareTo(b.TraceId);
         }
 
-        private static bool CanDrainAllSymmetricAtPausedTick(int curSim)
+        private static bool CanDrainAllSymmetricAtPausedTick(int curSim, int pauseBoundaryTick)
         {
-            if (_hostLastBroadcastTargetTick > curSim || !LockstepClock.PausedBySession)
+            if (!LockstepClock.PausedBySession)
+                return false;
+            // When SetPaused(true) triggers at nextTick = curSim + 1 before IAIterationInt increments,
+            // both Host and Client settle in PausedBySession with curSim == pauseBoundaryTick - 1.
+            if (pauseBoundaryTick > curSim + 1 || _hostLastBroadcastTargetTick > pauseBoundaryTick)
                 return false;
 
             foreach (var p in GetEffectivePeers())
@@ -4575,7 +4585,7 @@ namespace TABCoopMod.Sync
             if (sessionPaused)
             {
                 int pauseTargetTick = Math.Max(cur, _hostLastBroadcastTargetTick);
-                bool canDrainAllSymAtPause = pauseTargetTick == cur && CanDrainAllSymmetricAtPausedTick(cur);
+                bool canDrainAllSymAtPause = CanDrainAllSymmetricAtPausedTick(cur, pauseTargetTick);
                 bool hasPausedTurn = false;
                 lock (_hostTurnBuffer) hasPausedTurn = _hostTurnBuffer.Count > 0;
                 if (!hasPausedTurn && IsMultiFactionActive)
@@ -5825,16 +5835,18 @@ namespace TABCoopMod.Sync
                     {
                         int curSim = DXGame.Current?.IAIterationInt ?? 0;
                         bool hostPaused = LockstepClock.PausedBySession || (DXGame.Current != null && DXGame.Current.Paused);
-                        int minSafeTick = (hostPaused && CanDrainAllSymmetricAtPausedTick(curSim))
-                            ? curSim
+                        int pauseBoundaryTick = Math.Max(curSim, _hostLastBroadcastTargetTick);
+                        bool canPlaceAtPauseBoundary = hostPaused && CanDrainAllSymmetricAtPausedTick(curSim, pauseBoundaryTick);
+                        int minSafeTick = canPlaceAtPauseBoundary
+                            ? pauseBoundaryTick
                             : Math.Max(_hostLastBroadcastTargetTick + 1, curSim + 1);
                         lock (_hostSymmetricQueue)
                         {
                             for (int i = 0; i < incomingCmds.Count; i++)
                             {
                                 var cmd = incomingCmds[i];
-                                int safeTick = (hostPaused && minSafeTick == curSim)
-                                    ? curSim
+                                int safeTick = canPlaceAtPauseBoundary
+                                    ? pauseBoundaryTick
                                     : Math.Max(cmd.TargetSimTick, minSafeTick);
                                 cmd.TargetSimTick = safeTick;
                                 if (!_hostSymmetricQueue.TryGetValue(safeTick, out var bucket))

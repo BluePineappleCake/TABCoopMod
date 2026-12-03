@@ -483,6 +483,10 @@ namespace TABCoopMod.Determinism
                 Mix(unchecked((long)mfEconHash));
                 Mix(unchecked((long)TABCoopMod.Sync.WonderCrowdfundManager.ComputeHash()));
             }
+            if (TABCoopMod.Sync.CoopTechManager.IsFeatureEnabled)
+            {
+                Mix(unchecked((long)TABCoopMod.Sync.CoopTechManager.ComputeHash()));
+            }
             digest.HardHash = hash;
 
             Mix(acc.PosChecksum);

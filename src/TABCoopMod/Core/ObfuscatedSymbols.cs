@@ -515,5 +515,29 @@ namespace TABCoopMod.Core
         public const string Method_ZXFileInfo_Read                 = "#=z0D4mh0Q=";
         public const string Method_ZXFile_Read                     = "#=zyuVTytDlXbMA";
         public const string Method_ZXFile_Write                    = "#=zxjEnyeUCASiC";
+
+        // ====================================================================
+        // 26. Co-op Extended Tech Tree (Mobility & AoE Balance) Symbols
+        // ====================================================================
+        public const string Method_ZXGame_InitCommands             = "#=zCr_j9C0uHkPXZ$SDGA==";
+        public const string Field_ZXGame_Language                  = "#=zCw_OUtk=";
+        public const string Method_ZXCommand_LoadParams            = "#=zS4$$Lew=";
+        public const string Method_ZXCommand_SetDefaultParams      = "#=znVNnwuDpcyTs";
+        public const string Method_ZXCommand_RefreshCostCache      = "#=zAUa9rQAiY6ek";
+        public const string Method_ZXCommand_CheckPerTickProd      = "#=z$HW1u2avGI2so0TLg6a61YZoudmtV6$W8A==";
+        public const string Method_ZXCommand_PerformEffect         = "#=zPZOGjUTtkdy$";
+        public const string Method_ZXCommand_GetProgressText       = "#=zr9E0Y2oTuyd6";
+        public const string Method_CMovable_ComputeSpeed           = "#=zRwhr6_cVbBr_";
+        public const string Method_Train_ReserveUpkeep             = "#=zEjiaQKLJuj2V5aXjiw==";
+        public const string Method_Train_ReleaseUpkeep             = "#=z6YYk1ExkWvhWXnV3NQ==";
+        public const string Type_SoldiersCenter                    = "ZX.Entities.SoldiersCenter";
+        public const string Type_AdvancedUnitCenter                = "ZX.Entities.AdvancedUnitCenter";
+        public const string Type_ShockingTower                     = "ZX.Entities.ShockingTower";
+        public const string Type_EnergyWoodTower                   = "ZX.Entities.EnergyWoodTower";
+        public const string Type_OilPlatform                       = "ZX.Entities.OilPlatform";
+        public const string Type_TechShockingTower                 = "ZX.Commands.TechShockingTower";
+        public const string Type_ZXCommandDefaultParams            = "ZX.ZXCommandDefaultParams";
+        public const string Type_ZXHelp                            = "ZX.ZXHelp";
+        public const string Field_LevelState_NeedsRecalculate      = "#=zQ8Gu1cgXAhdCN50qDUS4pPs=";
     }
 }
