@@ -326,6 +326,12 @@ namespace TABCoopMod.Core
         internal static MethodInfo MethodDXComponentSetEntityAttachLambda { get; private set; }
         internal static FieldInfo FieldDXComponentEntity { get; private set; }
         internal static MethodInfo MethodDXGameRemoveComponentFromList { get; private set; }
+        public static Type TypeZXFileInfo { get; private set; }
+        public static Type TypeZXModFile { get; private set; }
+        public static Type TypeZXModFileCustomLevel { get; private set; }
+        private static MethodInfo _methodZXFileInfoRead;
+        private static MethodInfo _methodZXFileRead;
+        private static MethodInfo _methodZXFileWrite;
         private static PropertyInfo _pMayorBonusEntities, _pMayorBonusTechs, _pMayorExtraGold, _pMayorExtraWood, _pMayorExtraStone, _pMayorExtraIron, _pMayorExtraOil;
         private static PropertyInfo _pMayorNameProp, _pMayorIdProp, _pMayorLevelProp, _pMayorQuoteProp, _pMayorActiveProp, _pMayorCustomProp;
 
@@ -1417,6 +1423,26 @@ namespace TABCoopMod.Core
                 Check(FieldDXComponentEntity, "DXComponent._Entity");
                 Check(MethodDXGameRemoveComponentFromList, "DXGame.RemoveComponentFromList");
 
+                TypeZXFileInfo = GameAssembly.GetType(ObfuscatedSymbols.Type_ZXFileInfo);
+                TypeZXModFile = GameAssembly.GetType(ObfuscatedSymbols.Type_ZXModFile);
+                TypeZXModFileCustomLevel = GameAssembly.GetType(ObfuscatedSymbols.Type_ZXModFileCustomLevel);
+                _methodZXFileInfoRead = TypeZXFileInfo != null
+                    ? AccessTools.Method(TypeZXFileInfo, ObfuscatedSymbols.Method_ZXFileInfo_Read, new[] { typeof(string) })
+                    : null;
+                Type zxFileBaseType = TypeZXModFile?.BaseType;
+                _methodZXFileRead = zxFileBaseType != null
+                    ? AccessTools.Method(zxFileBaseType, ObfuscatedSymbols.Method_ZXFile_Read, new[] { typeof(string) })
+                    : null;
+                _methodZXFileWrite = zxFileBaseType != null
+                    ? AccessTools.Method(zxFileBaseType, ObfuscatedSymbols.Method_ZXFile_Write, new[] { typeof(string) })
+                    : null;
+
+                Check(TypeZXFileInfo, "Type ZX.ZXFileInfo");
+                Check(TypeZXModFileCustomLevel, "Type ZX.ZXModFileCustomLevel");
+                Check(_methodZXFileInfoRead, "ZXFileInfo.Read");
+                Check(_methodZXFileRead, "ZXFile<ZXModFile>.Read");
+                Check(_methodZXFileWrite, "ZXFile<ZXModFile>.Write");
+
                 if (missingCount == 0)
                 {
                     TryCompileFastCommandDelegates();
@@ -1928,6 +1954,13 @@ namespace TABCoopMod.Core
                 DisableCameraIntroAnimation();
                 var game = _mZXGameCurrent?.Invoke(null, null) as DXGame;
                 if (game == null) return;
+
+                // Ensure any background DedicatedSimWorker tick finishes and releases mod entity caches
+                // BEFORE tearing down entities/physics so async worker writes or delayed GC finalizers
+                // never race ReadSaveFile / InitLevel / new cpSpace creation.
+                Determinism.DeterministicSandboxPatches.FlushPendingAsyncTick(game);
+                Determinism.DeterministicSandboxPatches.ResetAsyncTickState();
+
                 var field = AccessTools.Field(TypeZXGame, ObfuscatedSymbols.Field_ZXGame_LoadingFadeObj);
                 if (field?.GetValue(game) is DXObject fade && fade.Scene != null)
                 {
@@ -1947,7 +1980,14 @@ namespace TABCoopMod.Core
                     if (wasInLevel)
                     {
                         game.ClearEntities();
-                        ModLogger.Info("[GameBridge] Disabled active level system and cleared entities before in-level reload.");
+                        try
+                        {
+                            if (DXProject.Current != null) DXEntityPool.Clear();
+                            DXPool.Clear();
+                        }
+                        catch { }
+                        Determinism.LockstepClock.ZeroGameClockForWorldReset(game);
+                        ModLogger.Info("[GameBridge] Disabled active level system, cleared pools/entities, and zeroed pre-load clock before in-level reload.");
                     }
                 }
             }
@@ -2668,7 +2708,7 @@ namespace TABCoopMod.Core
             return ((int)a.Shape).CompareTo((int)b.Shape);
         }
 
-        public static void SortEntitiesById()
+        public static void SortEntitiesById(bool rebuildDynamicBodies = false)
         {
             try
             {
@@ -2676,7 +2716,8 @@ namespace TABCoopMod.Core
                 if (game == null) return;
 
                 var entitiesField = AccessTools.Field(typeof(DXGame), "_Entities");
-                if (entitiesField?.GetValue(game) is List<DXEntity> list && list.Count > 1)
+                List<DXEntity> list = entitiesField?.GetValue(game) as List<DXEntity>;
+                if (list != null && list.Count > 1)
                 {
                     list.Sort(CompareEntitiesDeterministically);
                     var indexField = AccessTools.Field(typeof(DXEntity), "_Index");
@@ -2786,7 +2827,51 @@ namespace TABCoopMod.Core
                 // DXPhysicWorld.Bodies in place WITHOUT calling Clear() — InitLevel also registers ~358
                 // static terrain/gate colliders directly via DXPhysicBody.CreateRectangle(userData:null
                 // or gate sub-bodies) that CreateBody() does not recreate.
-                AccessTools.Method(typeof(DXPhysicWorld), "FinishPhysics")?.Invoke(null, null);
+                var finishPhysics = AccessTools.Method(typeof(DXPhysicWorld), "FinishPhysics");
+                finishPhysics?.Invoke(null, null);
+
+                // Native Chipmunk2D cpSpace->dynamicShapes (cpBBTree) and cpShape->hashid depend on the
+                // exact order in which CreateBody() inserted dynamic shapes during async InitLevel — which
+                // varies between fresh MainMenu loads and in-level reloads (async CUnitsHolder callbacks,
+                // pooled fast-serialized units, etc.). Disposing all dynamic bodies empties dynamicShapes
+                // to root==NULL, aligns shapeIDCounter, and recreates every dynamic body in strict ascending
+                // Entity.ID order while leaving static terrain and Gate sub-bodies untouched.
+                if (rebuildDynamicBodies && list != null && list.Count > 0 && DXPhysicWorld.Handle != IntPtr.Zero)
+                {
+                    int rebuiltDyn = 0;
+                    lock (DXPhysicWorld.Sync)
+                    {
+                        for (int i = 0; i < list.Count; i++)
+                        {
+                            var e = list[i];
+                            if (e == null || e.Disposed || e.PhysicalType == DXBodyType.Static || e.PhysicalType == DXBodyType.None)
+                                continue;
+                            if (e.Body != null)
+                            {
+                                e.Body.Dispose();
+                                e.Body = null;
+                            }
+                        }
+
+                        long curIdCnt = System.Runtime.InteropServices.Marshal.ReadInt64(DXPhysicWorld.Handle, 0x58);
+                        long alignedIdCnt = Math.Max(65536L, (curIdCnt + 65535L) & ~65535L);
+                        System.Runtime.InteropServices.Marshal.WriteInt64(DXPhysicWorld.Handle, 0x58, alignedIdCnt);
+
+                        for (int i = 0; i < list.Count; i++)
+                        {
+                            var e = list[i];
+                            if (e == null || e.Disposed || !e.InScene || e.PhysicsDisabled)
+                                continue;
+                            if (e.PhysicalType == DXBodyType.Static || e.PhysicalType == DXBodyType.None)
+                                continue;
+                            e.CreateBody();
+                            rebuiltDyn++;
+                        }
+                    }
+                    finishPhysics?.Invoke(null, null);
+                    ModLogger.Info($"[GameBridge] Rebuilt {rebuiltDyn} dynamic cpSpace bodies in sorted entity-ID order.");
+                }
+
                 var bodies = DXPhysicWorld.Bodies;
                 if (bodies != null && bodies.Count > 1)
                 {
@@ -3631,8 +3716,44 @@ namespace TABCoopMod.Core
                             _fieldMovableTargetPos = movable.GetType().GetField("#=zx1L3mWRqDcT7", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
                         if (_fieldMovableTargetPos != null && _fieldMovableTargetPos.GetValue(movable) != null)
                             return true;
+                        if (_fieldMovablePendingPath != null && _fieldMovablePendingPath.GetValue(movable) != null)
+                            return true;
                     }
                 }
+            }
+            catch
+            {
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Returns true if the unit currently holds a non-idle command (e.g. Travel, Attack, Patrol,
+        /// Chase, Interact) or has shift-queued orders in CCommandable. Used to protect deterministic
+        /// player unit orders from being aborted by stale asynchronous PosDriftSync snapshots.
+        /// </summary>
+        public static bool HasActiveUnitMoveOrActionOrder(DXEntity entity)
+        {
+            if (entity == null || entity.Disposed) return false;
+            try
+            {
+                object cmdable = GetCommandableObject(entity);
+                if (cmdable == null) return false;
+
+                object curCmd = GetCurrentCommandObject(cmdable);
+                if (curCmd != null)
+                {
+                    string cmdName = curCmd.GetType().Name;
+                    if (!string.Equals(cmdName, "Stop", StringComparison.Ordinal)
+                        && !string.Equals(cmdName, "Hold", StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+                }
+
+                IList orders = GetOrdersQueued(cmdable);
+                if (orders != null && orders.Count > 0)
+                    return true;
             }
             catch
             {
@@ -4855,6 +4976,13 @@ namespace TABCoopMod.Core
                 }
 
                 if (!alignMoveTarget)
+                    return changed;
+
+                // Player unit commands (Travel, Attack, Patrol, Chase, Interact, etc.) are synchronized
+                // deterministically via NetCommand + CRallyPoint. Never overwrite CMovable.TargetPosition
+                // (especially with null from a stale or paused PosDriftSync epoch) on a player unit that
+                // holds an active order, otherwise BHSoldier immediately aborts the order back to Stop.
+                if (IsPlayerEntity(entity) && (HasActiveUnitMoveOrActionOrder(entity) || float.IsNaN(hostMoveX) || float.IsNaN(hostMoveY)))
                     return changed;
 
                 bool hostHasMove = !float.IsNaN(hostMoveX) && !float.IsNaN(hostMoveY) && !float.IsInfinity(hostMoveX) && !float.IsInfinity(hostMoveY);
@@ -10562,6 +10690,239 @@ namespace TABCoopMod.Core
             res["availableCount"] = cmdList.Count;
             res["commands"] = cmdList;
             return res;
+        }
+
+        // ====================================================================
+        // Workshop Placeholder CustomLevel.TABLevel Generation & Verification
+        // ====================================================================
+
+        /// <summary>
+        /// Generates a genuine, minimal CustomLevel.TABLevel using the engine's native ZXModFileCustomLevel
+        /// and ZipSerializer.WriteCrypted so that subscribing to TABCoopMod on Steam Workshop never triggers
+        /// the vanilla ZipSerializer.Current.Password leak when opening the Custom Levels menu, even on
+        /// vanilla clients that have not installed TABCoopMod into the game root yet.
+        /// </summary>
+        public static Dictionary<string, object> GenerateWorkshopPlaceholderLevel(string outputPath)
+        {
+            if (TypeZXModFileCustomLevel == null || _methodZXFileWrite == null)
+                throw new InvalidOperationException("ZXModFileCustomLevel bindings are not initialized.");
+            if (string.IsNullOrWhiteSpace(outputPath))
+                throw new ArgumentException("outputPath must not be empty.", nameof(outputPath));
+
+            string fullPath = System.IO.Path.GetFullPath(outputPath);
+            if (!string.Equals(System.IO.Path.GetFileName(fullPath), "CustomLevel.TABLevel", StringComparison.Ordinal))
+            {
+                string dir = System.IO.Path.GetDirectoryName(fullPath) ?? ".";
+                fullPath = System.IO.Path.Combine(dir, "CustomLevel.TABLevel");
+            }
+
+            string parentDir = System.IO.Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(parentDir))
+                System.IO.Directory.CreateDirectory(parentDir);
+
+            object modLevel = Activator.CreateInstance(TypeZXModFileCustomLevel, nonPublic: true);
+
+            AccessTools.Property(TypeZXModFile, "ID")?.SetValue(
+                modLevel,
+                new Guid("38401117-2700-4c6f-9f70-746162636f6f"),
+                null);
+            AccessTools.Property(TypeZXModFile, "ProjectAuthorName")?.SetValue(modLevel, "TABCoopMod", null);
+            AccessTools.Property(TypeZXModFile, "ProjectName")?.SetValue(
+                modLevel,
+                "~ [MOD说明] TABCoopMod 多人合作联机 Mod / Co-op Install Guide",
+                null);
+
+            string description =
+                "【说明：本条目是 TABCoopMod 联机模组的创意工坊兼容占位文件，并非独立地图】\r\n" +
+                "原版游戏打开“自定义地图”列表时会无条件读取所有已订阅工坊目录下的 CustomLevel.TABLevel；" +
+                "若工坊 Mod 目录缺少该文件，会触发原版 ZipSerializer 密码未重置缺陷并导致后续进入对局闪退。" +
+                "附带本兼容文件可彻底避免此问题（即使尚未安装 Mod 本体）。\r\n\r\n" +
+                "【如何安装并开启 2~3 人合作联机】\r\n" +
+                "1. 完全关闭游戏，打开工坊目录（steamapps\\workshop\\content\\644930\\3840111727）。\r\n" +
+                "2. 将目录内全部文件复制覆盖至《They Are Billions》游戏根目录（与 TheyAreBillions.exe 同级）。\r\n" +
+                "3. 启动游戏，点击主菜单新增的【多人合作模式 / CO-OP MULTIPLAYER】即可联机！\r\n\r\n" +
+                "[Steam Workshop Compatibility Placeholder for TABCoopMod]\r\n" +
+                "Copy all files from Workshop folder 3840111727 into your They Are Billions root directory " +
+                "(next to TheyAreBillions.exe), restart the game, and click CO-OP MULTIPLAYER on the Main Menu.";
+            AccessTools.Property(TypeZXModFile, "ProjectDescription")?.SetValue(modLevel, description, null);
+
+            DXLevel level = AccessTools.Property(TypeZXModFileCustomLevel, "Level")?.GetValue(modLevel, null) as DXLevel;
+            if (level?.Extension != null)
+            {
+                Type extType = level.Extension.GetType();
+                AccessTools.Property(extType, "ForceRandomGeneration")?.SetValue(level.Extension, true, null);
+                AccessTools.Property(extType, "GoalColonists")?.SetValue(level.Extension, (int?)1500, null);
+                AccessTools.Property(extType, "GoalSurviveLastSwarm")?.SetValue(level.Extension, (bool?)true, null);
+            }
+
+            using (Bitmap preview = CreateWorkshopPlaceholderPreviewBitmap())
+            {
+                AccessTools.Property(TypeZXModFile, "PreviewImage")?.SetValue(modLevel, preview, null);
+                _methodZXFileWrite.Invoke(modLevel, new object[] { fullPath });
+            }
+
+            var fi = new System.IO.FileInfo(fullPath);
+            return new Dictionary<string, object>
+            {
+                ["path"] = fullPath,
+                ["sizeBytes"] = fi.Exists ? fi.Length : 0L,
+                ["passwordAfterWrite"] = DXVision.Serialization.ZipSerializer.Current?.Password
+            };
+        }
+
+        private static Bitmap CreateWorkshopPlaceholderPreviewBitmap()
+        {
+            var bmp = new Bitmap(320, 180, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                g.Clear(Color.FromArgb(20, 25, 33));
+
+                using (var gridPen = new Pen(Color.FromArgb(34, 42, 54), 1f))
+                {
+                    for (int x = 16; x < 320; x += 24) g.DrawLine(gridPen, x, 0, x, 180);
+                    for (int y = 16; y < 180; y += 24) g.DrawLine(gridPen, 0, y, 320, y);
+                }
+
+                using (var borderPen = new Pen(Color.FromArgb(208, 168, 64), 3f))
+                {
+                    g.DrawRectangle(borderPen, 3, 3, 313, 173);
+                }
+                using (var innerPen = new Pen(Color.FromArgb(88, 74, 38), 1f))
+                {
+                    g.DrawRectangle(innerPen, 9, 9, 301, 161);
+                }
+
+                string fontName = "Microsoft YaHei";
+                try
+                {
+                    using (var test = new Font(fontName, 10f))
+                    {
+                        if (!string.Equals(test.Name, fontName, StringComparison.OrdinalIgnoreCase))
+                            fontName = FontFamily.GenericSansSerif.Name;
+                    }
+                }
+                catch { fontName = FontFamily.GenericSansSerif.Name; }
+
+                var sfCenter = new StringFormat
+                {
+                    Alignment = StringAlignment.Center,
+                    LineAlignment = StringAlignment.Center
+                };
+
+                using (var titleFont = new Font(fontName, 22f, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (var subFont = new Font(fontName, 13f, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (var noteFont = new Font(fontName, 11f, FontStyle.Regular, GraphicsUnit.Pixel))
+                using (var goldBrush = new SolidBrush(Color.FromArgb(236, 198, 92)))
+                using (var whiteBrush = new SolidBrush(Color.FromArgb(232, 238, 245)))
+                using (var mutedBrush = new SolidBrush(Color.FromArgb(164, 178, 196)))
+                {
+                    g.DrawString("TABCoopMod", titleFont, goldBrush, new RectangleF(12, 26, 296, 36), sfCenter);
+                    g.DrawString("2~3P 多人合作联机 Mod", subFont, whiteBrush, new RectangleF(12, 68, 296, 26), sfCenter);
+                    g.DrawString("CO-OP MULTIPLAYER", subFont, goldBrush, new RectangleF(12, 94, 296, 24), sfCenter);
+                    g.DrawString("创意工坊兼容占位文件 · 请复制至游戏根目录安装", noteFont, mutedBrush, new RectangleF(12, 130, 296, 28), sfCenter);
+                }
+            }
+            return bmp;
+        }
+
+        /// <summary>
+        /// End-to-end verification of both CustomLevel.TABLevel deserialization and the
+        /// ZipSerializerReadCryptedGuardPatch protection against missing/corrupt Workshop files.
+        /// </summary>
+        public static Dictionary<string, object> VerifyCustomLevelAndPasswordGuard(string validLevelPath)
+        {
+            if (_methodZXFileInfoRead == null || _methodZXFileRead == null)
+                throw new InvalidOperationException("ZXFileInfo / ZXFile bindings are not initialized.");
+
+            var result = new Dictionary<string, object>();
+
+            // 1. Read Info and Data from the generated CustomLevel.TABLevel
+            object fileInfo = _methodZXFileInfoRead.Invoke(null, new object[] { validLevelPath });
+            string title = AccessTools.Property(TypeZXFileInfo, "Title")?.GetValue(fileInfo, null) as string;
+            string author = AccessTools.Property(TypeZXFileInfo, "Author")?.GetValue(fileInfo, null) as string;
+            string desc = AccessTools.Property(TypeZXFileInfo, "Description")?.GetValue(fileInfo, null) as string;
+            Bitmap preview = AccessTools.Property(TypeZXFileInfo, "PreviewImage")?.GetValue(fileInfo, null) as Bitmap;
+            string pwdAfterInfo = DXVision.Serialization.ZipSerializer.Current?.Password;
+
+            object modFile = _methodZXFileRead.Invoke(null, new object[] { validLevelPath });
+            DXLevel level = AccessTools.Property(TypeZXModFileCustomLevel, "Level")?.GetValue(modFile, null) as DXLevel;
+            bool forceRandom = false;
+            if (level?.Extension != null)
+            {
+                object fr = AccessTools.Property(level.Extension.GetType(), "ForceRandomGeneration")?.GetValue(level.Extension, null);
+                if (fr is bool b) forceRandom = b;
+            }
+            string pwdAfterData = DXVision.Serialization.ZipSerializer.Current?.Password;
+
+            result["validInfoLoaded"] = fileInfo != null;
+            result["title"] = title ?? string.Empty;
+            result["author"] = author ?? string.Empty;
+            result["descLength"] = desc?.Length ?? 0;
+            result["previewWidth"] = preview?.Width ?? 0;
+            result["previewHeight"] = preview?.Height ?? 0;
+            result["levelNCells"] = level?.NCells ?? 0;
+            result["forceRandomGeneration"] = forceRandom;
+            result["passwordAfterValidRead"] = pwdAfterData ?? pwdAfterInfo;
+
+            // 2. Simulate missing Workshop CustomLevel.TABLevel (e.g. non-map plugin folder)
+            string missingPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "TABCoop_MissingWorkshop_" + Guid.NewGuid().ToString("N"), "CustomLevel.TABLevel");
+            var swMissing = System.Diagnostics.Stopwatch.StartNew();
+            bool missingThrew = false;
+            try
+            {
+                _methodZXFileInfoRead.Invoke(null, new object[] { missingPath });
+            }
+            catch
+            {
+                missingThrew = true;
+            }
+            swMissing.Stop();
+            result["missingThrewCleanly"] = missingThrew;
+            result["missingElapsedMs"] = swMissing.Elapsed.TotalMilliseconds;
+            result["passwordAfterMissing"] = DXVision.Serialization.ZipSerializer.Current?.Password;
+
+            // 3. Simulate corrupt non-zip CustomLevel.TABLevel
+            string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "TABCoop_CorruptWorkshop_" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(tempDir);
+            string corruptPath = System.IO.Path.Combine(tempDir, "CustomLevel.TABLevel");
+            try
+            {
+                System.IO.File.WriteAllText(corruptPath, "NOT_A_VALID_ZIP_ARCHIVE");
+                bool corruptThrew = false;
+                try
+                {
+                    _methodZXFileInfoRead.Invoke(null, new object[] { corruptPath });
+                }
+                catch
+                {
+                    corruptThrew = true;
+                }
+                result["corruptThrewCleanly"] = corruptThrew;
+                result["passwordAfterCorrupt"] = DXVision.Serialization.ZipSerializer.Current?.Password;
+            }
+            finally
+            {
+                try { System.IO.Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+
+            // 4. Verify unencrypted ZipSerializer.Read still works immediately afterwards
+            string unencDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "TABCoop_UnencProbe_" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(unencDir);
+            string unencPath = System.IO.Path.Combine(unencDir, "probe.dat");
+            try
+            {
+                DXVision.Serialization.ZipSerializer.Write(unencPath, "probe", "ok_unencrypted");
+                string readBack = DXVision.Serialization.ZipSerializer.Read(unencPath, "probe") as string;
+                result["unencryptedReadBack"] = readBack ?? string.Empty;
+            }
+            finally
+            {
+                try { System.IO.Directory.Delete(unencDir, recursive: true); } catch { }
+            }
+
+            return result;
         }
     }
 }

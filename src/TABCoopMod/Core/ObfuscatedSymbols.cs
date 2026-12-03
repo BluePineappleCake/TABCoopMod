@@ -505,5 +505,15 @@ namespace TABCoopMod.Core
         public const string Field_BData_OwnerEntity                = "#=zIuCqHApzmkOGXXyxMg==";
         public const string Field_CMovable_TargetPosition          = "#=zx1L3mWRqDcT7";
         public const string Method_ZXEntity_GetWatcher             = "#=zFSiAQxYFx7B9";
+
+        // ====================================================================
+        // 25. Custom Level & Steam Workshop Serialization Symbols
+        // ====================================================================
+        public const string Type_ZXFileInfo                        = "ZX.ZXFileInfo";
+        public const string Type_ZXModFile                         = "ZX.ZXModFile";
+        public const string Type_ZXModFileCustomLevel              = "ZX.ZXModFileCustomLevel";
+        public const string Method_ZXFileInfo_Read                 = "#=z0D4mh0Q=";
+        public const string Method_ZXFile_Read                     = "#=zyuVTytDlXbMA";
+        public const string Method_ZXFile_Write                    = "#=zxjEnyeUCASiC";
     }
 }

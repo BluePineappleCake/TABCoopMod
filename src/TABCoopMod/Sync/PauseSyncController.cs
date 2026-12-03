@@ -52,6 +52,7 @@ namespace TABCoopMod.Sync
                 // emitted immediately and ordered by the Host's turn broadcast.
                 if (InNetworkSession && CoopSessionManager.Transport != null && !CoopSessionManager.Transport.IsHost)
                 {
+                    GameBridge.ShowTopBanner("Resume requested...", Color.Gold, 900);
                     Apply(false);
                     return;
                 }

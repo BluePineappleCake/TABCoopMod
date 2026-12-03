@@ -997,6 +997,21 @@ namespace TABCoopMod.Patches
             return dOpen?.Method;
         }
 
+        [HarmonyPrefix]
+        public static bool Prefix(object __0)
+        {
+            if (!Determinism.LockstepClock.IsDeterministicModeActive || __0 == null)
+                return true;
+
+            DXEntity owner = GameBridge.GetBDataOwner(__0);
+            if (Determinism.ZombieSimulationLodManager.ShouldSuppressFarFieldIdleRoam(owner))
+            {
+                GameBridge.SetBDataTargetPosition(__0, null);
+                return false;
+            }
+            return true;
+        }
+
         [HarmonyPostfix]
         public static void Postfix(object __0)
         {

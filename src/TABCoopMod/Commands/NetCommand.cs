@@ -531,6 +531,11 @@ namespace TABCoopMod.Commands
                     case NetCommandType.SetPaused:
                         if (DXGame.Current != null)
                         {
+                            if (TABCoopMod.Sync.PauseSyncController.CountdownActive
+                                && (!netCmd.TargetPausedState || netCmd.PlayerId != TABCoopMod.Patches.CommandInterceptor.LocalPlayerId))
+                            {
+                                TABCoopMod.Sync.PauseSyncController.CancelCountdown();
+                            }
                             // Drive the fixed-step clock's freeze off this session flag, not the
                             // engine's DXGame.Paused (which the save loader leaves set).
                             TABCoopMod.Determinism.LockstepClock.SetSessionPause(netCmd.TargetPausedState);

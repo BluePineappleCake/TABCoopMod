@@ -257,6 +257,10 @@ namespace TABCoopMod.Testing
                     return ForcePlaceBuilding(args);
                 case "probe_wonder_build":
                     return ProbeWonderBuildTool(args);
+                case "generate_workshop_level":
+                    return GameBridge.GenerateWorkshopPlaceholderLevel(GetStr(args, "path"));
+                case "verify_custom_level":
+                    return GameBridge.VerifyCustomLevelAndPasswordGuard(GetStr(args, "path"));
                 default: throw new InvalidOperationException($"unknown tool '{tool}'");
             }
         }

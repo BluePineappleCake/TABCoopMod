@@ -1,10 +1,10 @@
-﻿# package_release.ps1
+# package_release.ps1
 # Builds TABCoopMod (Release) and packages a drag-and-drop archive into dist/
 # containing ONLY runtime files + a plain-text user guide (no install scripts).
 
 param(
     [string]$WorkspaceDir = "",
-    [string]$Version = "v0.2.22"
+    [string]$Version = "v0.2.23"
 )
 
 $ErrorActionPreference = "Stop"
@@ -36,9 +36,15 @@ Copy-Item (Join-Path $binDir "TABCoopMod.dll") (Join-Path $stageDir "TABCoopMod.
 Copy-Item (Join-Path $binDir "TABCoopMod.pdb") (Join-Path $stageDir "TABCoopMod.pdb") -Force
 Copy-Item (Join-Path $binDir "0Harmony.dll") (Join-Path $stageDir "0Harmony.dll") -Force
 
+$workshopLevelPath = Join-Path $WorkspaceDir "assets\workshop\CustomLevel.TABLevel"
+if (-not (Test-Path $workshopLevelPath)) {
+    throw "Missing Workshop compatibility placeholder level: $workshopLevelPath"
+}
+Copy-Item $workshopLevelPath (Join-Path $stageDir "CustomLevel.TABLevel") -Force
+
 [System.IO.File]::WriteAllText((Join-Path $stageDir "steam_appid.txt"), "644930")
 
-$asmVersion = "0.2.22.0"
+$asmVersion = "0.2.23.0"
 if ($Version -match '(\d+)\.(\d+)\.(\d+)') {
     $asmVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0"
 }
@@ -81,6 +87,7 @@ $guideText = @"
     - TABCoopMod.dll
     - TABCoopMod.pdb
     - 0Harmony.dll
+    - CustomLevel.TABLevel       (创意工坊自定义地图列表兼容占位文件)
     - steam_appid.txt
     - TheyAreBillions.exe.config   (已替换)
     - TABCoopMod_使用说明.txt
@@ -118,6 +125,7 @@ $guideText = @"
        TABCoopMod.dll
        TABCoopMod.pdb
        0Harmony.dll
+       CustomLevel.TABLevel（如存在）
        steam_appid.txt
        TABCoopMod.log（如存在）
        TABCoopMod_Logs\ 目录（如存在）

@@ -37,7 +37,7 @@ if (Test-Path $legacyBakPath) {
     Write-Host "Removed legacy TheyAreBillions.exe.config.bak"
 }
 
-foreach ($f in @("TABCoopMod.dll", "TABCoopMod.dll.old", "TABCoopMod.pdb", "0Harmony.dll", "TABCoopMod.log")) {
+foreach ($f in @("TABCoopMod.dll", "TABCoopMod.dll.old", "TABCoopMod.pdb", "0Harmony.dll", "CustomLevel.TABLevel", "TABCoopMod.log")) {
     $p = Join-Path $GameDir $f
     if (Test-Path $p) {
         Remove-Item $p -Force

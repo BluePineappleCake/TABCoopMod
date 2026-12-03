@@ -188,6 +188,23 @@ namespace TABCoopMod.Determinism
         }
 
         /// <summary>
+        /// Resets DXGame's clock fields to 0.0 without calling WaitForGameLogic() (safe on both
+        /// MainThread and the async save-loader thread inside ZXGame.ResetWorldState). Ensures
+        /// SharpSerializer property setters (such as CMovable.set_TargetPosition setting private
+        /// stuck-check timestamps to DXGame.Current.GameTimeInt) always observe GameTimeInt == 0
+        /// during in-level reloads, matching a clean MainMenu load bit-for-bit before RestoreTime runs.
+        /// </summary>
+        internal static void ZeroGameClockForWorldReset(DXGame game)
+        {
+            if (game == null) return;
+            SetDeterministicGameTime(game, 0.0);
+            game.IAIteration = 0L;
+            game.IAIterationInt = 0;
+            DXGame.LastGameTimeIAUpdate = 0.0;
+            DXPhysicWorld.LastGameTimeUpdatePhysics = 0.0;
+        }
+
+        /// <summary>
         /// True while the game is paused by an explicit synchronized pause command. The engine's
         /// save loader sets DXGame.Paused=true for its own bookkeeping and never clears it, so the
         /// fixed-step clock must key off THIS flag rather than DXGame.Paused.
@@ -656,15 +673,16 @@ namespace TABCoopMod.Determinism
 
         internal enum RngDomainTag : byte
         {
-            None            = 0,
-            EntityUpdate    = 1,
-            BehaviourRun    = 2,
-            SystemUpdate    = 3,
-            PhysicsCallback = 4,
-            CommandReplay   = 5,
-            LevelLoad       = 6,
-            PostCallback    = 7,
-            CommandDamage   = 8
+            None               = 0,
+            EntityUpdate       = 1,
+            BehaviourRun       = 2,
+            SystemUpdate       = 3,
+            PhysicsCallback    = 4,
+            CommandReplay      = 5,
+            LevelLoad          = 6,
+            PostCallback       = 7,
+            CommandDamage      = 8,
+            ZombieBehaviourRun = 9
         }
 
         internal struct RngScopeFrame
@@ -787,11 +805,18 @@ namespace TABCoopMod.Determinism
             }
 
             uint drawIdx = ++stack[idx].DrawCounter;
-            ulong domainTag = (ulong)stack[idx].Domain << 56;
+            RngDomainTag domain = stack[idx].Domain;
+            ulong domainTag = (ulong)(domain == RngDomainTag.ZombieBehaviourRun ? RngDomainTag.BehaviourRun : domain) << 56;
             uint tick = (uint)(DXGame.Current?.IAIterationInt ?? 0);
+            // Bucket zombie idle/roam behaviour RNG into per-entity phase-staggered 16-tick (~533ms) epochs
+            // so a 1..3-tick arrival or AsyncPosAlign transit offset on heterogeneous CPUs still draws the
+            // same idle/roam decision and offset instead of amplifying into a permanent map-wide roam epidemic.
+            uint effTick = domain == RngDomainTag.ZombieBehaviourRun
+                ? ((tick + ((uint)((scopeId * 0x9E3779B97F4A7C15UL) >> 48) & 15u)) >> 4)
+                : tick;
             ulong z = (scopeId ^ domainTag)
                 + ((ulong)unchecked((uint)_syncedRandomSeed) << 32)
-                + (ulong)tick * 0x9E3779B97F4A7C15UL
+                + (ulong)effTick * 0x9E3779B97F4A7C15UL
                 + (ulong)drawIdx * 0xBF58476D1CE4E5B9UL;
             z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
             z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
@@ -1057,7 +1082,7 @@ namespace TABCoopMod.Determinism
             LoadingLevel = false;
 
             NormalizeGarrisonedUnits();
-            GameBridge.SortEntitiesById();
+            GameBridge.SortEntitiesById(rebuildDynamicBodies: true);
             ResetColonistSystem();
             NormalizeMovablesAndPhysicsState();
             GameBridge.SeedLevelRandom(seed);
@@ -1188,7 +1213,16 @@ namespace TABCoopMod.Determinism
             }
         }
 
-        private static void NormalizeMovablesAndPhysicsState()
+        private static FieldInfo _fMovableMass;
+        private static FieldInfo _fMovableStopMassA;
+        private static FieldInfo _fMovableStopMassB;
+        private static FieldInfo _fMovableAppliedMass;
+        private static FieldInfo _fMovableFastRunStep;
+        private static PropertyInfo _pMovableParams;
+        private static PropertyInfo _pParamsMass;
+        private static PropertyInfo _pParamsRunSpeed;
+
+        internal static void NormalizeMovablesAndPhysicsState()
         {
             try
             {
@@ -1204,8 +1238,21 @@ namespace TABCoopMod.Determinism
                         _fMovableCachedSpeed = _typeCMovable.GetField("#=zLnAE$gO8EOG2",
                             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
                         _mMovableComputeSpeed = AccessTools.Method(_typeCMovable, "#=zRwhr6_cVbBr_", Type.EmptyTypes);
+                        _fMovableMass = _typeCMovable.GetField("#=zo2wBzZSSu51E", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        _fMovableStopMassA = _typeCMovable.GetField("#=ztoD9Hc86sR5Q", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        _fMovableStopMassB = _typeCMovable.GetField("#=z$2WF3a6iUn24jT5T6A==", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        _fMovableAppliedMass = _typeCMovable.GetField("#=zCIld_kk3JcE4", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        _fMovableFastRunStep = _typeCMovable.GetField("#=zFtMxRPtWf$LkcEUZoXeeFAFOpiuVWwz2cg==", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        _pMovableParams = AccessTools.Property(_typeCMovable, "Params");
+                        if (_pMovableParams != null)
+                        {
+                            _pParamsMass = AccessTools.Property(_pMovableParams.PropertyType, "Mass");
+                            _pParamsRunSpeed = AccessTools.Property(_pMovableParams.PropertyType, "RunSpeed");
+                        }
                     }
                 }
+
+                bool multiFactionCtx = Sync.CoopSessionManager.IsMultiFactionActive && Sync.FactionContextManager.IsInitialized;
 
                 foreach (var e in game.Entities)
                 {
@@ -1221,19 +1268,59 @@ namespace TABCoopMod.Determinism
                                 var comp = comps[c];
                                 if (comp != null && _typeCMovable.IsInstanceOfType(comp))
                                 {
-                                    float spd = (float)_mMovableComputeSpeed.Invoke(comp, null);
-                                    _fMovableCachedSpeed.SetValue(comp, spd);
+                                    bool pushed = false;
+                                    if (multiFactionCtx)
+                                    {
+                                        byte owner = Sync.FactionOwnershipTracker.GetOwner(e);
+                                        if (owner < 1 || owner > 3) owner = 1;
+                                        Sync.FactionContextManager.PushContext(owner);
+                                        pushed = true;
+                                    }
+                                    try
+                                    {
+                                        float spd = (float)_mMovableComputeSpeed.Invoke(comp, null);
+                                        _fMovableCachedSpeed.SetValue(comp, spd);
+                                        if (multiFactionCtx && _pMovableParams != null)
+                                        {
+                                            object prms = _pMovableParams.GetValue(comp, null);
+                                            if (prms != null)
+                                            {
+                                                if (_pParamsMass != null && _fMovableMass != null)
+                                                {
+                                                    float mass = (float)_pParamsMass.GetValue(prms, null);
+                                                    _fMovableMass.SetValue(comp, mass);
+                                                    _fMovableStopMassA?.SetValue(comp, mass * 500f);
+                                                    _fMovableStopMassB?.SetValue(comp, mass * 500f);
+                                                    _fMovableAppliedMass?.SetValue(comp, mass);
+                                                }
+                                                if (_pParamsRunSpeed != null && _fMovableFastRunStep != null)
+                                                {
+                                                    float runSpd = (float)_pParamsRunSpeed.GetValue(prms, null);
+                                                    _fMovableFastRunStep.SetValue(comp, (double)runSpd / 12.0 > 0.30000001192092896);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    finally
+                                    {
+                                        if (pushed) Sync.FactionContextManager.PopContext();
+                                    }
                                     break;
                                 }
                             }
                         }
                     }
 
+                    e.LastPosition = e.Position;
+
                     var body = e.Body;
                     if (body != null && body.Handle != IntPtr.Zero && e.PhysicalType != DXBodyType.Static)
                     {
                         body.PhysicVelocity = PointF.Empty;
                         body.PhysicForce = PointF.Empty;
+                        body.Velocity = PointF.Empty;
+                        body.PositionComputed = e.Position;
+                        body.LastPositionComputed = e.Position;
                     }
                 }
             }
@@ -3246,13 +3333,14 @@ namespace TABCoopMod.Determinism
                 return false;
             }
 
-            if (Testing.DeterministicReplayVerifier.IsRunning
+            if ((Testing.DeterministicReplayVerifier.IsRunning || (inCoop && !LockstepClock.PausedBySession))
                 && __instance.Paused
                 && !DXVision.GUI.DXModalScreen.IsInModal
                 && !Core.GameBridge.IsLevelEnded())
             {
-                // EnterGameView queues an InvokeOnStartFrame action that sets DXGame.Paused=true
-                // on the frame after OnLevelLoadComplete clears it; keep replay runs unpaused.
+                // EnterGameView / InitLevel queues an InvokeOnStartFrame action (#=zibk62lbryAD3F9KV_JKWZOg=)
+                // that sets DXGame.Paused=true on the frame after OnLevelLoadComplete/EnterSyncedLevel clears it.
+                // In replay and active unpaused Coop sessions (where pause is governed by PausedBySession), clear it.
                 __instance.Paused = false;
             }
 
@@ -7790,6 +7878,8 @@ namespace TABCoopMod.Determinism
     /// is active. DXPhysicWorld.Init() normally runs only once per process, so cpSpace->shapeIDCounter,
     /// cpBBTree leaf/node pools, and cached arbiters carry across reloads/Auto-resync and alter
     /// cpBBTree query traversal and Gauss-Seidel arbiter ordering between Host and Client.
+    /// Also disposes the previous native cpSpace and clears DXEntityPool alongside DXPool so pooled
+    /// Units (Zombies/Soldiers) never leak un-reset CMovable/CSprite transient fields across reloads.
     /// </summary>
     [HarmonyPatch(typeof(DXPhysicWorld), nameof(DXPhysicWorld.Clear))]
     public static class DXPhysicWorldClearPatch
@@ -7806,12 +7896,73 @@ namespace TABCoopMod.Determinism
                     ? System.Runtime.InteropServices.Marshal.ReadInt64(DXPhysicWorld.Handle, 0x58)
                     : -1;
                 DXPhysicWorld.Init(10);
+                DXPhysicWorld.Iteration = 0u;
+                DXPhysicWorld.NUpdates = 0u;
+                DXPhysicWorld.TimeLastBodyPosition = 0.0;
+                DXPhysicWorld.TimeBodyPosition = 0.0;
+                DXPhysicWorld.FactorTimeForInterpolation = 0.0;
+                try
+                {
+                    if (DXProject.Current != null)
+                        DXEntityPool.Clear();
+                }
+                catch { }
                 DXPool.Clear();
                 LockstepClock.SyncedDynamicBodyCount = 0;
                 LockstepClock.SyncedModifiedBodyCount = 0;
                 AdaptivePhysicsStepPatch.Reset();
-                ModLogger.Info($"[LockstepClock] DXPhysicWorld.Clear -> reset cpSpace and DXPool (prevPhysIdCnt={prevIdCnt}, newSpace=0x{DXPhysicWorld.Handle.ToInt64():X}).");
+                ModLogger.Info($"[LockstepClock] DXPhysicWorld.Clear -> reset cpSpace, DXEntityPool, and DXPool (prevPhysIdCnt={prevIdCnt}, newSpace=0x{DXPhysicWorld.Handle.ToInt64():X}).");
             }
+        }
+    }
+
+    /// <summary>
+    /// Ensures ZXGame.#=zFi4bPug=() (ResetWorldState, invoked immediately before ReadSaveFile &amp; InitLevel
+    /// on both fresh loads and in-level reloads) releases all mod entity caches BEFORE GC.Collect(waitForFinalizers:true)
+    /// and zeroes DXGame's clock + pools/PostMethods right AFTER finalizers complete so SharpSerializer
+    /// property setters (e.g. CMovable.set_TargetPosition) always observe GameTimeInt == 0 identically to MainMenu load.
+    /// </summary>
+    [HarmonyPatch]
+    public static class ZXGameResetWorldStatePatch
+    {
+        public static MethodBase TargetMethod()
+        {
+            return Core.GameBridge.TypeZXGame != null
+                ? AccessTools.Method(Core.GameBridge.TypeZXGame, Core.ObfuscatedSymbols.Method_ZXGame_ResetWorldState, Type.EmptyTypes)
+                : null;
+        }
+
+        [HarmonyPrefix]
+        public static void Prefix()
+        {
+            if (!LockstepClock.IsDeterministicModeActive)
+                return;
+            LockstepClock.InvalidateAllStage4Caches();
+        }
+
+        [HarmonyPostfix]
+        public static void Postfix()
+        {
+            if (!LockstepClock.IsDeterministicModeActive)
+                return;
+            try
+            {
+                lock (DXPhysicWorld.Sync)
+                {
+                    AccessTools.Field(typeof(DXPhysicWorld), "PostMethods")?.GetValue(null)
+                        ?.GetType().GetMethod("Clear", Type.EmptyTypes)
+                        ?.Invoke(AccessTools.Field(typeof(DXPhysicWorld), "PostMethods")?.GetValue(null), null);
+                }
+            }
+            catch { }
+            try
+            {
+                if (DXProject.Current != null)
+                    DXEntityPool.Clear();
+                DXPool.Clear();
+            }
+            catch { }
+            LockstepClock.ZeroGameClockForWorldReset(DXGame.Current);
         }
     }
 
@@ -7822,12 +7973,12 @@ namespace TABCoopMod.Determinism
     [HarmonyPatch(typeof(DXPhysicWorld), nameof(DXPhysicWorld.Step))]
     public static class AdaptivePhysicsStepPatch
     {
-        private const int ExtremeBodyThresholdEnter = 22000;
-        private const int ExtremeBodyThresholdExit = 19500;
-        private const int HighBodyThresholdEnter = 9500;
-        private const int HighBodyThresholdExit = 8200;
-        private const int MedBodyThresholdEnter = 5500;
-        private const int MedBodyThresholdExit = 4600;
+        private const int ExtremeBodyThresholdEnter = 11500;
+        private const int ExtremeBodyThresholdExit = 9600;
+        private const int HighBodyThresholdEnter = 8000;
+        private const int HighBodyThresholdExit = 6600;
+        private const int MedBodyThresholdEnter = 5000;
+        private const int MedBodyThresholdExit = 4000;
         private const int HostRequestCooldownTicks = 30;
 
         private static IntPtr _lastSpaceHandle = IntPtr.Zero;
@@ -7890,30 +8041,34 @@ namespace TABCoopMod.Determinism
             _warmupPhysSteps = 0;
 
             int awakeDyn = Math.Max(0, LockstepClock.SyncedDynamicBodyCount - ZombieSimulationLodManager.LastTickDormantZombieCount);
-            int dyn = Math.Max(awakeDyn, Math.Max(LockstepClock.SyncedModifiedBodyCount, LockstepClock.SyncedDynamicBodyCount / 3));
+            int dyn = Math.Max(awakeDyn, LockstepClock.SyncedModifiedBodyCount);
             int basis = inCoop ? _syncedTargetIterations : CurrentIterations;
+            bool isHostInCoop = inCoop && Sync.CoopSessionManager.Transport != null && Sync.CoopSessionManager.Transport.IsHost;
+            bool hostHeavyPhysLoad = isHostInCoop && DeterministicSandboxPatches.DiagAvgPhysicsMs >= 26.0 && dyn >= 7500;
+            bool hostHoldHeavyPhys = isHostInCoop && DeterministicSandboxPatches.DiagAvgPhysicsMs >= 18.0 && dyn >= 6800;
             int desired = basis;
             if (basis == 10)
             {
-                if (dyn >= ExtremeBodyThresholdEnter) desired = 4;
+                if (dyn >= ExtremeBodyThresholdEnter || hostHeavyPhysLoad) desired = 4;
                 else if (dyn >= HighBodyThresholdEnter) desired = 6;
                 else if (dyn >= MedBodyThresholdEnter) desired = 7;
             }
             else if (basis == 7)
             {
-                if (dyn >= ExtremeBodyThresholdEnter) desired = 4;
+                if (dyn >= ExtremeBodyThresholdEnter || hostHeavyPhysLoad) desired = 4;
                 else if (dyn >= HighBodyThresholdEnter) desired = 6;
                 else if (dyn < MedBodyThresholdExit) desired = 10;
             }
             else if (basis == 6)
             {
-                if (dyn >= ExtremeBodyThresholdEnter) desired = 4;
+                if (dyn >= ExtremeBodyThresholdEnter || hostHeavyPhysLoad) desired = 4;
                 else if (dyn < MedBodyThresholdExit) desired = 10;
                 else if (dyn < HighBodyThresholdExit) desired = 7;
             }
             else
             {
-                if (dyn < MedBodyThresholdExit) desired = 10;
+                if (hostHoldHeavyPhys) desired = 4;
+                else if (dyn < MedBodyThresholdExit) desired = 10;
                 else if (dyn < HighBodyThresholdExit) desired = 7;
                 else if (dyn < ExtremeBodyThresholdExit) desired = 6;
             }
@@ -8220,7 +8375,10 @@ namespace TABCoopMod.Determinism
                 __state = false;
                 return true;
             }
-            LockstepClock.PushRngScope(id, LockstepClock.RngDomainTag.BehaviourRun);
+            var domain = ZombieSimulationLodManager.IsZombieEntityFast(owner)
+                ? LockstepClock.RngDomainTag.ZombieBehaviourRun
+                : LockstepClock.RngDomainTag.BehaviourRun;
+            LockstepClock.PushRngScope(id, domain);
             __state = true;
             return true;
         }
@@ -9858,7 +10016,9 @@ namespace TABCoopMod.Determinism
             _pendingDirectPassThisTick = false;
             _needsRebuildNextTick = true;
             _builtLevel = null;
-            ClearAllParkedSlots();
+            Array.Clear(ParkedTilePlusOne, 0, ParkedTilePlusOne.Length);
+            Array.Clear(DormantStreakBySlot, 0, DormantStreakBySlot.Length);
+            _parkedTrackedSlots = 0;
             _activeEntities.Clear();
             _slotByEntity.Clear();
             _tombstoneCount = 0;
