@@ -2564,19 +2564,30 @@ namespace TABCoopMod.Sync
 
             if (!IsInSyncedLevel)
             {
-                RejectLateJoin(peer, (L.Zh ? "房主正在加载，暂不能加入" : "Host is loading, cannot join right now"));
+                RejectLateJoin(peer, JoinRejectCode.HostLoading,
+                    L.Zh ? "房主正在加载，暂不能加入" : "Host is loading, cannot join right now");
                 return false;
             }
 
             string reason = null;
+            JoinRejectCode rejectCode = JoinRejectCode.Unknown;
             byte resolvedSlot = 0;
             if (LockstepClock.LoadingLevel || GameBridge.IsGameLoading())
+            {
+                rejectCode = JoinRejectCode.HostLoading;
                 reason = (L.Zh ? "房主正在加载，暂不能加入" : "Host is loading, cannot join right now");
+            }
             else if (GameBridge.IsLevelEnded())
+            {
+                rejectCode = JoinRejectCode.MatchEnded;
                 reason = (L.Zh ? "本局已结束" : "This match has ended");
+            }
             else if (_pendingHostSnapshotExport || _awaitingClientSnapshotAck
                 || _hostSnapshotReloadPending || _hostWaitingOwnReload || _lateJoinInProgress)
+            {
+                rejectCode = JoinRejectCode.HostSyncing;
                 reason = (L.Zh ? "房主正在同步，请稍后再试" : "Host is syncing, please try again shortly");
+            }
             else
             {
                 int otherClientCount = 0;
@@ -2587,21 +2598,27 @@ namespace TABCoopMod.Sync
                 }
                 if (otherClientCount >= 2)
                 {
+                    rejectCode = JoinRejectCode.RoomFull;
                     reason = (L.Zh ? "房间已满（最多 3 人）" : "Room is full (max 3 players)");
                 }
                 else
                 {
                     resolvedSlot = ResolveReconnectingFactionSlot(peer);
                     if (resolvedSlot == 0)
+                    {
+                        rejectCode = GameMode == CoopGameMode.MultiFaction
+                            ? JoinRejectCode.NoFreeFactionSlot
+                            : JoinRejectCode.NoFreeSlot;
                         reason = GameMode == CoopGameMode.MultiFaction
                             ? (L.Zh ? "当前独立基地对局无可用空闲阵营槽位" : "No free faction slot in this Separate Bases match")
                             : (L.Zh ? "当前对局无可用空闲位置" : "No free slot in this match");
+                    }
                 }
             }
 
             if (!string.IsNullOrEmpty(reason))
             {
-                RejectLateJoin(peer, reason);
+                RejectLateJoin(peer, rejectCode, reason);
                 return false;
             }
 
@@ -2616,14 +2633,14 @@ namespace TABCoopMod.Sync
             return true;
         }
 
-        private static void RejectLateJoin(PeerInfo peer, string reason)
+        private static void RejectLateJoin(PeerInfo peer, JoinRejectCode rejectCode, string reason)
         {
             if (peer == null) return;
             ModLogger.Warn($"[LateJoin] Rejected P{peer.PlayerId}: {reason}");
             try
             {
                 Transport?.SendToPeer(peer.PlayerId, SendChannel.ReliableCommand, PacketType.JoinRejected,
-                    w => w.Write(reason));
+                    w => w.Write(JoinRejectProtocol.Encode(rejectCode, reason)));
             }
             catch { }
             int removed = _lobbyRoster.RemoveAll(p => p.PlayerId == peer.PlayerId);
@@ -4290,7 +4307,10 @@ namespace TABCoopMod.Sync
         private static bool IsClientReconnectBenignRejectReason(string reason)
         {
             return !string.IsNullOrEmpty(reason)
-                && (reason.Contains("正在同步") || reason.Contains("正在加载"));
+                && (reason.Contains("正在同步")
+                    || reason.Contains("正在加载")
+                    || reason.IndexOf("Host is syncing", StringComparison.OrdinalIgnoreCase) >= 0
+                    || reason.IndexOf("Host is loading", StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
         private static void UpdateClientLinkWatchdog()
@@ -6190,14 +6210,28 @@ namespace TABCoopMod.Sync
                 case PacketType.JoinRejected:
                 {
                     if (Transport.IsHost) break;
-                    string reason = r.BaseStream.Position < r.BaseStream.Length
+                    string payload = r.BaseStream.Position < r.BaseStream.Length
                         ? r.ReadString()
-                        : (L.Zh ? "房间已满（最多 3 人）" : "Room is full (max 3 players)");
-                    if (_clientReconnectActive && IsClientReconnectBenignRejectReason(reason))
+                        : JoinRejectProtocol.Encode(JoinRejectCode.RoomFull,
+                            L.Zh ? "房间已满（最多 3 人）" : "Room is full (max 3 players)");
+
+                    string reason;
+                    if (JoinRejectProtocol.TryDecode(payload, out JoinRejectCode rejectCode, out reason))
                     {
-                        // Host is busy (syncing/loading) while we auto-reconnect: keep the session and retry later.
-                        ModLogger.Info($"[ClientReconnect] Host asked to retry later ({reason}); keeping session and retrying.");
-                        break;
+                        if (_clientReconnectActive && JoinRejectProtocol.IsRetryable(rejectCode))
+                        {
+                            ModLogger.Info($"[ClientReconnect] Host asked to retry later ({rejectCode}: {reason}); keeping session and retrying.");
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        reason = payload;
+                        if (_clientReconnectActive && IsClientReconnectBenignRejectReason(reason))
+                        {
+                            ModLogger.Info($"[ClientReconnect] Host asked to retry later ({reason}); keeping session and retrying.");
+                            break;
+                        }
                     }
                     _pendingJoinRejectReason = reason;
                     break;

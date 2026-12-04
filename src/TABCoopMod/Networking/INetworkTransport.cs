@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -63,6 +64,59 @@ namespace TABCoopMod.Networking
         TacticalPing = 0x41,
         RttPing = 0x42,
         RttPong = 0x43
+    }
+
+    public enum JoinRejectCode : byte
+    {
+        Unknown = 0,
+        RoomFull = 1,
+        HostLoading = 2,
+        HostSyncing = 3,
+        MatchEnded = 4,
+        NoFreeFactionSlot = 5,
+        NoFreeSlot = 6
+    }
+
+    public static class JoinRejectProtocol
+    {
+        private const string CodeSuffixPrefix = "\n[TABCoopJoinReject:";
+
+        public static string Encode(JoinRejectCode code, string message)
+        {
+            if (code == JoinRejectCode.Unknown)
+                return message ?? string.Empty;
+
+            return (message ?? string.Empty) + CodeSuffixPrefix
+                + ((byte)code).ToString(CultureInfo.InvariantCulture) + "]";
+        }
+
+        public static bool TryDecode(string payload, out JoinRejectCode code, out string message)
+        {
+            code = JoinRejectCode.Unknown;
+            message = payload ?? string.Empty;
+            if (string.IsNullOrEmpty(payload) || !payload.EndsWith("]", StringComparison.Ordinal))
+                return false;
+
+            int suffixStart = payload.LastIndexOf(CodeSuffixPrefix, StringComparison.Ordinal);
+            if (suffixStart < 0)
+                return false;
+
+            string codeText = payload.Substring(suffixStart + CodeSuffixPrefix.Length,
+                payload.Length - suffixStart - CodeSuffixPrefix.Length - 1);
+            if (!byte.TryParse(codeText, NumberStyles.None, CultureInfo.InvariantCulture, out byte rawCode)
+                || rawCode == (byte)JoinRejectCode.Unknown
+                || !Enum.IsDefined(typeof(JoinRejectCode), rawCode))
+                return false;
+
+            code = (JoinRejectCode)rawCode;
+            message = payload.Substring(0, suffixStart);
+            return true;
+        }
+
+        public static bool IsRetryable(JoinRejectCode code)
+        {
+            return code == JoinRejectCode.HostLoading || code == JoinRejectCode.HostSyncing;
+        }
     }
 
     public struct PeerConnectionDiag
@@ -872,7 +926,9 @@ namespace TABCoopMod.Networking
                             if (_peers.Count >= _maxPlayers || assignedId == 0)
                             {
                                 byte[] reject = BuildFrame(1, PacketType.JoinRejected,
-                                    w => w.Write((L.Zh ? "房间已满（最多 3 人）" : "Room is full (max 3 players)")));
+                                    w => w.Write(JoinRejectProtocol.Encode(
+                                        JoinRejectCode.RoomFull,
+                                        L.Zh ? "房间已满（最多 3 人）" : "Room is full (max 3 players)")));
                                 TryWriteFrame(pending.Stream, reject);
                                 ModLogger.Info($"[LocalTcpLoopbackTransport] Rejected client: room full ({_peers.Count}/{_maxPlayers}).");
                                 ClosePending(i);
