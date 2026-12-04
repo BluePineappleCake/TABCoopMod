@@ -184,6 +184,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install_mod.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/uninstall_mod.ps1
 ```
 
+### Automatic ZIP Builds
+
+The `Build release ZIP` GitHub Actions workflow runs on every push and can also be started manually. It builds the release package and uploads the ZIP as a workflow artifact, available from the run's **Artifacts** section for 30 days.
+
+The workflow requires a self-hosted Windows x64 Actions runner with *They Are Billions* installed. The game's compile-time reference assemblies are not stored in this repository; the workflow extracts them from the installed game with `scripts/extract_sdk.ps1`. Register the runner under **Settings → Actions → Runners** and ensure its labels include `self-hosted`, `Windows`, and `X64`.
+
 ### Directory Structure
 
 ```text

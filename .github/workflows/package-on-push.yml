@@ -1,0 +1,36 @@
+name: Build release ZIP
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: [self-hosted, Windows, X64]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.100
+
+      - name: Extract game reference assemblies
+        shell: pwsh
+        run: .\scripts\extract_sdk.ps1
+
+      - name: Build and package release ZIP
+        shell: pwsh
+        run: .\scripts\package_release.ps1
+
+      - name: Upload ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TABCoopMod-${{ github.run_number }}
+          path: dist/TABCoopMod-*.zip
+          if-no-files-found: error
+          retention-days: 30
