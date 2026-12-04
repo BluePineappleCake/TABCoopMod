@@ -1,213 +1,222 @@
-# TABCoopMod — 《亿万僵尸》2~3 人 LAN/Steam 合作联机 Mod
+# TABCoopMod — 2–3 Player LAN/Steam Co-op Mod for They Are Billions
 
-`TABCoopMod` 是为《亿万僵尸》（They Are Billions，Steam x64 v1.0.14.29）打造的无服务器合作联机 Mod。无需专用服务器，也**不会修改游戏本体 exe/dll 文件**，支持 **2~3 名玩家**通过局域网 TCP 或 Steam P2P 共同游玩生存模式、战役与自定义地图，并提供**执政官共控**与**独立基地（多阵营）**两种合作玩法。
+`TABCoopMod` is a serverless co-op mod for *They Are Billions* (Steam x64 v1.0.14.29). It requires no dedicated server and **does not modify the game's original exe/dll files**. It supports **2–3 players** playing Survival mode, the Campaign, and custom maps together over LAN TCP or Steam P2P. It offers two co-op styles: **shared control (Archon)** and **independent bases (Multi-Faction)**.
 
-## 联机特性
+## Multiplayer Features
 
-- **局域网 TCP 联机**：不依赖 Steam 大厅；房主监听端口（默认 `27099`），客机直接输入 `IP:端口` 或 `域名:端口`，支持 SakuraFRP / frp 等 TCP 内网穿透。
-- **执政官模式中途加入**：房主已在关卡内时，新客机仍可连接；加入时会全员短暂暂停并重新同步快照。独立基地模式暂不支持中途加入；房间满 3 人时会提示“房间已满”。
-- **多地址自动优选**：域名解析到多个 IP 时并行尝试，自动选择握手最快的地址；链路信息会显示实际连接 IP。
-- **记住上次地址**：成功加入/开房后保存上次 `IP/域名:端口` 与端口，下次可点【加入上次】直接重连。
-- **手动同步**：局内顶部提供【手动同步 (F9)】按钮；房主触发重新导出快照，客机触发请求房主同步。
-- **主机卡顿提示**：主机 tick 超过 500ms 未推进时，在底部状态栏显示正在等待哪个客机（落后 tick / 无上报）。
-- **菜单同步暂停**：联机中按 ESC 或点击菜单按钮会先同步暂停，再打开游戏菜单，避免客机单方面冻结。
-- **性能 HUD**：局内左上角显示 MSPT / TPS / 主机延迟，并提示算力 / 网络 / 队友慢瓶颈。
-- **逐客机链路**：大厅显示每位客机到房主的链路类型与推算实际延迟。
-- **本地快速路径**：本地回环 / 私网 LAN 且未开启网络波动模拟时，输入延迟固定为 1 tick；公网 frp / 公网 LAN 仍按真实 RTT 自适应。
-- 当前版本基于上游 `v0.2.12`，包含性能 HUD、3P 大厅逐客机链路延迟、多阵营增强器/归属修复、Physics1uGrid 崩溃修复等。
-- `scripts/package_release.ps1` 可构建并输出 zip。
+- **LAN TCP multiplayer**: No Steam lobby required. The host listens on a port (default `27099`); clients connect directly using `IP:port` or `hostname:port`. TCP tunneling services such as SakuraFRP and frp are supported.
+- **Join an Archon game in progress**: A new client can connect while the host is already in a level. All players pause briefly during the join and resynchronize from a snapshot. Joining in progress is not yet supported in Multi-Faction mode. A full three-player room displays a "Room is full" message.
+- **Automatic best-address selection**: If a hostname resolves to multiple IP addresses, the mod tries them in parallel and selects the address with the fastest handshake. Connection details show the IP address actually used.
+- **Remember the last address**: After successfully joining or hosting, the last `IP/hostname:port` and port are saved. Use **Join Last** to reconnect next time.
+- **Manual synchronization**: Use the in-game **Manual Sync (F9)** button. The host creates a new snapshot; a client requests synchronization from the host.
+- **Host-stall notification**: If the host's tick has not advanced for more than 500 ms, the status bar shows which client it is waiting for (lagging tick / no report).
+- **Synchronized menu pause**: Pressing ESC or clicking the menu button during a multiplayer game synchronizes the pause before opening the game menu, preventing a client from freezing the game on its own.
+- **Performance HUD**: The upper-left corner displays MSPT, TPS, and host latency, and indicates whether the bottleneck is CPU, network, or a slower teammate.
+- **Per-client connection details**: The lobby shows each client's connection type and estimated latency to the host.
+- **Low-latency local path**: For loopback or private-LAN connections, input latency is fixed at 1 tick when network-jitter simulation is disabled. Public frp and public-LAN connections continue to adapt to actual RTT.
+- This version is based on upstream `v0.2.12` and includes the performance HUD, per-client connection latency in the three-player lobby, Multi-Faction enhancements and ownership fixes, and a `Physics1uGrid` crash fix.
+- `scripts/package_release.ps1` builds and creates a zip archive.
 
-> **注意**
+> **Important**
 >
-> - LAN/frp 跨公网稳定性取决于节点与运营商路由；遇到问题请以实际游玩反馈为准。
-> - 所有联机玩家必须使用同一份编译产物；使用前请备份存档。
+> - Stability over LAN/frp depends on the relay node and ISP routing. Validate the connection during actual gameplay.
+> - All players must use the exact same build of the mod. Back up your save files before use.
 
 ---
 
-## 两种合作模式
+## Two Co-op Modes
 
-房主可在联机大厅中自由切换玩法模式：
+The host can switch modes in the multiplayer lobby:
 
-### 1. 执政官共控模式（Archon Mode）
-- **同阵营协同，操作互不干扰**：2~3 名玩家共同管理同一个人类基地、共享资源与科技，但每位玩家拥有**完全独立的镜头视角、鼠标框选、1~8 编队与建造操作**（局内断线重同步后也会自动保留各自本地编队）。
-- **适合场景**：分工运营与多线操作（一人管基建扩张、一人管部队清图与守线），也完全支持游玩原版战役、自定义地图及既有存档。
+### 1. Shared Control (Archon Mode)
 
-### 2. 独立基地模式（Multi-Faction Mode，v0.2.0 新增）
-- **各自建城，独立经济与科技**：每位玩家拥有**各自的指挥中心、独立资源账本与科技树**，单位与建筑按玩家归属隔离，并在单位脚底渲染阵营色环、在小地图上按阵营着色区分（P1 蓝 / P2 绿 / P3 橙）。
-- **多人专属大图与双出生模式**：
-  - 新开生存局自动扩大地图尺寸（2 人 `360×360`，3 人 `416×416`）并保证基地间连通路径；
-  - 房主可在大厅切换 **分离出生（Separated）**（各自独立区域发展再会师）或 **聚集出生（Clustered）**（近距离紧邻协同开局）。
-- **多基地独立动态刷怪与生态升格**（完全遵循原版动态噪声规则，对每个玩家基地独立生效）：
-  - **原版同款软减噪安全圈**：每个基地仅对指挥中心周围约 `6` 格硬清空，并在各生态原版 `MinDistanceForWeakInfected` 半径内分别执行 `-0.5` 软减噪，不同难度与生态的开局压迫感与原版保持一致；
-  - **多中心渐进升格与生态倾向**：以各格子到最近基地的距离套用原版 `Medium / Strong / Powerful` 阶位门槛；外圈高阶特感（胖子/毒液/鹰身女妖）按随机种子呈现 **均衡（Balanced）/ 重甲（HeavyArmor）/ 酸蚀（Caustic）/ 猎群（SwarmHunter）** 四种变异倾向之一，并在 `>= 85` 格最外围按每 `30` 名高阶特感凝聚额外**巨人**镇守（原有巨人/变异体与原版一致外推至 `>= 70` / `>= 64` 格）。
-- **多路协同尸潮与后期浓缩**：Wave 1~2 从各玩家外侧方向独立刷出，Wave 3 起按 `75% 分流 / 20% 两路合流 / 5% 全合流` 进攻；后期常规波次单路超过 `850` 只、最终波次超过 `1400` 只时，溢出低阶僵尸会自动浓缩为精英特感（最终波次额外折算巨人），兼顾高强度压迫感与联机帧率。
-- **奇观众筹与资源贸易（按 `F7` 打开协作面板）**：
-  - **奇观众筹**：泰坦之塔等大型功能奇观支持多人两阶段众筹共建（研究 + 建造），`The Spire` 等奇观建成后可为全队提供共享能源支持；
-  - **资源互助**：支持玩家间市场转账支援（默认 20% 税率，局内有概率抽到“零税率贸易”专属市长）。
-- **两种战败规则（大厅可切换）**：
-  - **流亡交接（AllBasesLost）**：某位玩家最后一座指挥中心沦陷后，其剩余单位与建筑将转交存活队友接管继续战斗，全队基地失守才判负；
-  - **一损俱损（AnyBaseLost）**：任意一位玩家的指挥中心失守即全队战败。
+- **Work together as one faction without interfering with each other**: 2–3 players manage the same human settlement and share resources and technology. Each player has a **fully independent camera, mouse selection, control groups 1–8, and building actions**. Each player's local control groups are also preserved after an in-game disconnect and resynchronization.
+- **Ideal for**: Dividing responsibilities and managing several fronts—for example, one player handles the economy and expansion while another clears the map and defends the lines. The original Campaign, custom maps, and existing saves are also supported.
 
----
+### 2. Independent Bases (Multi-Faction Mode, added in v0.2.0)
 
-## 联机大厅与游戏内特性
-
-- **主菜单直接开房**：主菜单新增【多人合作模式】入口（快捷键 `K`），支持 Steam 好友邀请直接入房，也支持**局域网 TCP 房间**（房主监听端口，客机输入 `IP/域名:端口`）与 `127.0.0.1:27099` 本地双开测试。
-- **自动直连加速 + Steam 保底**：进入大厅后自动尝试局域网/虚拟组网/IPv6/UPnP/STUN UDP 直连以降低操作延迟，大厅顶部实时显示当前链路与延迟；网络受限时自动无缝回落到 Steam P2P 通道。
-- **版本校验与准备门控**：联机双方 Mod 版本不一致时自动弹出告警提示；所有客机点击准备后房主即可使用原版【新建生存游戏 / 读取存档 / 自定义地图】界面开局，也支持全队重返大厅。
-- **战局协同体验**：
-  - 小地图实时显示队友的彩色视野框；
-  - **`Alt + 左键`** 可在地面与小地图同步发送战术信号标记（Ping）；
-  - 跟随玩家在游戏设置中自定义的**原版暂停快捷键**（`Standard` / `WASD` / `Custom`）或点击右上角按钮同步暂停（暂停期间可下达指令，恢复时显示 3 秒顶居中倒计时）；
-  - 建造时提供本地幽灵占位框与资源预扣提示，单位下令提供即时语音反馈；
-  - **市长同步**：相同游戏阶段抽取同一市长池，任一玩家选定后对端自动关闭弹窗并同步发放奖励（支持赠送单位取出与奖励建筑次数核销），不会重复或漏领；
-  - 支持在局内胜负结算后全队同步退出并返回大厅。
-- **多人新生存局【联机均衡】预设**：房主可在大厅切换【联机均衡】或【原版】预设，针对多人扩张速度自动调整地图大小、初始兵力与工人数量，并按面积均衡野怪与波次强度。
+- **Build separately with independent economies and technology**: Each player has **their own Command Center, resource ledger, and technology tree**. Units and buildings are isolated by player ownership. Faction-colored rings appear beneath units, and the minimap uses faction colors (P1 blue / P2 green / P3 orange).
+- **Larger maps and two spawn layouts for multiplayer**:
+  - New Survival games automatically use larger maps (`360×360` for 2 players, `416×416` for 3 players) and ensure there are connected paths between bases.
+  - The host can choose **Separated** spawns (develop in separate areas and meet later) or **Clustered** spawns (start close together and cooperate from the beginning).
+- **Independent dynamic spawning and ecological progression for each base** (fully follows the original dynamic-noise rules, independently applied to each player's base):
+  - **Original-style soft noise reduction around each base**: Only the approximately `6` tiles around each Command Center are completely cleared. Within each biome's original `MinDistanceForWeakInfected` radius, noise is reduced by `-0.5` separately. The opening pressure across difficulties and biomes remains consistent with the original game.
+  - **Progressive tiers and biome tendencies around multiple centers**: The original `Medium / Strong / Powerful` tier thresholds are applied based on each tile's distance to its nearest base. High-tier infected on the outer edge (Executives, Venoms, and Harpies) have one of four seed-based mutation tendencies: **Balanced**, **HeavyArmor**, **Caustic**, or **SwarmHunter**. At the outermost distance of `>= 85` tiles, an additional **Giant** is added for every 30 high-tier infected. Existing Giants and mutants are extended outward consistently with the original rules at `>= 70` / `>= 64` tiles.
+- **Multi-directional hordes and late-game concentration**: Waves 1–2 spawn independently from the outer sides of each player's base. Starting with Wave 3, attacks are distributed as `75%` split routes / `20%` two-route merges / `5%` full merges. If a regular late-game wave has more than `850` infected on one route, or the final wave has more than `1400`, excess low-tier infected are automatically concentrated into elite infected. The final wave also converts additional excess into Giants, balancing intense pressure with multiplayer frame rate.
+- **Community-funded wonders and resource trading (open the co-op panel with `F7`)**:
+  - **Community-funded wonders**: Major functional wonders such as the Titan's Tower support two-phase cooperative funding and construction (research + construction). Once built, wonders such as `The Spire` can provide shared energy to the whole team.
+  - **Resource sharing**: Players can transfer resources through the market (20% tax by default; players may receive a dedicated "zero-tax trade" mayor).
+- **Two defeat rules (selectable in the lobby)**:
+  - **AllBasesLost**: If a player's last Command Center falls, their remaining units and buildings are transferred to surviving teammates. The team is defeated only when all bases are lost.
+  - **AnyBaseLost**: The entire team is defeated as soon as any player's Command Center falls.
 
 ---
 
-## 两种模式交互式全景对比展示（以 900% 剧毒/酸蚀荒原为例）
+## Multiplayer Lobby and In-Game Features
 
-为了直观对比多人扩图与刷怪平衡效果，仓库内置了两套**交互式全景对比报告**（下载仓库或本地打开 HTML 可缩放查看全图与各项统计）：
+- **Host directly from the main menu**: A **Multiplayer Co-op** entry (shortcut `K`) is added to the main menu. Players can join through Steam friend invites or use a **LAN TCP room** (the host listens on a port and clients enter `IP/hostname:port`). Use `127.0.0.1:27099` for local two-instance testing.
+- **Automatic direct-connection acceleration with Steam fallback**: After entering the lobby, the mod automatically tries LAN, virtual networking, IPv6, UPnP, and STUN UDP direct connections to reduce input latency. The lobby header displays the active connection and latency. If networking is restricted, the connection seamlessly falls back to Steam P2P.
+- **Version checks and ready gate**: If the players' mod versions differ, a warning appears automatically. Once all clients are ready, the host can start from the original **New Survival Game / Load Game / Custom Map** interface. The whole team can also return to the lobby.
+- **Co-op gameplay experience**:
+  - Teammates' colored vision rectangles are displayed on the minimap in real time.
+  - Use **`Alt + Left Click`** on the ground or minimap to send a tactical ping.
+  - The game follows the original pause shortcut selected by each player in the game settings (`Standard` / `WASD` / `Custom`). Alternatively, click the upper-right button to pause for everyone. Orders can still be issued while paused; resuming displays a centered countdown at the top for 3 seconds.
+  - Building actions show a local ghost placement outline and resource reservation notice. Unit commands provide immediate audio feedback.
+  - **Mayor synchronization**: Players at the same game stage draw from the same mayor pool. Once a player selects a mayor, the other players' dialogs close and the reward is synchronized. This also supports claiming gifted units and redeeming reward-building uses; rewards are not duplicated or missed.
+  - The whole team can exit together and return to the lobby after the in-game victory or defeat screen.
+- **Multiplayer New Survival "Co-op Balanced" preset**: The host can select **Co-op Balanced** or **Vanilla** in the lobby. For faster multiplayer expansion, the preset adjusts map size, starting forces, and worker count according to player count, and balances infected and wave strength by map area.
 
-- **执政官共控模式（Archon）全景报告**：[`reports/panorama_comparison.html`](reports/panorama_comparison.html) ｜ 指标数据：[`reports/panorama_metrics.json`](reports/panorama_metrics.json)
-- **独立基地模式（Multi-Faction）全景报告**：[`reports/multifaction_m4_panorama_report.html`](reports/multifaction_m4_panorama_report.html) ｜ 指标数据：[`reports/multifaction_m4_panorama_metrics.json`](reports/multifaction_m4_panorama_metrics.json)
+---
 
-### 1. 执政官共控模式 — VO 900% 剧毒荒原（`Seed 202604`，原版 vs 2P / 3P）
+## Interactive Panorama Comparison of Both Modes (900% Venomous Wasteland Example)
 
-| 档位 (`NCells` / 可玩宽) | 初始单位与额外工人 | 游荡僵尸总量 | 感染村镇建筑 | 巨人 / 变异体 |
+The repository includes two **interactive panorama comparison reports** to illustrate the larger maps and spawn balance in multiplayer. Download the repository or open the HTML files locally to zoom and inspect the full maps and statistics:
+
+- **Archon shared-control panorama report**: [`reports/panorama_comparison.html`](reports/panorama_comparison.html) | Metrics: [`reports/panorama_metrics.json`](reports/panorama_metrics.json)
+- **Multi-Faction independent-bases panorama report**: [`reports/multifaction_m4_panorama_report.html`](reports/multifaction_m4_panorama_report.html) | Metrics: [`reports/multifaction_m4_panorama_metrics.json`](reports/multifaction_m4_panorama_metrics.json)
+
+### 1. Archon Mode — VO 900% Venomous Wasteland (`Seed 202604`, Vanilla vs. 2P / 3P)
+
+| Difficulty (`NCells` / playable width) | Starting units and extra workers | Total wandering infected | Infected town buildings | Giants / mutants |
 | :--- | :---: | :---: | :---: | :---: |
-| **原版 Vanilla** `256` (`148`) | `4R + 1S` (`+0W`) | `15,652` | `81` | `6 / 12` |
-| **执政官 2P** `280` (`164`) | `6R + 1S` (`+2W`) | `22,295` | `95` | `6 / 15` |
-| **执政官 3P** `304` (`178`) | `6R + 2S` (`+3W, +1F`) | `25,952` | `115` | `9 / 18` |
+| **Vanilla** `256` (`148`) | `4R + 1S` (`+0W`) | `15,652` | `81` | `6 / 12` |
+| **Archon 2P** `280` (`164`) | `6R + 1S` (`+2W`) | `22,295` | `95` | `6 / 15` |
+| **Archon 3P** `304` (`178`) | `6R + 2S` (`+3W, +1F`) | `25,952` | `115` | `9 / 18` |
 
 | Vanilla (`256`) | Archon 2P (`280`) | Archon 3P (`304`) |
 | :---: | :---: | :---: |
 | ![VO Vanilla](reports/panoramas/vo_900_vanilla.jpg) | ![VO Archon 2P](reports/panoramas/vo_900_coop2p.jpg) | ![VO Archon 3P](reports/panoramas/vo_900_coop3p.jpg) |
 
-### 2. 独立基地模式 — VO 900% 酸蚀之地（`Seed 202661`, `Pop 1.5x / 80天`，2P / 3P × 分离 / 聚集出生）
+### 2. Multi-Faction Mode — VO 900% Caustic Lands (`Seed 202661`, `Pop 1.5x / 80 days`, 2P / 3P × Separated / Clustered Spawns)
 
-> 地图扩至 `360`（2P）/ `416`（3P），全基地均通过连通性校验、独立应用原版动态噪声安全圈（本种子实测最近僵尸 `28` 格、最近城镇 `40.7~56.4` 格），前期波次从各玩家外侧独立刷出（`W1=E,W` / `E,W,N` / `E,S,N`）。
+> Maps are expanded to `360` (2P) / `416` (3P). All bases pass connectivity checks and independently apply the original dynamic-noise safety ring. For this seed, the nearest infected were `28` tiles away and the nearest town was `40.7–56.4` tiles away. Early waves spawn independently from the outer sides of each player's base (`W1=E,W` / `E,W,N` / `E,S,N`).
 
-| 配置 (`NCells` / 可玩菱形面积) | 出生间距 / 最近城镇 | 初始兵力（全队） | 游荡僵尸总量（含 Boss） | 感染村镇建筑 | 巨人 / 变异体 |
+| Configuration (`NCells` / playable diamond area) | Spawn distance / nearest town | Starting forces (team total) | Total wandering infected (including bosses) | Infected town buildings | Giants / mutants |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **2P 分离出生** `360` (`62,370` 格) | `88.1` / `47.6` 格 | `8R + 2S` | `27,007` | `157` | `8 / 12` |
-| **2P 聚集出生** `360` (`62,370` 格) | `20.4` / `40.7` 格 | `8R + 2S` | `27,728` | `157` | `8 / 12` |
-| **3P 分离出生** `416` (`83,006` 格) | `74.1` / `56.4` 格 | `12R + 3S` | `34,621` | `237` | `13 / 15` |
-| **3P 聚集出生** `416` (`83,006` 格) | `18.9` / `41.0` 格 | `12R + 3S` | `34,818` | `237` | `13 / 15` |
+| **2P Separated** `360` (`62,370` tiles) | `88.1` / `47.6` tiles | `8R + 2S` | `27,007` | `157` | `8 / 12` |
+| **2P Clustered** `360` (`62,370` tiles) | `20.4` / `40.7` tiles | `8R + 2S` | `27,728` | `157` | `8 / 12` |
+| **3P Separated** `416` (`83,006` tiles) | `74.1` / `56.4` tiles | `12R + 3S` | `34,621` | `237` | `13 / 15` |
+| **3P Clustered** `416` (`83,006` tiles) | `18.9` / `41.0` tiles | `12R + 3S` | `34,818` | `237` | `13 / 15` |
 
-| Multi-Faction 2P 分离 (`360`) | Multi-Faction 2P 聚集 (`360`) | Multi-Faction 3P 分离 (`416`) | Multi-Faction 3P 聚集 (`416`) |
+| Multi-Faction 2P Separated (`360`) | Multi-Faction 2P Clustered (`360`) | Multi-Faction 3P Separated (`416`) | Multi-Faction 3P Clustered (`416`) |
 | :---: | :---: | :---: | :---: |
-| ![VO MF 2P Sep](reports/panoramas_mf_m4/vo_mf2p_sep.jpg) | ![VO MF 2P Cls](reports/panoramas_mf_m4/vo_mf2p_cls.jpg) | ![VO MF 3P Sep](reports/panoramas_mf_m4/vo_mf3p_sep.jpg) | ![VO MF 3P Cls](reports/panoramas_mf_m4/vo_mf3p_cls.jpg) |
+| ![VO MF 2P Separated](reports/panoramas_mf_m4/vo_mf2p_sep.jpg) | ![VO MF 2P Clustered](reports/panoramas_mf_m4/vo_mf2p_cls.jpg) | ![VO MF 3P Separated](reports/panoramas_mf_m4/vo_mf3p_sep.jpg) | ![VO MF 3P Clustered](reports/panoramas_mf_m4/vo_mf3p_cls.jpg) |
 
-### 3. VO 900% 全模式僵尸总数与平均密度对比表（按真实可玩菱形面积，只 / 千格）
+### 3. VO 900% Total Infected and Average Density Across All Modes (per 1,000 tiles of actual playable area)
 
-> 口径说明：`DXLevel.PlayableArea` 为等轴测屏幕坐标系正方形，对应世界格坐标中旋转 45° 的可玩菱形；下表列出可玩菱形内的常规僵尸分布（不含巨人/变异体 Boss，Boss 单独列于末列）。
+> **Methodology**: `DXLevel.PlayableArea` is a square in isometric screen coordinates, corresponding to a playable diamond rotated 45° in world tile coordinates. The table shows regular infected within the playable diamond (excluding Giant and mutant bosses, which are listed separately in the last column).
 
-| 模式 / 档位 | 真实可玩菱形 (格数) | **常规总数** | **总密度（/千格）** | 弱阶 Weak (密度) | 中阶 Med (密度) | 强阶 Str (密度) | 高阶特感 T3 (密度) | 巨人 / 变异体 |
+| Mode / difficulty | Actual playable diamond (tiles) | **Regular total** | **Total density (per 1,000 tiles)** | Weak (density) | Medium (density) | Strong (density) | High-tier T3 (density) | Giants / mutants |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **原版 Vanilla** (`256`) | `148×148` 菱形 (`30,932`) | **`15,028`** | **`485.8`** | `6,124` (`198.0`) | `1,530` (`49.5`) | `4,268` (`138.0`) | `3,106` (`100.4`) | `6 / 12` |
-| **执政官 2P** (`280`) | `164×164` 菱形 (`37,884`) | **`24,355`** | **`642.9`** | `9,380` (`247.6`) | `1,961` (`51.8`) | `7,633` (`201.5`) | `5,381` (`142.0`) | `6 / 15` |
-| **执政官 3P** (`304`) | `178×178` 菱形 (`44,678`) | **`29,567`** | **`661.8`** | `11,099` (`248.4`) | `2,543` (`56.9`) | `8,681` (`194.3`) | `7,244` (`162.1`) | `9 / 18` |
-| **独立基地 2P 分离** (`360`) | `210×210` 菱形 (`62,370`) | **`26,987`** | **`432.7`** | `5,695` (`91.3`) | `3,439` (`55.1`) | `4,501` (`72.2`) | `13,352` (`214.1`) | `8 / 12` |
-| **独立基地 2P 聚集** (`360`) | `210×210` 菱形 (`62,370`) | **`27,708`** | **`444.3`** | `4,718` (`75.6`) | `1,988` (`31.9`) | `6,567` (`105.3`) | `14,435` (`231.4`) | `8 / 12` |
-| **独立基地 3P 分离** (`416`) | `242×242` 菱形 (`83,006`) | **`34,593`** | **`416.8`** | `7,832` (`94.4`) | `4,128` (`49.7`) | `6,259` (`75.4`) | `16,374` (`197.3`) | `13 / 15` |
-| **独立基地 3P 聚集** (`416`) | `242×242` 菱形 (`83,006`) | **`34,790`** | **`419.1`** | `5,846` (`70.4`) | `2,374` (`28.6`) | `7,491` (`90.2`) | `19,079` (`229.9`) | `13 / 15` |
+| **Vanilla** (`256`) | `148×148` diamond (`30,932`) | **`15,028`** | **`485.8`** | `6,124` (`198.0`) | `1,530` (`49.5`) | `4,268` (`138.0`) | `3,106` (`100.4`) | `6 / 12` |
+| **Archon 2P** (`280`) | `164×164` diamond (`37,884`) | **`24,355`** | **`642.9`** | `9,380` (`247.6`) | `1,961` (`51.8`) | `7,633` (`201.5`) | `5,381` (`142.0`) | `6 / 15` |
+| **Archon 3P** (`304`) | `178×178` diamond (`44,678`) | **`29,567`** | **`661.8`** | `11,099` (`248.4`) | `2,543` (`56.9`) | `8,681` (`194.3`) | `7,244` (`162.1`) | `9 / 18` |
+| **Multi-Faction 2P Separated** (`360`) | `210×210` diamond (`62,370`) | **`26,987`** | **`432.7`** | `5,695` (`91.3`) | `3,439` (`55.1`) | `4,501` (`72.2`) | `13,352` (`214.1`) | `8 / 12` |
+| **Multi-Faction 2P Clustered** (`360`) | `210×210` diamond (`62,370`) | **`27,708`** | **`444.3`** | `4,718` (`75.6`) | `1,988` (`31.9`) | `6,567` (`105.3`) | `14,435` (`231.4`) | `8 / 12` |
+| **Multi-Faction 3P Separated** (`416`) | `242×242` diamond (`83,006`) | **`34,593`** | **`416.8`** | `7,832` (`94.4`) | `4,128` (`49.7`) | `6,259` (`75.4`) | `16,374` (`197.3`) | `13 / 15` |
+| **Multi-Faction 3P Clustered** (`416`) | `242×242` diamond (`83,006`) | **`34,790`** | **`419.1`** | `5,846` (`70.4`) | `2,374` (`28.6`) | `7,491` (`90.2`) | `19,079` (`229.9`) | `13 / 15` |
 
-#### VO 900% 实际外圈边界区（`d_min >= effOuterStart`）真实 T3 密度对比
+#### VO 900% Actual Outer-Ring Boundary (`d_min >= effOuterStart`): T3 Density
 
-| 模式 / 档位 | 全图常规总数 (总密度) | 全局 T3 总数 (密度) | 外圈边界阈值 (真实外圈格数) | **边界区真实 T3 密度（/千格）** | 巨人 / 变异体 |
+| Mode / difficulty | Regular total (total density) | Global T3 total (density) | Outer-ring threshold (actual outer-ring tiles) | **Actual T3 density in boundary zone (per 1,000 tiles)** | Giants / mutants |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **原版 Vanilla** (`256`) | `15,028` (`485.8`) | `3,106` (`100.4`) | `R>=70` (`15,571` 格) | **`199.5`** | `6 / 12` |
-| **执政官 2P** (`280`) | `24,355` (`642.9`) | `5,381` (`142.0`) | `R>=70` (`22,523` 格) | **`238.9`** | `6 / 15` |
-| **执政官 3P** (`304`) | `29,567` (`661.8`) | `7,244` (`162.1`) | `R>=70` (`29,317` 格) | **`247.1`** | `9 / 18` |
-| **独立基地 2P 分离** (`360`) | `26,987` (`432.7`) | `13,352` (`214.1`) | `R>=60` (`41,584` 格) | **`321.1`** | `8 / 12` |
-| **独立基地 2P 聚集** (`360`) | `27,708` (`444.3`) | `14,435` (`231.4`) | `R>=70` (`44,165` 格) | **`326.8`** | `8 / 12` |
-| **独立基地 3P 分离** (`416`) | `34,593` (`416.8`) | `16,374` (`197.3`) | `R>=60` (`54,263` 格) | **`301.8`** | `13 / 15` |
-| **独立基地 3P 聚集** (`416`) | `34,790` (`419.1`) | `19,079` (`229.9`) | `R>=70` (`63,188` 格) | **`301.9`** | `13 / 15` |
+| **Vanilla** (`256`) | `15,028` (`485.8`) | `3,106` (`100.4`) | `R>=70` (`15,571` tiles) | **`199.5`** | `6 / 12` |
+| **Archon 2P** (`280`) | `24,355` (`642.9`) | `5,381` (`142.0`) | `R>=70` (`22,523` tiles) | **`238.9`** | `6 / 15` |
+| **Archon 3P** (`304`) | `29,567` (`661.8`) | `7,244` (`162.1`) | `R>=70` (`29,317` tiles) | **`247.1`** | `9 / 18` |
+| **Multi-Faction 2P Separated** (`360`) | `26,987` (`432.7`) | `13,352` (`214.1`) | `R>=60` (`41,584` tiles) | **`321.1`** | `8 / 12` |
+| **Multi-Faction 2P Clustered** (`360`) | `27,708` (`444.3`) | `14,435` (`231.4`) | `R>=70` (`44,165` tiles) | **`326.8`** | `8 / 12` |
+| **Multi-Faction 3P Separated** (`416`) | `34,593` (`416.8`) | `16,374` (`197.3`) | `R>=60` (`54,263` tiles) | **`301.8`** | `13 / 15` |
+| **Multi-Faction 3P Clustered** (`416`) | `34,790` (`419.1`) | `19,079` (`229.9`) | `R>=70` (`63,188` tiles) | **`301.9`** | `13 / 15` |
 
 ---
 
-## 玩家安装与使用指南
+## Player Installation and Usage Guide
 
-### 前置要求
-- Steam 正版《They Are Billions》（**64 位版本 `TheyAreBillions.exe` v1.0.14.29**）
-- 一起游玩的**所有玩家必须安装完全相同的 Mod 版本**
+### Requirements
 
-### 安装步骤
-1. 完全关闭游戏。
-2. 在 Steam 中右键《They Are Billions》→ **管理** → **浏览本地文件**，打开游戏根目录。
-3. **（可选）在游戏目录外备份**原有的 `TheyAreBillions.exe.config`（**注意：切勿在游戏根目录下保留 `.bak` / `.ori` 等后缀文件**，否则会触发游戏原版根目录文件名校验；旧版遗留的 `.config.bak` 也会在新版启动时自动迁移至 `TABCoopMod_Logs\ConfigBackup\`）。
-4. 下载发行压缩包（如 `TABCoopMod-v0.2.16.zip`），将压缩包内的所有文件**直接解压到游戏根目录**，提示替换 `TheyAreBillions.exe.config` 时选择覆盖。
-5. 通过 Steam 正常启动游戏，主菜单出现【多人合作模式】按钮即安装成功。
+- A legitimate Steam copy of *They Are Billions* (**64-bit `TheyAreBillions.exe` v1.0.14.29**).
+- **Every player must install the exact same version of the mod.**
 
-### 快速开黑流程
-1. 主菜单点击【多人合作模式】（或按 `K`）。
-2. **房主**：点击【创建 Steam 房间】或【创建局域网房间】，在顶部选择模式（**执政官** / **独立基地**）、出生方式（分离/聚集）与战败规则（流亡交接/一损俱损）；局域网房间需填写监听端口（默认 `27099`）。
-3. **客机**：接受 Steam 邀请，或点击【加入局域网房间】输入 `IP:端口` / `域名:端口`（支持 SakuraFRP / frp）后，点击【准备就绪】。
-4. 全员准备后，房主点击【选择地图 / 开始游戏】，使用原版界面新开生存局、战役或读档即可同步进入战局。
-5. 若使用**独立基地模式**，局内可随时按 **`F7`** 打开奇观众筹与资源贸易面板。
+### Installation
 
-### 卸载步骤
-1. 关闭游戏，删除游戏根目录下的 `TABCoopMod.dll`、`TABCoopMod.pdb`、`0Harmony.dll`、`steam_appid.txt`、`TABCoopMod.log`、`TABCoopMod_Logs\` 目录与 `TABCoopMod_使用说明.txt`。
-2. 用游戏目录外的原版备份（或 `TABCoopMod_Logs\ConfigBackup\TheyAreBillions.exe.config.vanilla`）覆盖还原 `TheyAreBillions.exe.config`，也可直接通过 Steam “验证游戏文件的完整性”恢复原版配置。
+1. Completely close the game.
+2. In Steam, right-click *They Are Billions* → **Manage** → **Browse local files** to open the game's root directory.
+3. **(Optional)** Back up the existing `TheyAreBillions.exe.config` outside the game directory. **Do not leave files with `.bak` / `.ori` extensions in the game root**; this triggers the game's original root-directory filename check. A legacy `.config.bak` is automatically moved by newer versions to `TABCoopMod_Logs\ConfigBackup\` when the game starts.
+4. Download a release archive (for example, `TABCoopMod-v0.2.16.zip`) and extract all of its contents **directly into the game root directory**. If prompted to replace `TheyAreBillions.exe.config`, choose **Replace**.
+5. Launch the game normally through Steam. The installation is successful when the **Multiplayer Co-op** button appears in the main menu.
+
+### Quick Start
+
+1. Select **Multiplayer Co-op** from the main menu (or press `K`).
+2. **Host**: Select **Create Steam Room** or **Create LAN Room**. Choose a mode (**Archon** / **Multi-Faction**), spawn layout (Separated / Clustered), and defeat rule (All Bases Lost / Any Base Lost) at the top of the lobby. For a LAN room, enter the listening port (default `27099`).
+3. **Client**: Accept the Steam invite, or select **Join LAN Room**, enter `IP:port` / `hostname:port` (SakuraFRP / frp supported), then select **Ready**.
+4. Once everyone is ready, the host selects **Choose Map / Start Game**. Start a new Survival game, begin a Campaign mission, or load a save using the original game interface; everyone will join the same game.
+5. In **Multi-Faction mode**, press **`F7`** in-game to open the community-funded wonders and resource-trading panel.
+
+### Uninstallation
+
+1. Close the game and delete `TABCoopMod.dll`, `TABCoopMod.pdb`, `0Harmony.dll`, `steam_appid.txt`, `TABCoopMod.log`, the `TABCoopMod_Logs\` directory, and `TABCoopMod_使用说明.txt` from the game's root directory.
+2. Restore `TheyAreBillions.exe.config` using your original backup stored outside the game directory or `TABCoopMod_Logs\ConfigBackup\TheyAreBillions.exe.config.vanilla`. Alternatively, use Steam's **Verify integrity of game files** feature to restore the original configuration.
 
 ---
 
-## 开发者构建与文档索引
+## Developer Build and Documentation Index
 
 <details>
-<summary>展开查看：源码构建命令、目录结构与技术文档</summary>
+<summary>Expand for build commands, directory layout, and technical documentation</summary>
 
-### 环境要求与构建命令
-- Windows x64 + PowerShell + .NET SDK（Mod 目标框架 `net481-windows` / `x64`，MCP 服务端 `net10.0`）+ 本机 Steam 版《They Are Billions》
+### Requirements and Build Commands
+
+- Windows x64 + PowerShell + .NET SDK (mod target framework `net481-windows` / `x64`, MCP server `net10.0`) + a local Steam installation of *They Are Billions*
 
 ```powershell
-# 1. 首次克隆后，从本机游戏主程序导出编译期只读引用库到 lib/（不会修改游戏文件）
+# 1. After the first clone, export compile-time read-only reference assemblies from the local game installation to lib/ (does not modify game files)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/extract_sdk.ps1
 
-# 2. 构建 Release 版本 Mod
+# 2. Build the Release version of the mod
 dotnet build src/TABCoopMod/TABCoopMod.csproj -c Release
 
-# 3. 打包面向玩家的纯解压发行压缩包（输出至 dist/）
+# 3. Package the player release as an extract-and-play archive (output to dist/)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package_release.ps1
 
-# （可选）开发机部署/卸载到本机游戏目录（部署前请确保游戏已关闭）
+# (Optional) Install or uninstall on the development machine (make sure the game is closed first)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install_mod.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/uninstall_mod.ps1
 ```
 
-### 目录结构
+### Directory Structure
+
 ```text
 TABCoopMod/
-├── README.md                           # 项目简介、玩法特性与玩家使用指南
-├── docs/                               # 工程规范、架构设计、协议与验收报告
-├── scripts/                            # SDK 提取、构建部署、打包与双开回归测试脚本
-├── lib/                                # 本地提取的只读引用程序集（由 extract_sdk.ps1 生成，已 gitignore）
+├── README.md                           # Project overview, gameplay features, and player guide
+├── docs/                               # Engineering standards, architecture, protocol, and validation reports
+├── scripts/                            # SDK extraction, build/deploy, packaging, and two-instance regression test scripts
+├── lib/                                # Locally extracted read-only reference assemblies (generated by extract_sdk.ps1, gitignored)
 └── src/
-    ├── TABCoopMod/                     # Mod 主工程 (.NET Framework 4.8.1, x64)
-    └── TABCoopMod.Mcp/                 # 独立自动化控制/MCP stdio 服务端 (.NET 10)
+    ├── TABCoopMod/                     # Main mod project (.NET Framework 4.8.1, x64)
+    └── TABCoopMod.Mcp/                 # Standalone automation control / MCP stdio server (.NET 10)
 ```
 
-### 技术文档索引
-| 文档 | 内容说明 |
+### Technical Documentation
+
+| Document | Description |
 | :--- | :--- |
-| [`docs/00_DEV_GUIDE.md`](docs/00_DEV_GUIDE.md) | 工程铁律、CLR / HarmonyX 踩坑手册与工具链规范 |
-| [`docs/01_PRD_AND_GAMEPLAY.md`](docs/01_PRD_AND_GAMEPLAY.md) | 执政官模式玩法设计、状态划分与协同规则 |
-| [`docs/02_ARCHITECTURE_DESIGN.md`](docs/02_ARCHITECTURE_DESIGN.md) | 注入机制、确定性沙盒、指令回放与内存快照流 |
-| [`docs/03_REVERSE_ENGINEERING_MAP.md`](docs/03_REVERSE_ENGINEERING_MAP.md) | 逆向符号映射表与原生引擎行为说明 |
-| [`docs/04_NETWORK_PROTOCOL.md`](docs/04_NETWORK_PROTOCOL.md) | 传输抽象、`DirectFastPath` UDP 升级、包头协议、`NetCommand` 与 `StateHasher` v3 |
-| [`docs/05_DEVELOPMENT_ROADMAP.md`](docs/05_DEVELOPMENT_ROADMAP.md) | 分阶段里程碑与源码交付物清单 |
-| [`docs/06_PROJECT_STATUS.md`](docs/06_PROJECT_STATUS.md) | 版本演进总览、当前门禁实测状态与下一步待办 |
-| [`docs/07_TESTING_AND_MCP.md`](docs/07_TESTING_AND_MCP.md) | 自动化回放验证、Chaos 故障注入、异构算力测试与控制通道指南 |
-| [`docs/08_RTS_SYNC_COMPARISON_AND_FUTURE_OPTIMIZATIONS.md`](docs/08_RTS_SYNC_COMPARISON_AND_FUTURE_OPTIMIZATIONS.md) | 经典 RTS 同步机制对比与后续优化评估 |
-| [`docs/09_MULTIPLAYER_BALANCE_DESIGN.md`](docs/09_MULTIPLAYER_BALANCE_DESIGN.md) | 多人执政官生存新局平衡性设计与数值模型 |
-| [`docs/10_STEAM_P2P_TEST_ANALYSIS_AND_OPTIMIZATION_PLAN.md`](docs/10_STEAM_P2P_TEST_ANALYSIS_AND_OPTIMIZATION_PLAN.md) | Steam P2P 跨机实测分析与四阶段优化方案 |
-| [`docs/11_SYNC_OWNERSHIP_AND_VISUAL_SMOOTHING.md`](docs/11_SYNC_OWNERSHIP_AND_VISUAL_SMOOTHING.md) | 控制权差分对齐与单位移动全场景视觉插值平滑方案 |
-| [`docs/12_STEAM_P2P_BUGS_AND_FIXES_20261116.md`](docs/12_STEAM_P2P_BUGS_AND_FIXES_20261116.md) | Steam P2P 实测 Bug 排查与修复记录（`v0.1.2` / `v0.1.3`） |
-| [`docs/13_ASYNC_ALIGNMENT_AND_RESYNC_OPTIMIZATION_PLAN.md`](docs/13_ASYNC_ALIGNMENT_AND_RESYNC_OPTIMIZATION_PLAN.md) | 对齐重载频率优化、异步增量修补设计与视觉平滑规划 |
-| [`docs/14_MULTI_FACTION_MODE_DESIGN_AND_ROADMAP.md`](docs/14_MULTI_FACTION_MODE_DESIGN_AND_ROADMAP.md) | 独立基地（多阵营）合作模式策划决策、技术架构与路线图 |
-| [`docs/15_STEAM_P2P_BUGS_AND_FIX_PLAN_20261120.md`](docs/15_STEAM_P2P_BUGS_AND_FIX_PLAN_20261120.md) | Steam P2P 多阵营实测 Bug 排查与修复方案（`v0.2.1`：编队/A键/DirectFastPath/Proyectile） |
-| [`docs/archive/`](docs/archive/SESSION_CHANGELOG_S1_TO_S6.md) | 早期深度根因复盘与会话 1~6 历史演进日志 |
+| [`docs/00_DEV_GUIDE.md`](docs/00_DEV_GUIDE.md) | Engineering rules, CLR / HarmonyX troubleshooting guide, and toolchain standards |
+| [`docs/01_PRD_AND_GAMEPLAY.md`](docs/01_PRD_AND_GAMEPLAY.md) | Archon mode gameplay design, state separation, and co-op rules |
+| [`docs/02_ARCHITECTURE_DESIGN.md`](docs/02_ARCHITECTURE_DESIGN.md) | Injection, deterministic sandbox, command replay, and memory snapshot streaming |
+| [`docs/03_REVERSE_ENGINEERING_MAP.md`](docs/03_REVERSE_ENGINEERING_MAP.md) | Reverse-engineered symbol map and native engine behavior |
+| [`docs/04_NETWORK_PROTOCOL.md`](docs/04_NETWORK_PROTOCOL.md) | Transport abstraction, `DirectFastPath` UDP upgrade, packet headers, `NetCommand`, and `StateHasher` v3 |
+| [`docs/05_DEVELOPMENT_ROADMAP.md`](docs/05_DEVELOPMENT_ROADMAP.md) | Phased milestones and source deliverables |
+| [`docs/06_PROJECT_STATUS.md`](docs/06_PROJECT_STATUS.md) | Version history, current verified gates, and next steps |
+| [`docs/07_TESTING_AND_MCP.md`](docs/07_TESTING_AND_MCP.md) | Automated replay validation, Chaos fault injection, heterogeneous hardware testing, and control-channel guide |
+| [`docs/08_RTS_SYNC_COMPARISON_AND_FUTURE_OPTIMIZATIONS.md`](docs/08_RTS_SYNC_COMPARISON_AND_FUTURE_OPTIMIZATIONS.md) | Comparison of classic RTS synchronization mechanisms and future optimization evaluation |
+| [`docs/09_MULTIPLAYER_BALANCE_DESIGN.md`](docs/09_MULTIPLAYER_BALANCE_DESIGN.md) | Balance design and numerical model for new multiplayer Archon Survival games |
+| [`docs/10_STEAM_P2P_TEST_ANALYSIS_AND_OPTIMIZATION_PLAN.md`](docs/10_STEAM_P2P_TEST_ANALYSIS_AND_OPTIMIZATION_PLAN.md) | Cross-machine Steam P2P test analysis and four-phase optimization plan |
+| [`docs/11_SYNC_OWNERSHIP_AND_VISUAL_SMOOTHING.md`](docs/11_SYNC_OWNERSHIP_AND_VISUAL_SMOOTHING.md) | Differential ownership alignment and visual interpolation for unit movement |
+| [`docs/12_STEAM_P2P_BUGS_AND_FIXES_20261116.md`](docs/12_STEAM_P2P_BUGS_AND_FIXES_20261116.md) | Steam P2P testing issues and fixes (`v0.1.2` / `v0.1.3`) |
+| [`docs/13_ASYNC_ALIGNMENT_AND_RESYNC_OPTIMIZATION_PLAN.md`](docs/13_ASYNC_ALIGNMENT_AND_RESYNC_OPTIMIZATION_PLAN.md) | Alignment/reload frequency optimization, asynchronous incremental repair design, and visual smoothing plan |
+| [`docs/14_MULTI_FACTION_MODE_DESIGN_AND_ROADMAP.md`](docs/14_MULTI_FACTION_MODE_DESIGN_AND_ROADMAP.md) | Multi-Faction independent-bases co-op design decisions, technical architecture, and roadmap |
+| [`docs/15_STEAM_P2P_BUGS_AND_FIX_PLAN_20261120.md`](docs/15_STEAM_P2P_BUGS_AND_FIX_PLAN_20261120.md) | Multi-Faction Steam P2P testing issues and fix plan (`v0.2.1`: control groups / A-key / DirectFastPath / projectile) |
+| [`docs/archive/`](docs/archive/SESSION_CHANGELOG_S1_TO_S6.md) | Early root-cause reviews and historical session 1–6 development log |
 
 </details>
