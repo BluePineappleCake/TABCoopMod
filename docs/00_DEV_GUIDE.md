@@ -23,7 +23,7 @@
 | 环境项 | 实测值 / 路径 | 注意事项 |
 | :--- | :--- | :--- |
 | **操作系统 / Shell** | Windows 11 x64，PowerShell | 命令行脚本优先使用 PowerShell 语法（如 `Select-String`、`Stop-Process`、`Get-Content -Tail 50 -Wait`）。 |
-| **.NET SDK** | `.NET SDK 10.0.100` | Mod 主工程目标框架 `net46` / `x64`（`<AllowUnsafeBlocks>true</AllowUnsafeBlocks>`）；MCP 服务端为 `net10.0`。 |
+| **.NET SDK** | `.NET SDK 10.0.100` | Mod 主工程目标框架 `net481-windows` / `x64`（`<AllowUnsafeBlocks>true</AllowUnsafeBlocks>`）；游戏宿主为 .NET Framework 4.6；MCP 服务端为 `net10.0`。 |
 | **游戏存档目录** | `%USERPROFILE%\Documents\My Games\They Are Billions\Saves` | 存档由 `.zxsav`（加密 ZIP）+ `.zxcheck`（校验文本，与 `.zxsav` 文件名绑定，改名拷贝会导致 `ReadSaveFile` 报错无法加载）成对组成。**生存模式测试前必须将主档、`_Backup`、`_Crash` 及对应 `.zxcheck` 原名备份到 `Saves\` 目录外**（详见 §4 坑点）。 |
 | **Mod 运行日志** | `<游戏目录>\TABCoopMod.log` 与 `TABCoopMod_Logs\` | `ModLogger` 路径基于 `typeof(ModLogger).Assembly.Location`；正常启动会自动在 `TABCoopMod_Logs/` 按版本号+时间戳归档（最多保留 30 份）；多开可通过环境变量 `TABCOOP_LOG_NAME` 分离日志。 |
 | **依赖库说明** | `lib/`（由 `extract_sdk.ps1` 导出） | `TABCoopMod.csproj` 统一从 `lib/` 引用游戏与引擎程序集（`<Private>False</Private>`，不复制到游戏目录）；运行构建前请先执行 `scripts/extract_sdk.ps1`。 |

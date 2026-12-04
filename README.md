@@ -160,7 +160,7 @@
 <summary>展开查看：源码构建命令、目录结构与技术文档</summary>
 
 ### 环境要求与构建命令
-- Windows x64 + PowerShell + .NET SDK（Mod 目标框架 `net46` / `x64`，MCP 服务端 `net10.0`）+ 本机 Steam 版《They Are Billions》
+- Windows x64 + PowerShell + .NET SDK（Mod 目标框架 `net481-windows` / `x64`，MCP 服务端 `net10.0`）+ 本机 Steam 版《They Are Billions》
 
 ```powershell
 # 1. 首次克隆后，从本机游戏主程序导出编译期只读引用库到 lib/（不会修改游戏文件）
@@ -185,7 +185,7 @@ TABCoopMod/
 ├── scripts/                            # SDK 提取、构建部署、打包与双开回归测试脚本
 ├── lib/                                # 本地提取的只读引用程序集（由 extract_sdk.ps1 生成，已 gitignore）
 └── src/
-    ├── TABCoopMod/                     # Mod 主工程 (.NET Framework 4.6, x64)
+    ├── TABCoopMod/                     # Mod 主工程 (.NET Framework 4.8.1, x64)
     └── TABCoopMod.Mcp/                 # 独立自动化控制/MCP stdio 服务端 (.NET 10)
 ```
 
