@@ -517,7 +517,7 @@ namespace TABCoopMod.Patches
 
     // Reset SuppressIndividualMoveExecution at the end of right-click / left-click command dispatch.
     // NOTE: OMiniMap.OnMouseRightDown is deliberately NOT patched here — its Eazfuscator-generated
-    // exception blocks make MonoMod's IL rewriter throw "异常块的错误代码生成" at PatchAll time,
+    // exception blocks make MonoMod's IL rewriter throw "invalid code generation for exception blocks" at PatchAll time,
     // which aborts the entire mod initialization. Minimap right-click is instead handled by
     // GameBridge-level reset on the next frame (see SessionLifecyclePatches).
     [HarmonyPatch]

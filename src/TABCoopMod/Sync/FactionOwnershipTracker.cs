@@ -1026,21 +1026,21 @@ namespace TABCoopMod.Sync
                 GameBridge.UnselectAllEntities();
                 GameBridge.SetLevelSysCurrentCommandCenter(targetAllyCc);
                 GameBridge.NotifyLocalPlayerBannerAndSound(
-                    L.T($"你的指挥中心已沦陷！剩余 {transferred} 个单位/建筑已移交 P{targetAllyId}（进入观战状态）", $"Your command center has fallen! {transferred} remaining units/buildings handed to P{targetAllyId} (now spectating)", $"Dein Kommandozentrum ist gefallen! Die verbleibenden {transferred} Einheiten/Gebäude wurden an P{targetAllyId} übergeben (du beobachtest jetzt)."),
+                    L.T($"Your command center has fallen! {transferred} remaining units/buildings handed to P{targetAllyId} (now spectating)", $"Your command center has fallen! {transferred} remaining units/buildings handed to P{targetAllyId} (now spectating)", $"Dein Kommandozentrum ist gefallen! Die verbleibenden {transferred} Einheiten/Gebäude wurden an P{targetAllyId} übergeben (du beobachtest jetzt)."),
                     Color.OrangeRed,
                     5000);
             }
             else if (targetAllyId == CommandInterceptor.LocalPlayerId)
             {
                 GameBridge.NotifyLocalPlayerBannerAndSound(
-                    L.T($"盟友 P{deadOwner} 指挥中心沦陷！你接管了其剩余 {transferred} 个单位/建筑", $"Ally P{deadOwner}'s command center has fallen! You took over their {transferred} remaining units/buildings", $"Das Kommandozentrum von P{deadOwner} ist gefallen! Du hast die verbleibenden {transferred} Einheiten/Gebäude übernommen."),
+                    L.T($"Ally P{deadOwner}'s command center has fallen! You took over their {transferred} remaining units/buildings", $"Ally P{deadOwner}'s command center has fallen! You took over their {transferred} remaining units/buildings", $"Das Kommandozentrum von P{deadOwner} ist gefallen! Du hast die verbleibenden {transferred} Einheiten/Gebäude übernommen."),
                     Color.Gold,
                     5000);
             }
             else
             {
                 GameBridge.NotifyLocalPlayerBannerAndSound(
-                    L.T($"盟友 P{deadOwner} 指挥中心沦陷！其剩余部队已移交 P{targetAllyId}", $"Ally P{deadOwner}'s command center has fallen! Their remaining forces were handed to P{targetAllyId}", $"Das Kommandozentrum von P{deadOwner} ist gefallen! Die verbleibenden Einheiten wurden an P{targetAllyId} übergeben."),
+                    L.T($"Ally P{deadOwner}'s command center has fallen! Their remaining forces were handed to P{targetAllyId}", $"Ally P{deadOwner}'s command center has fallen! Their remaining forces were handed to P{targetAllyId}", $"Das Kommandozentrum von P{deadOwner} ist gefallen! Die verbleibenden Einheiten wurden an P{targetAllyId} übergeben."),
                     Color.Orange,
                     4500);
             }

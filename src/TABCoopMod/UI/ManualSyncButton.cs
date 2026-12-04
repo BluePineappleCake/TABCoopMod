@@ -86,7 +86,7 @@ namespace TABCoopMod.UI
                 _button = NativeHudButton.Create(
                     grid,
                     new RectangleF(10f * u, 38f * u, 180f * u, 24f * u),
-                    L.T("手动同步 (F9)", "Manual Sync (F9)", "Manueller Sync (F9)"),
+                    L.T("Manual Sync (F9)", "Manual Sync (F9)", "Manueller Sync (F9)"),
                     Z,
                     () => CoopSessionManager.RequestManualResync());
             }

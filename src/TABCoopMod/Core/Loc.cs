@@ -3,8 +3,8 @@ using TABCoopMod.Core;
 namespace TABCoopMod
 {
     /// <summary>
-    /// Minimal UI localization switch. Chinese and German game languages use their localized
-    /// texts; other languages fall back to English.
+    /// Minimal UI localization switch. German uses localized texts; other languages fall back
+    /// to English.
     /// Override with TABCOOP_LANG=zh|de|en.
     /// </summary>
     internal static class L

@@ -111,13 +111,13 @@ namespace TABCoopMod.Sync
                 GetIconEntityType = () => GameBridge.TypeEnergyWoodTower,
                 GetFallbackIconEntityType = () => GameBridge.TypeTheSpire,
                 TitleEn = "Grid Mobility",
-                TitleZh = "电网机动",
+                TitleZh = "Grid Mobility",
                 TitleDe = "Netzmobilität",
                 DescEn = "Increases movement speed of all your units by +15% inside the allied energy grid (additive with Mayor bonuses). Permanently upgrades to +30% once the team builds The Academy of Immortals.",
-                DescZh = "我方所有单位（步兵与机械）在己方及盟友联合电网内移动速度 +15%（与移速市长加算生效）。团队建成不朽学院后永久自动提升至 +30%。",
+                DescZh = "Increases movement speed of all your units by +15% inside the allied energy grid (additive with Mayor bonuses). Permanently upgrades to +30% once the team builds The Academy of Immortals.",
                 DescDe = "Erhöht die Bewegungsgeschwindigkeit aller Einheiten im gemeinsamen Stromnetz um 15 % (additiv zu Bürgermeister-Boni). Wird dauerhaft auf 30 % erhöht, sobald das Team die Akademie der Unsterblichen gebaut hat.",
                 CompleteEn = "Grid Mobility researched! Units now move faster inside the allied energy grid.",
-                CompleteZh = "「电网机动」研发完成！我方单位在联合电网内获得移速加成。",
+                CompleteZh = "Grid Mobility researched! Units now move faster inside the allied energy grid.",
                 CompleteDe = "Netzmobilität erforscht! Einheiten bewegen sich im gemeinsamen Stromnetz jetzt schneller."
             },
             new CoopTechSpec
@@ -139,13 +139,13 @@ namespace TABCoopMod.Sync
                 GetIconEntityType = () => GameBridge.TypeShockingTower,
                 GetFallbackIconEntityType = () => GameBridge.TypeTheSpire,
                 TitleEn = "Electromagnetic Suppression",
-                TitleZh = "电磁压制",
+                TitleZh = "Electromagnetic Suppression",
                 TitleDe = "Elektromagnetische Unterdrückung",
                 DescEn = "Your Shocking Towers reduce hit enemies' attack frequency by 30% for 5s. Permanently affects Bosses (Giants & Mutants) once the team builds The Lightning Spire.",
-                DescZh = "我方震荡塔命中目标后，使其攻击频率降低 30%，持续 5 秒。团队建成闪电尖塔后永久对 Boss（巨人与变异体）生效。",
+                DescZh = "Your Shocking Towers reduce hit enemies' attack frequency by 30% for 5s. Permanently affects Bosses (Giants & Mutants) once the team builds The Lightning Spire.",
                 DescDe = "Getroffene Gegner greifen 5 Sekunden lang 30 % langsamer an, wenn sie von deinen Schocktürmen getroffen werden. Wirkt dauerhaft auch gegen Bosse (Riesen und Mutanten), sobald das Team die Blitzspitze gebaut hat.",
                 CompleteEn = "Electromagnetic Suppression researched! Shocking Towers now slow enemy attack frequency by 30%.",
-                CompleteZh = "「电磁压制」研发完成！我方震荡塔现可降低受击目标 30% 攻击频率。",
+                CompleteZh = "Electromagnetic Suppression researched! Shocking Towers now slow enemy attack frequency by 30%.",
                 CompleteDe = "Elektromagnetische Unterdrückung erforscht! Schocktürme verlangsamen die Angriffe getroffener Gegner jetzt um 30 %."
             },
             new CoopTechSpec
@@ -164,13 +164,13 @@ namespace TABCoopMod.Sync
                 GetIconEntityType = () => GameBridge.TypeOilPlatform,
                 GetFallbackIconEntityType = () => GameBridge.TypeTheTransmutator,
                 TitleEn = "Oil Conservation",
-                TitleZh = "机械节油",
+                TitleZh = "Oil Conservation",
                 TitleDe = "Öleinsparung",
                 DescEn = "Halves ongoing Oil upkeep for all your mechanical units (Lucifer, Thanatos, Titan; aggregated and rounded up to whole Oil). Applies to existing and future units.",
-                DescZh = "我方所有机械单位（路西法、死神、泰坦）的石油持续消耗减半（按总消耗聚合向上取整，对存量与新造单位均生效；暂不影响建筑）。",
+                DescZh = "Halves ongoing Oil upkeep for all your mechanical units (Lucifer, Thanatos, Titan; aggregated and rounded up to whole Oil). Applies to existing and future units.",
                 DescDe = "Halbiert den laufenden Ölverbrauch aller deiner mechanischen Einheiten (Lucifer, Thanatos, Titan; zusammengefasst und auf ganze Öleinheiten aufgerundet). Gilt für bestehende und zukünftige Einheiten.",
                 CompleteEn = "Oil Conservation researched! Mechanical unit Oil upkeep halved.",
-                CompleteZh = "「机械节油」研发完成！我方机械单位石油持续消耗已减半。",
+                CompleteZh = "Oil Conservation researched! Mechanical unit Oil upkeep halved.",
                 CompleteDe = "Öleinsparung erforscht! Der laufende Ölverbrauch mechanischer Einheiten wurde halbiert."
             },
             new CoopTechSpec
@@ -189,13 +189,13 @@ namespace TABCoopMod.Sync
                 GetIconEntityType = () => GameBridge.TypeZombieVenom,
                 GetFallbackIconEntityType = () => GameBridge.TypeTheTransmutator,
                 TitleEn = "Acid-Resistant Coating",
-                TitleZh = "抗酸涂层",
+                TitleZh = "Acid-Resistant Coating",
                 TitleDe = "Säureresistente Beschichtung",
                 DescEn = "Grants 40% Acid/Venom damage resistance (multiplicative) to all your units and buildings against Infected Venom attacks.",
-                DescZh = "我方全部单位与建筑获得 40% 酸液抗性（对喷毒者伤害乘算减免 40%）。",
+                DescZh = "Grants 40% Acid/Venom damage resistance (multiplicative) to all your units and buildings against Infected Venom attacks.",
                 DescDe = "Gewährt allen deinen Einheiten und Gebäuden 40 % multiplikativen Säure-/Giftwiderstand gegen Angriffe der Venom-Infizierten.",
                 CompleteEn = "Acid-Resistant Coating researched! All units and buildings now resist 40% Venom damage.",
-                CompleteZh = "「抗酸涂层」研发完成！我方全单位与建筑获得 40% 酸液抗性。",
+                CompleteZh = "Acid-Resistant Coating researched! All units and buildings now resist 40% Venom damage.",
                 CompleteDe = "Säureresistente Beschichtung erforscht! Alle Einheiten und Gebäude widerstehen jetzt 40 % Giftschaden."
             }
         };
@@ -284,13 +284,13 @@ namespace TABCoopMod.Sync
 
             if (spec.Kind == CoopTechKind.GridMobility && AcademyEverCompleted)
             {
-                baseDesc += L.T("\n[不朽学院已激活：研发后直接获得 +30% 联合电网移速]",
+                baseDesc += L.T("\n[Academy Active: Immediately grants +30% allied grid speed]",
                     "\n[Academy Active: Immediately grants +30% allied grid speed]",
                     "\n[Akademie aktiv: Gewährt sofort nach der Erforschung +30 % Bewegungsgeschwindigkeit im gemeinsamen Stromnetz]");
             }
             else if (spec.Kind == CoopTechKind.ShockSuppression && SpireEverCompleted)
             {
-                baseDesc += L.T("\n[闪电尖塔已激活：对巨人与变异体 Boss 同样生效]",
+                baseDesc += L.T("\n[Lightning Spire Active: Also affects Giant & Mutant Bosses]",
                     "\n[Lightning Spire Active: Also affects Giant & Mutant Bosses]",
                     "\n[Blitzspitze aktiv: Wirkt auch gegen Riesen- und Mutantenbosse]");
             }
@@ -301,11 +301,11 @@ namespace TABCoopMod.Sync
         {
             if (spec == null) return string.Empty;
             if (spec.Kind == CoopTechKind.GridMobility && AcademyEverCompleted)
-                return L.T("「电网机动」研发完成！（不朽学院联动：联合电网移速 +30%）",
+                return L.T("Grid Mobility researched! (+30% speed in allied energy grid via Academy)",
                     "Grid Mobility researched! (+30% speed in allied energy grid via Academy)",
                     "Netzmobilität erforscht! (+30 % Bewegungsgeschwindigkeit im gemeinsamen Stromnetz durch die Akademie)");
             if (spec.Kind == CoopTechKind.ShockSuppression && SpireEverCompleted)
-                return L.T("「电磁压制」研发完成！（闪电尖塔联动：对 Boss 同步生效）",
+                return L.T("Electromagnetic Suppression researched! (-30% attack speed incl. Bosses via Spire)",
                     "Electromagnetic Suppression researched! (-30% attack speed incl. Bosses via Spire)",
                     "Elektromagnetische Unterdrückung erforscht! (-30 % Angriffstempo, auch gegen Bosse, durch die Blitzspitze)");
             return L.T(spec.CompleteZh, spec.CompleteEn, spec.CompleteDe);
@@ -556,7 +556,7 @@ namespace TABCoopMod.Sync
 
             if (notifyBanner && IsFeatureEnabled && !LockstepClock.LoadingLevel)
             {
-                string msg = L.T("不朽学院完工！「电网机动」联合电网移速永久提升至 +30%",
+                string msg = L.T("The Academy Completed! Grid Mobility permanently upgraded to +30%!",
                     "The Academy Completed! Grid Mobility permanently upgraded to +30%!",
                     "Akademie der Unsterblichen fertiggestellt! Netzmobilität im gemeinsamen Stromnetz dauerhaft auf +30 % erhöht.");
                 CommandExecutor.ShowBannerOutsideDet(msg, Color.Gold, 4500);
@@ -572,7 +572,7 @@ namespace TABCoopMod.Sync
 
             if (notifyBanner && IsFeatureEnabled && !LockstepClock.LoadingLevel)
             {
-                string msg = L.T("闪电尖塔完工！「电磁压制」现已永久对巨人与变异体 Boss 生效",
+                string msg = L.T("The Lightning Spire Completed! Electromagnetic Suppression now permanently affects Bosses!",
                     "The Lightning Spire Completed! Electromagnetic Suppression now permanently affects Bosses!",
                     "Blitzspitze fertiggestellt! Elektromagnetische Unterdrückung wirkt jetzt dauerhaft auch gegen Riesen- und Mutantenbosse.");
                 CommandExecutor.ShowBannerOutsideDet(msg, Color.Gold, 4500);

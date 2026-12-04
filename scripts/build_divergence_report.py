@@ -192,11 +192,11 @@ def main():
         return "other"
 
     IMPACT = {
-        "unit": "高 · 单位位置/集合不同 → 战斗、寻路、死亡不同步",
-        "projectile": "高 · 投射物位置不同 → 伤害结算不同步（但低 ID 投射物可能是 ID 复用假象）",
-        "building": "中 · 建筑位置/集合不同 → 布局/生产/资源不同步",
-        "engine": "待核实 · DXEntity 为引擎基类/场景，多为低 ID；疑似跨跑 ID 复用假位移，非真实单位",
-        "other": "待核实 · 未归类，需人工确认",
+        "unit": "High · Different unit positions or sets can desync combat, pathfinding, and deaths",
+        "projectile": "High · Different projectile positions can desync damage (low-ID projectiles may be ID-reuse artifacts)",
+        "building": "Medium · Different building positions or sets can desync layout, production, and resources",
+        "engine": "Needs review · DXEntity is an engine base/scene type, often with a low ID; apparent movement may be cross-run ID reuse, not a real unit",
+        "other": "Needs review · Unclassified; manual confirmation required",
     }
 
     ts = defaultdict(lambda: {"total": 0, "same": 0, "moved": 0, "only1": 0, "only2": 0, "max": 0.0})
@@ -263,10 +263,10 @@ def main():
     print(f"  shots: {data['shotFiles'][0]} | {data['shotFiles'][1]}")
 
 HTML_TEMPLATE = r"""<!DOCTYPE html>
-<html lang="zh">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<title>TABCoopMod 确定性分叉可视化</title>
+<title>TABCoopMod Determinism Divergence Viewer</title>
 <style>
   :root { --bg:#0f1216; --panel:#171c23; --fg:#e6e9ee; --mut:#8b97a7; --acc:#ffb703; }
   * { box-sizing: border-box; }
@@ -311,8 +311,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 </head>
 <body>
 <header>
-  <h1>确定性分叉可视化 <span class="mut" id="hdr"></span></h1>
-  <div class="mut">左：世界坐标散点/箭头（两跑同一 tick）。右：同 tick 两张截图，方框=按坐标标出的分叉实体（实线=本跑位置，虚线=另一跑位置）。</div>
+  <h1>Determinism Divergence Viewer <span class="mut" id="hdr"></span></h1>
+  <div class="mut">Left: world-coordinate points/arrows (both runs at the same tick). Right: screenshots from that tick; boxes mark divergent entities (solid = this run, dashed = the other run).</div>
   <div class="mut" id="meta"></div>
 </header>
 
@@ -322,9 +322,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <div class="panel" id="mapwrap">
     <div class="row stats" id="stats"></div>
     <div class="row">
-      <div class="ctl">最小位移：
+      <div class="ctl">Minimum displacement:
         <select id="minDelta">
-          <option value="0">全部</option>
+          <option value="0">All</option>
           <option value="0.01" selected>&gt;0.01</option>
           <option value="0.1">&gt;0.1</option>
           <option value="0.5">&gt;0.5</option>
@@ -333,22 +333,22 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           <option value="10">&gt;10</option>
         </select>
       </div>
-      <div class="ctl">类型：<select id="typeFilter"><option value="">全部</option></select></div>
-      <div class="ctl"><label><input type="checkbox" id="showSame" checked> 未移动点</label></div>
-      <div class="ctl"><label><input type="checkbox" id="showUnmatched" checked> 独有实体</label></div>
-      <div class="ctl">最多框：<input type="number" id="maxBoxes" value="200" min="1" max="5000" style="width:70px"></div>
-      <div class="ctl"><button id="reset">重置视图</button></div>
+      <div class="ctl">Type: <select id="typeFilter"><option value="">All</option></select></div>
+      <div class="ctl"><label><input type="checkbox" id="showSame" checked> Stationary points</label></div>
+      <div class="ctl"><label><input type="checkbox" id="showUnmatched" checked> Unique entities</label></div>
+      <div class="ctl">Max boxes: <input type="number" id="maxBoxes" value="200" min="1" max="5000" style="width:70px"></div>
+      <div class="ctl"><button id="reset">Reset view</button></div>
     </div>
     <canvas id="map" width="900" height="820"></canvas>
     <div id="tip"></div>
     <div class="row legend">
-      <span><i class="dot" style="background:#4b5563"></i>未移动</span>
+      <span><i class="dot" style="background:#4b5563"></i>Stationary</span>
       <span><i class="line" style="background:#ffd166"></i>0.01–0.5</span>
       <span><i class="line" style="background:#ff9f1c"></i>0.5–2</span>
       <span><i class="line" style="background:#ef476f"></i>2–10</span>
       <span><i class="line" style="background:#d00000"></i>&gt;10</span>
-      <span><i class="dot" style="background:#ef476f"></i>仅run1</span>
-      <span><i class="dot" style="background:#4ea8de"></i>仅run2</span>
+      <span><i class="dot" style="background:#ef476f"></i>run1 only</span>
+      <span><i class="dot" style="background:#4ea8de"></i>run2 only</span>
     </div>
   </div>
 
@@ -365,14 +365,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         <div class="ovl" id="ovlB"></div>
         <div class="shotlabel" id="labB">run2</div>
       </div>
-      <div class="mut">框颜色同左图图例；框大小随位移增大。悬停方框可见 id/类型/位移。</div>
+      <div class="mut">Box colors match the map legend; box size increases with displacement. Hover over a box to see its ID, type, and displacement.</div>
     </div>
   </div>
 </div>
 
 <div class="wrap">
   <div class="panel" style="flex:1; min-width:600px">
-    <div class="row"><b>逐 tick 分叉时间线</b><span class="mut">横轴=绝对 tick；线条=实体数(run1实线/run2虚线)；色块=该 tick 各分项不一致</span></div>
+    <div class="row"><b>Per-tick divergence timeline</b><span class="mut">X-axis = absolute tick; lines = entity counts (run1 solid/run2 dashed); colored bands = component mismatches at that tick</span></div>
     <canvas id="tl" width="1120" height="240"></canvas>
     <div class="row tleg">
       <span><i class="sw" style="background:#ef476f"></i>pos</span>
@@ -438,8 +438,8 @@ function drawStats(){
   const c=DATA.counts, fmt=n=>n.toLocaleString();
   document.getElementById('stats').innerHTML =
     `tick <b>${DATA.tick}</b> · run1 <b>${fmt(c.run1)}</b> · run2 <b>${fmt(c.run2)}</b> · `+
-    `未移动 <b>${fmt(c.same)}</b> · 移动 <b>${fmt(c.moved)}</b> · 仅run1 <b style="color:#ef476f">${c.only1}</b> · `+
-    `仅run2 <b style="color:#4ea8de">${c.only2}</b> · 最大位移 <b>${c.maxDelta}</b>`;
+    `Stationary <b>${fmt(c.same)}</b> · Moved <b>${fmt(c.moved)}</b> · run1 only <b style="color:#ef476f">${c.only1}</b> · `+
+    `run2 only <b style="color:#4ea8de">${c.only2}</b> · Max displacement <b>${c.maxDelta}</b>`;
   document.getElementById('hdr').textContent = `· tick ${DATA.tick}`;
 }
 
@@ -501,8 +501,8 @@ function renderShots(){
       if(inView(camB,e[2],e[3])) addBox(ovlB,camB,e[2],e[3],e,true);
     }
   }
-  document.getElementById('labA').textContent = `run1 截图 · 视野内框 ${nA}`;
-  document.getElementById('labB').textContent = `run2 截图 · 视野内框 ${nB}`;
+  document.getElementById('labA').textContent = `run1 screenshot · boxes in view ${nA}`;
+  document.getElementById('labB').textContent = `run2 screenshot · boxes in view ${nB}`;
 }
 
 function refresh(){ draw(); renderShots(); }
@@ -526,9 +526,9 @@ canvas.addEventListener('mousemove',e=>{
     const cx=en[6]===3?en[4]:en[2], cy=en[6]===3?en[5]:en[3]; const [sx,sy]=w2s(cx,cy);
     const d=(sx-mx)*(sx-mx)+(sy-my)*(sy-my); if(d<bd){bd=d;best=en;} }
   if(best){
-    const st=['未移动','移动','仅run1','仅run2'][best[6]];
+    const st=['Stationary','Moved','run1 only','run2 only'][best[6]];
     let t=`<b>${best[1]}</b><br>id ${best[0]}<br>${st}`;
-    if(best[6]===1) t+=`<br>位移 ${best[7]}<br>(${best[2]},${best[3]}) → (${best[4]},${best[5]})`;
+    if(best[6]===1) t+=`<br>Displacement ${best[7]}<br>(${best[2]},${best[3]}) → (${best[4]},${best[5]})`;
     else if(best[2]!=null) t+=`<br>run1 (${best[2]},${best[3]})`; else t+=`<br>run2 (${best[4]},${best[5]})`;
     tip.innerHTML=t; tip.style.display='block'; tip.style.left=(mx+14)+'px'; tip.style.top=(my+14)+'px';
   } else tip.style.display='none';
@@ -544,13 +544,13 @@ for(const t of types){const o=document.createElement('option');o.value=t;o.textC
 
 // screenshots
 document.getElementById('meta').textContent =
-  `生成 ${DATA.generated||''} · tick ${DATA.tick} · 截图 ${(DATA.shotFiles&&DATA.shotFiles[0])||''} | ${(DATA.shotFiles&&DATA.shotFiles[1])||''}`;
-document.title = `TABCoopMod 分叉报告 · ${DATA.generated||''} · tick ${DATA.tick}`;
+  `Generated ${DATA.generated||''} · tick ${DATA.tick} · screenshots ${(DATA.shotFiles&&DATA.shotFiles[0])||''} | ${(DATA.shotFiles&&DATA.shotFiles[1])||''}`;
+document.title = `TABCoopMod Divergence Report · ${DATA.generated||''} · tick ${DATA.tick}`;
 if(DATA.shots.a&&DATA.shots.a.src) document.getElementById('imgA').src=DATA.shots.a.src;
 if(DATA.shots.b&&DATA.shots.b.src) document.getElementById('imgB').src=DATA.shots.b.src;
 document.getElementById('camNote').textContent = (camA&&camB)
-  ? (DATA.sameCam ? '两跑相机一致，可直接对比同 tick 画面。' : '两跑相机不同，框按各自相机映射。')
-  : '无相机数据，仅显示坐标散点。';
+  ? (DATA.sameCam ? 'Both runs use the same camera; compare the screenshots at the same tick.' : 'The runs use different cameras; boxes are mapped to each camera separately.')
+  : 'No camera data; showing coordinate points only.';
 
 // timeline
 function drawTimeline(){
@@ -575,30 +575,30 @@ function drawTimeline(){
 
 function esc(s){ return String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function catColor(c){ return {unit:'#ff9f1c',projectile:'#9b5de5',building:'#43aa8b',engine:'#8b97a7',other:'#cdd6e0'}[c]||'#888'; }
-function catName(c){ return {unit:'单位',projectile:'投射物',building:'建筑',engine:'引擎/场景',other:'其他'}[c]||c; }
+function catName(c){ return {unit:'Unit',projectile:'Projectile',building:'Building',engine:'Engine/Scene',other:'Other'}[c]||c; }
 
 function renderExplanations(){
   let h='';
-  h+='<h3>一、术语（本页如何标记分叉）</h3>';
-  h+='<div class="mut">实体按 64 位 ID 在两跑间对齐。<b>未移动</b>=同 ID 位移≤0.01；<b>移动</b>=同 ID 位移&gt;阈值（箭头）；<b>仅 run1 / 仅 run2</b>=该 ID 只在一跑出现（生成/消失或 ID 分配不同）。</div>';
-  h+='<h3>二、事件/分项说明（该 tick 各子系统是否一致）</h3>';
+  h+='<h3>1. Terms (how divergence is marked)</h3>';
+  h+='<div class="mut">Entities are matched between runs by 64-bit ID. <b>Stationary</b> = same ID with displacement ≤ 0.01; <b>Moved</b> = same ID with displacement &gt; threshold (arrow); <b>run1 only / run2 only</b> = ID appears in just one run (spawn/despawn or different ID allocation).</div>';
+  h+='<h3>2. Component details (whether subsystems match at this tick)</h3>';
   const comps=[
-    ['entities','实体集合','生成/消失/ID 分配是否一致'],
-    ['pos','位置 pos','单位移动/寻路是否一致'],
-    ['life','生命 life','战斗/死亡是否一致'],
-    ['proj','投射物 proj','伤害结算是否一致'],
-    ['prod','生产队列 prod','生产是否一致'],
-    ['resv','预留 resv','资源分配/工人/食物等'],
+    ['entities','Entity set','Spawn/despawn and ID allocation match'],
+    ['pos','Position (pos)','Unit movement/pathfinding match'],
+    ['life','Health (life)','Combat/deaths match'],
+    ['proj','Projectile (proj)','Damage resolution matches'],
+    ['prod','Production queue (prod)','Production matches'],
+    ['resv','Reservations (resv)','Resource allocation, workers, food, etc.'],
   ];
-  h+='<table class="x"><tr><th>分项</th><th>含义</th><th>本 tick</th><th>同步影响</th></tr>';
+  h+='<table class="x"><tr><th>Component</th><th>Meaning</th><th>This tick</th><th>Sync impact</th></tr>';
   for(const [k,name,desc] of comps){
     const bad=DATA.components[k];
-    h+='<tr><td>'+name+'</td><td class="mut">'+desc+'</td><td class="'+(bad?'bad':'ok')+'">'+(bad?'不一致':'一致')+'</td><td>'+(bad?'可能影响同步':'无影响')+'</td></tr>';
+    h+='<tr><td>'+name+'</td><td class="mut">'+desc+'</td><td class="'+(bad?'bad':'ok')+'">'+(bad?'Mismatch':'Match')+'</td><td>'+(bad?'May affect synchronization':'No impact')+'</td></tr>';
   }
   h+='</table>';
-  h+='<h3>三、分叉实体按类型明细（用于判断哪些影响同步）</h3>';
-  h+='<div class="mut">按“分叉数(移动+仅出现)”降序；分类与判断为启发式。</div>';
-  h+='<div class="scroll"><table class="x"><tr><th>实体类型</th><th>分类</th><th>总数</th><th>未移动</th><th>移动</th><th>仅run1</th><th>仅run2</th><th>最大位移</th><th>是否影响同步（提示）</th></tr>';
+  h+='<h3>3. Divergent entities by type (to identify potential sync impact)</h3>';
+  h+='<div class="mut">Sorted by divergence count (moved + appears in one run), descending. Categories and impact are heuristic.</div>';
+  h+='<div class="scroll"><table class="x"><tr><th>Entity type</th><th>Category</th><th>Total</th><th>Stationary</th><th>Moved</th><th>run1 only</th><th>run2 only</th><th>Max displacement</th><th>Potential sync impact</th></tr>';
   for(const r of DATA.typeStats){
     const ty=r[0],cat=r[1],total=r[2],same=r[3],moved=r[4],o1=r[5],o2=r[6],maxd=r[7],impact=r[8];
     h+='<tr><td>'+esc(ty)+'</td><td><span class="tag" style="background:'+catColor(cat)+'">'+catName(cat)+'</span></td>'+
@@ -606,12 +606,12 @@ function renderExplanations(){
        '<td class="mut">'+esc(impact)+'</td></tr>';
   }
   h+='</table></div>';
-  h+='<h3>四、如何快速判断“是否影响同步”</h3>';
+  h+='<h3>4. Quick guide to synchronization impact</h3>';
   h+='<ul class="guide">'+
-     '<li><b>高优先</b>：分类=单位/投射物，且移动或仅出现在某跑 → 战斗、寻路、死亡、伤害会不同步。</li>'+
-     '<li><b>中优先</b>：分类=建筑，位置/集合不同 → 布局、生产、资源不同步。</li>'+
-     '<li><b>需甄别</b>：类型为 <code>DXEntity</code> 或低 ID 投射物 → 常见为跨跑 <b>ID 复用</b>导致的“假位移”（同 ID 指向不同对象），不一定代表真实单位移动；可用类型过滤器排除后再看。</li>'+
-     '<li><b>可靠依据</b>：左侧世界坐标散点/箭头图；右侧截图为背景参考（确定性回放渲染可能不跟随相机/迷雾）。</li>'+
+     '<li><b>High priority</b>: Units/projectiles that moved or appear in only one run can cause divergence in combat, pathfinding, deaths, and damage.</li>'+
+     '<li><b>Medium priority</b>: Different building positions or sets can desync layout, production, and resources.</li>'+
+     '<li><b>Needs review</b>: <code>DXEntity</code> or low-ID projectiles may show apparent movement due to cross-run <b>ID reuse</b> (the same ID points to different objects); this may not represent a real unit moving. Try filtering by type.</li>'+
+     '<li><b>Best evidence</b>: Use the world-coordinate points/arrows on the left. Screenshots on the right are for reference (deterministic replay rendering may not follow the camera or fog of war).</li>'+
      '</ul>';
   document.getElementById('explain').innerHTML=h;
 }

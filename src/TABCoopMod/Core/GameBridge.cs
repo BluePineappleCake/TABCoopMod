@@ -2212,7 +2212,7 @@ namespace TABCoopMod.Core
 
         // NOTE: ZXCommand and ZXCommandTarget are internal types. Never cast to / `is`-check them here —
         // the Desktop CLR throws TypeAccessException on castclass/isinst of an inaccessible type
-        // (铁律#3). All command execution paths therefore use object + reflection.
+        // (Rule #3). All command execution paths therefore use object + reflection.
         public static object GetCommandById(int id) => _mCmdById.Invoke(null, new object[] { id });
         public static object GetCommandByName(string typeName) => _mCmdByName.Invoke(null, new object[] { typeName });
 
@@ -9422,13 +9422,13 @@ namespace TABCoopMod.Core
         }
 
         public static string GetZeroFeeMayorName() =>
-            L.T("贸易行会特使", "Trade Guild Envoy", "Gesandter der Handelsgilde");
+            L.T("Trade Guild Envoy", "Trade Guild Envoy", "Gesandter der Handelsgilde");
 
         public static string GetZeroFeeMayorQuote() =>
-            L.T("自由贸易将我们的殖民地紧密相连。", "Free trade binds our colonies together.", "Der freie Handel verbindet unsere Kolonien eng miteinander.");
+            L.T("Free trade binds our colonies together.", "Free trade binds our colonies together.", "Der freie Handel verbindet unsere Kolonien eng miteinander.");
 
         public static string GetZeroFeeMayorFeatures() =>
-            L.T("\u2022 市场盟友转账税率：降至 0%\n\u2022 全队生效（原为 20%）",
+            L.T("\u2022 Market ally transfer fee: 0%\n\u2022 Team-wide (was 20%)",
                 "\u2022 Market ally transfer fee: 0%\n\u2022 Team-wide (was 20%)",
                 "\u2022 Marktgebühr für Ressourcentransfers an Verbündete: 0 %\n\u2022 Gilt für das ganze Team (zuvor 20 %)");
 
@@ -10806,14 +10806,14 @@ namespace TABCoopMod.Core
                     if (owner == Patches.CommandInterceptor.LocalPlayerId)
                     {
                         Commands.CommandExecutor.ShowBannerOutsideDet(
-                            L.T("你的指挥中心已被感染！基地经济结算已中断，请清理周围僵尸并点击基地修复", "Your command center is infected! Base economy halted; clear nearby zombies and click the base to repair", "Dein Kommandozentrum ist infiziert! Die Wirtschaftsabrechnung der Basis ist ausgesetzt. Beseitige die Zombies in der Nähe und klicke auf das Kommandozentrum, um es zu reparieren."),
+                            L.T("Your command center is infected! Base economy halted; clear nearby zombies and click the base to repair", "Your command center is infected! Base economy halted; clear nearby zombies and click the base to repair", "Dein Kommandozentrum ist infiziert! Die Wirtschaftsabrechnung der Basis ist ausgesetzt. Beseitige die Zombies in der Nähe und klicke auf das Kommandozentrum, um es zu reparieren."),
                             Color.OrangeRed,
                             5000);
                     }
                     else if (owner != 0)
                     {
                         Commands.CommandExecutor.ShowBannerOutsideDet(
-                            L.T($"盟友 P{owner} 的指挥中心已被感染！请协助清理周围僵尸以修复基地", $"Ally P{owner}'s command center is infected! Help clear nearby zombies so it can be repaired", $"Das Kommandozentrum von P{owner} ist infiziert! Hilf dabei, die Zombies in der Nähe zu beseitigen und die Basis zu reparieren."),
+                            L.T($"Ally P{owner}'s command center is infected! Help clear nearby zombies so it can be repaired", $"Ally P{owner}'s command center is infected! Help clear nearby zombies so it can be repaired", $"Das Kommandozentrum von P{owner} ist infiziert! Hilf dabei, die Zombies in der Nähe zu beseitigen und die Basis zu reparieren."),
                             Color.Orange,
                             4500);
                     }
@@ -10852,14 +10852,14 @@ namespace TABCoopMod.Core
                     if (owner == Patches.CommandInterceptor.LocalPlayerId)
                     {
                         Commands.CommandExecutor.ShowBannerOutsideDet(
-                            L.T("指挥中心修复完成！基地经济结算已恢复", "Command center repaired! Base economy restored", "Kommandozentrum repariert! Die Wirtschaftsabrechnung der Basis ist wiederhergestellt."),
+                            L.T("Command center repaired! Base economy restored", "Command center repaired! Base economy restored", "Kommandozentrum repariert! Die Wirtschaftsabrechnung der Basis ist wiederhergestellt."),
                             Color.LightGreen,
                             4000);
                     }
                     else if (owner != 0)
                     {
                         Commands.CommandExecutor.ShowBannerOutsideDet(
-                            L.T($"盟友 P{owner} 已成功修复指挥中心！", $"Ally P{owner} repaired their command center!", $"P{owner} hat das Kommandozentrum erfolgreich repariert!"),
+                            L.T($"Ally P{owner} repaired their command center!", $"Ally P{owner} repaired their command center!", $"P{owner} hat das Kommandozentrum erfolgreich repariert!"),
                             Color.LightSkyBlue,
                             3500);
                     }
@@ -11115,18 +11115,18 @@ namespace TABCoopMod.Core
             AccessTools.Property(TypeZXModFile, "ProjectAuthorName")?.SetValue(modLevel, "TABCoopMod", null);
             AccessTools.Property(TypeZXModFile, "ProjectName")?.SetValue(
                 modLevel,
-                "~ [MOD说明] TABCoopMod 多人合作联机 Mod / Co-op Install Guide",
+                "~ [MOD] TABCoopMod Co-op Multiplayer Mod / Co-op Install Guide",
                 null);
 
             string description =
-                "【说明：本条目是 TABCoopMod 联机模组的创意工坊兼容占位文件，并非独立地图】\r\n" +
-                "原版游戏打开“自定义地图”列表时会无条件读取所有已订阅工坊目录下的 CustomLevel.TABLevel；" +
-                "若工坊 Mod 目录缺少该文件，会触发原版 ZipSerializer 密码未重置缺陷并导致后续进入对局闪退。" +
-                "附带本兼容文件可彻底避免此问题（即使尚未安装 Mod 本体）。\r\n\r\n" +
-                "【如何安装并开启 2~3 人合作联机】\r\n" +
-                "1. 完全关闭游戏，打开工坊目录（steamapps\\workshop\\content\\644930\\3840111727）。\r\n" +
-                "2. 将目录内全部文件复制覆盖至《They Are Billions》游戏根目录（与 TheyAreBillions.exe 同级）。\r\n" +
-                "3. 启动游戏，点击主菜单新增的【多人合作模式 / CO-OP MULTIPLAYER】即可联机！\r\n\r\n" +
+                "[Note: This is a Steam Workshop compatibility placeholder for the TABCoopMod multiplayer mod, not a standalone map.]\r\n" +
+                "When the vanilla game opens the Custom Maps list, it unconditionally reads CustomLevel.TABLevel from every subscribed Workshop folder. " +
+                "If a Workshop mod folder is missing this file, a vanilla ZipSerializer password-reset bug can cause the game to crash when a match is loaded. " +
+                "Including this compatibility file prevents the issue, even if the mod itself is not installed yet.\r\n\r\n" +
+                "[How to install and start a 2-3 player co-op game]\r\n" +
+                "1. Close the game completely and open the Workshop folder (steamapps\\workshop\\content\\644930\\3840111727).\r\n" +
+                "2. Copy all files in that folder into the They Are Billions game root directory (next to TheyAreBillions.exe), overwriting files if prompted.\r\n" +
+                "3. Start the game and select the new CO-OP MULTIPLAYER button on the Main Menu to play online!\r\n\r\n" +
                 "[Steam Workshop Compatibility Placeholder for TABCoopMod]\r\n" +
                 "Copy all files from Workshop folder 3840111727 into your They Are Billions root directory " +
                 "(next to TheyAreBillions.exe), restart the game, and click CO-OP MULTIPLAYER on the Main Menu.";
@@ -11205,9 +11205,9 @@ namespace TABCoopMod.Core
                 using (var mutedBrush = new SolidBrush(Color.FromArgb(164, 178, 196)))
                 {
                     g.DrawString("TABCoopMod", titleFont, goldBrush, new RectangleF(12, 26, 296, 36), sfCenter);
-                    g.DrawString("2~3P 多人合作联机 Mod", subFont, whiteBrush, new RectangleF(12, 68, 296, 26), sfCenter);
+                    g.DrawString("2-3 Player Co-op Mod", subFont, whiteBrush, new RectangleF(12, 68, 296, 26), sfCenter);
                     g.DrawString("CO-OP MULTIPLAYER", subFont, goldBrush, new RectangleF(12, 94, 296, 24), sfCenter);
-                    g.DrawString("创意工坊兼容占位文件 · 请复制至游戏根目录安装", noteFont, mutedBrush, new RectangleF(12, 130, 296, 28), sfCenter);
+                    g.DrawString("Workshop compatibility file · Copy to game folder", noteFont, mutedBrush, new RectangleF(12, 130, 296, 28), sfCenter);
                 }
             }
             return bmp;

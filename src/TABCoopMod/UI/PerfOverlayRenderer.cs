@@ -117,12 +117,12 @@ namespace TABCoopMod.UI
                 Color pingColor;
                 if (!CoopSessionManager.IsSessionActive || CoopSessionManager.Transport == null)
                 {
-                    pingStr = L.T("主机延迟: 单机", "Host ping: solo", "Host-Ping: Einzelspieler");
+                    pingStr = L.T("Host ping: solo", "Host ping: solo", "Host-Ping: Einzelspieler");
                     pingColor = Color.LightSteelBlue;
                 }
                 else if (CoopSessionManager.Transport.IsHost)
                 {
-                    pingStr = L.T("主机延迟: 0ms(房主)", "Host ping: 0ms (host)", "Host-Ping: 0 ms (Host)");
+                    pingStr = L.T("Host ping: 0ms (host)", "Host ping: 0ms (host)", "Host-Ping: 0 ms (Host)");
                     pingColor = Color.LightGreen;
                 }
                 else
@@ -130,14 +130,14 @@ namespace TABCoopMod.UI
                     double rttMs = CoopSessionManager.GetLocalEffectiveRttToHostMs();
                     if (rttMs >= 0.0)
                     {
-                        pingStr = L.T($"主机延迟: {rttMs:F0}ms", $"Host ping: {rttMs:F0}ms", $"Host-Ping: {rttMs:F0} ms");
+                        pingStr = L.T($"Host ping: {rttMs:F0}ms", $"Host ping: {rttMs:F0}ms", $"Host-Ping: {rttMs:F0} ms");
                         pingColor = rttMs <= 60.0
                             ? Color.LightGreen
                             : (rttMs <= 120.0 ? Color.Gold : Color.OrangeRed);
                     }
                     else
                     {
-                        pingStr = L.T("主机延迟: --", "Host ping: --", "Host-Ping: --");
+                        pingStr = L.T("Host ping: --", "Host ping: --", "Host-Ping: --");
                         pingColor = Color.Silver;
                     }
                 }
@@ -145,8 +145,8 @@ namespace TABCoopMod.UI
                 int speedPct = (int)Math.Round((tps / 30.0) * 100.0);
                 string msptStr = $"MSPT: {mspt:F1}ms";
                 string tpsStr = paused && tps < 0.05
-                    ? L.T("速度:暂停(0.0TPS)", "Speed: paused (0.0 TPS)", "Tempo: pausiert (0,0 TPS)")
-                    : L.T($"速度:{speedPct}%({tps:F1}TPS)", $"Speed: {speedPct}% ({tps:F1} TPS)", $"Tempo: {speedPct}% ({tps:F1} TPS)");
+                    ? L.T("Speed: paused (0.0 TPS)", "Speed: paused (0.0 TPS)", "Tempo: pausiert (0,0 TPS)")
+                    : L.T($"Speed: {speedPct}% ({tps:F1} TPS)", $"Speed: {speedPct}% ({tps:F1} TPS)", $"Tempo: {speedPct}% ({tps:F1} TPS)");
                 string bottleneck = paused
                     ? string.Empty
                     : CoopSessionManager.ClassifyTpsBottleneck(
@@ -164,10 +164,10 @@ namespace TABCoopMod.UI
                 _pingText.Visible = !_isCompact;
                 _bottleneckText.Visible = !_isCompact && hasBottleneck;
                 NativeHudButton.SetText(_compactButton, _isCompact
-                    ? L.T("展开", "Show", "Anzeigen")
-                    : L.T("收起", "Hide", "Ausblenden"));
+                    ? L.T("Show", "Show", "Anzeigen")
+                    : L.T("Hide", "Hide", "Ausblenden"));
                 NativeHudButton.SetText(_sizeButton,
-                    L.T($"大小{CoopHudSettings.Scale * 100f:0}%", $"Size {CoopHudSettings.Scale * 100f:0}%", $"Größe {CoopHudSettings.Scale * 100f:0}%"));
+                    L.T($"Size {CoopHudSettings.Scale * 100f:0}%", $"Size {CoopHudSettings.Scale * 100f:0}%", $"Größe {CoopHudSettings.Scale * 100f:0}%"));
                 NativeHudButton.SetHue(_sizeButton, -30);
                 SetDynamicText(_msptText, msptStr, msptColor);
                 SetDynamicText(_tpsText, tpsStr, tpsColor);
@@ -177,9 +177,9 @@ namespace TABCoopMod.UI
                     _bottleneckText.Visible = !_isCompact && hasBottleneck;
                     if (hasBottleneck)
                     {
-                        Color bColor = bottleneck.StartsWith(L.T("本机", "Local", "Lokal"), StringComparison.Ordinal)
+                        Color bColor = bottleneck.StartsWith(L.T("Local", "Local", "Lokal"), StringComparison.Ordinal)
                             ? Color.OrangeRed
-                            : (bottleneck.IndexOf(L.T("网络", "Network", "Netzwerk"), StringComparison.Ordinal) >= 0 ? Color.Orange : Color.Gold);
+                            : (bottleneck.IndexOf(L.T("Network", "Network", "Netzwerk"), StringComparison.Ordinal) >= 0 ? Color.Orange : Color.Gold);
                         SetDynamicText(_bottleneckText, $"[{bottleneck}]", bColor);
                     }
                 }
@@ -249,7 +249,7 @@ namespace TABCoopMod.UI
 
             _compactButton = NativeHudButton.Create(
                 grid, new RectangleF(0f, y, 44f * u, h),
-                _isCompact ? L.T("展开", "Show", "Anzeigen") : L.T("收起", "Hide", "Ausblenden"),
+                _isCompact ? L.T("Show", "Show", "Anzeigen") : L.T("Hide", "Hide", "Ausblenden"),
                 ZOverlay + 2,
                 () =>
                 {
@@ -258,7 +258,7 @@ namespace TABCoopMod.UI
                 });
             _sizeButton = NativeHudButton.Create(
                 grid, new RectangleF(0f, y, 76f * u, h),
-                L.T($"大小{CoopHudSettings.Scale * 100f:0}%", $"Size {CoopHudSettings.Scale * 100f:0}%", $"Größe {CoopHudSettings.Scale * 100f:0}%"),
+                L.T($"Size {CoopHudSettings.Scale * 100f:0}%", $"Size {CoopHudSettings.Scale * 100f:0}%", $"Größe {CoopHudSettings.Scale * 100f:0}%"),
                 ZOverlay + 2,
                 () =>
                 {

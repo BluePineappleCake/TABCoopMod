@@ -451,8 +451,8 @@ namespace TABCoopMod.Sync
 
             spots.Add(p1);
 
-            // Step 2: Place P2..PN in tight ring around P1; if center is a narrow pocket ("天谴葫芦坑") that only fits 1 CC,
-            // naturally extend outward along mainWalkable outside the valley mouth ("谷底主城 + 谷口卫城") instead of embedding into mountain walls.
+            // Step 2: Place P2..PN in a tight ring around P1; if the center is a narrow basin that only fits one Command Center,
+            // extend outward along mainWalkable beyond the valley mouth instead of embedding bases into mountain walls.
             for (int p = 1; p < playerCount; p++)
             {
                 double prefAng = theta0 + p * (2.0 * Math.PI / playerCount);

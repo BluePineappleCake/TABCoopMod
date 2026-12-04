@@ -118,17 +118,17 @@ namespace TABCoopMod.UI
 
                     _btnPause = NativeHudButton.Create(
                         grid, new RectangleF(x + 10f * u, by, 152f * u, bh),
-                        L.T("⏸ 暂停等待重连", "⏸ Pause & wait for reconnect", "⏸ Pausieren und auf Reconnect warten"), ZBase + 2,
+                        L.T("⏸ Pause & wait for reconnect", "⏸ Pause & wait for reconnect", "⏸ Pausieren und auf Reconnect warten"), ZBase + 2,
                         () => CoopSessionManager.TogglePauseForDisconnectWait());
 
                     _btnSaveExit = NativeHudButton.Create(
                         grid, new RectangleF(x + 170f * u, by, 138f * u, bh),
-                        L.T("保存并退出", "Save & Quit", "Speichern und beenden"), ZBase + 2,
+                        L.T("Save & Quit", "Save & Quit", "Speichern und beenden"), ZBase + 2,
                         () => CoopSessionManager.HostSaveAndExitFromAlert());
 
                     _btnHide = NativeHudButton.Create(
                         grid, new RectangleF(x + 316f * u, by, 142f * u, bh),
-                        L.T("隐藏提示 (保留位置)", "Hide notice (keep slot)", "Hinweis ausblenden (Platz reservieren)"), ZBase + 2,
+                        L.T("Hide notice (keep slot)", "Hide notice (keep slot)", "Hinweis ausblenden (Platz reservieren)"), ZBase + 2,
                         () =>
                         {
                             CoopSessionManager.DismissDisconnectAlert();
@@ -139,7 +139,7 @@ namespace TABCoopMod.UI
                 {
                     _btnHide = NativeHudButton.Create(
                         grid, new RectangleF(x + w - 134f * u, y + 44f * u, 124f * u, 24f * u),
-                        L.T("隐藏提示", "Hide notice", "Hinweis ausblenden"), ZBase + 2,
+                        L.T("Hide notice", "Hide notice", "Hinweis ausblenden"), ZBase + 2,
                         () =>
                         {
                             CoopSessionManager.DismissDisconnectAlert();
@@ -172,7 +172,7 @@ namespace TABCoopMod.UI
                 if (isHost)
                 {
                     string msg = L.T(
-                        $"⚠ {name} (P{slot}·{colorTag}) 已断线（基地/部队保持原样）\n可暂停等待其通过 Steam「加入游戏」重连，或保存并退出：",
+                        $"⚠ {name} (P{slot}·{colorTag}) disconnected (base/units kept as is)\nYou can pause and wait for them to rejoin via Steam 'Join Game', or save and quit.",
                         $"⚠ {name} (P{slot}·{colorTag}) disconnected (base/units kept as is)\nYou can pause and wait for them to rejoin via Steam 'Join Game', or save and quit.",
                         $"⚠ {name} (P{slot}·{colorTag}) ist getrennt (Basis und Einheiten bleiben erhalten).\nDu kannst pausieren und auf den Reconnect über Steam „Spiel beitreten“ warten oder speichern und beenden.");
                     if (!string.Equals(_lblMessage.Text, msg, StringComparison.Ordinal))
@@ -182,15 +182,15 @@ namespace TABCoopMod.UI
                     {
                         bool paused = LockstepClock.PausedBySession || (DXGame.Current != null && DXGame.Current.Paused);
                         string pauseLabel = paused
-                            ? L.T("▶ 继续游戏", "▶ Continue", "▶ Fortsetzen")
-                            : L.T("⏸ 暂停等待重连", "⏸ Pause & wait for reconnect", "⏸ Pausieren und auf Reconnect warten");
+                            ? L.T("▶ Continue", "▶ Continue", "▶ Fortsetzen")
+                            : L.T("⏸ Pause & wait for reconnect", "⏸ Pause & wait for reconnect", "⏸ Pausieren und auf Reconnect warten");
                         UpdateButtonVisual(_btnPause, pauseLabel, paused);
                     }
                 }
                 else
                 {
                     string msg = L.T(
-                        $"⚠ {name} (P{slot}·{colorTag}) 已断线（基地已保留）\n等待房主暂停等待其 Steam 重连或保存退出。",
+                        $"⚠ {name} (P{slot}·{colorTag}) disconnected (base kept)\nWaiting for the host to pause for a Steam reconnect or save and quit.",
                         $"⚠ {name} (P{slot}·{colorTag}) disconnected (base kept)\nWaiting for the host to pause for a Steam reconnect or save and quit.",
                         $"⚠ {name} (P{slot}·{colorTag}) ist getrennt (Basis bleibt erhalten).\nWarte darauf, dass der Host für den Steam-Reconnect pausiert oder speichert und beendet.");
                     if (!string.Equals(_lblMessage.Text, msg, StringComparison.Ordinal))
@@ -207,10 +207,10 @@ namespace TABCoopMod.UI
         {
             switch (slot)
             {
-                case 1: return L.T("蓝", "Blue", "Blau");
-                case 2: return L.T("绿", "Green", "Grün");
-                case 3: return L.T("橙", "Orange", "Orange");
-                default: return L.T("合作", "Co-op", "Koop");
+                case 1: return L.T("Blue", "Blue", "Blau");
+                case 2: return L.T("Green", "Green", "Grün");
+                case 3: return L.T("Orange", "Orange", "Orange");
+                default: return L.T("Co-op", "Co-op", "Koop");
             }
         }
 

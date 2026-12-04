@@ -157,22 +157,22 @@ namespace TABCoopMod.Sync
                 switch (preset)
                 {
                     case CoopBalancePreset.Vanilla:
-                        return L.T("原版纯净 (100%原版尺寸与尸潮·零改动)", "Vanilla (100% original size & waves, unchanged)", "Original (100 % Kartengröße und Horden, unverändert)");
+                        return L.T("Vanilla (100% original size & waves, unchanged)", "Vanilla (100% original size & waves, unchanged)", "Original (100 % Kartengröße und Horden, unverändert)");
                     case CoopBalancePreset.BalancedPlus:
-                        return L.T("联机均衡+ (单基地同规模·后期特感与Boss升格)", "Co-op Balanced+ (same size per base, stronger late elites & bosses)", "Koop-Balance+ (gleiche Größe pro Basis, stärkere Elitegegner und Bosse im späteren Spiel)");
+                        return L.T("Co-op Balanced+ (same size per base, stronger late elites & bosses)", "Co-op Balanced+ (same size per base, stronger late elites & bosses)", "Koop-Balance+ (gleiche Größe pro Basis, stärkere Elitegegner und Bosse im späteren Spiel)");
                     default:
-                        return L.T("联机均衡 (默认·适度扩图与原版配比尸潮)", "Co-op Balanced (default, moderately larger map, vanilla wave mix)", "Koop-Balance (Standard: etwas größere Karte und Horden wie im Original)");
+                        return L.T("Co-op Balanced (default, moderately larger map, vanilla wave mix)", "Co-op Balanced (default, moderately larger map, vanilla wave mix)", "Koop-Balance (Standard: etwas größere Karte und Horden wie im Original)");
                 }
             }
 
             switch (preset)
             {
                 case CoopBalancePreset.Vanilla:
-                    return L.T("原版纯净 (多基地原版配比·零升格)", "Vanilla (multi-base, vanilla mix, no upscaling)", "Original (mehrere Basen, Original-Horden, keine Verstärkung)");
+                    return L.T("Vanilla (multi-base, vanilla mix, no upscaling)", "Vanilla (multi-base, vanilla mix, no upscaling)", "Original (mehrere Basen, Original-Horden, keine Verstärkung)");
                 case CoopBalancePreset.BalancedPlus:
-                    return L.T("联机均衡+ (高压尸潮·极限特感与Boss挑战)", "Co-op Balanced+ (heavy hordes, extreme elites & boss challenge)", "Koop-Balance+ (starke Horden, extreme Elitegegner und Bosse)");
+                    return L.T("Co-op Balanced+ (heavy hordes, extreme elites & boss challenge)", "Co-op Balanced+ (heavy hordes, extreme elites & boss challenge)", "Koop-Balance+ (starke Horden, extreme Elitegegner und Bosse)");
                 default:
-                    return L.T("联机均衡 (默认·适度扩图与标准升格)", "Co-op Balanced (default, moderately larger map, standard upscaling)", "Koop-Balance (Standard: etwas größere Karte und normale Verstärkung)");
+                    return L.T("Co-op Balanced (default, moderately larger map, standard upscaling)", "Co-op Balanced (default, moderately larger map, standard upscaling)", "Koop-Balance (Standard: etwas größere Karte und normale Verstärkung)");
             }
         }
 

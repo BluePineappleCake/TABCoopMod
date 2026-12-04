@@ -178,7 +178,7 @@ namespace TABCoopMod.Networking
             {
                 string innerSummary = (_inner as ITransportDiagnostics)?.ActivePathSummary ?? "Local Loopback";
                 if (!IsChaosActive) return innerSummary;
-                return (L.Zh ? $"{innerSummary} [波动 {_cfg.LatencyMs}ms ±{_cfg.JitterMs}ms 丢包{_cfg.LossRate * 100.0:0.#}%]" : $"{innerSummary} [chaos {_cfg.LatencyMs}ms ±{_cfg.JitterMs}ms loss {_cfg.LossRate * 100.0:0.#}%]");
+                return (L.Zh ? $"{innerSummary} [chaos {_cfg.LatencyMs}ms ±{_cfg.JitterMs}ms loss {_cfg.LossRate * 100.0:0.#}%]" : $"{innerSummary} [chaos {_cfg.LatencyMs}ms ±{_cfg.JitterMs}ms loss {_cfg.LossRate * 100.0:0.#}%]");
             }
         }
         public double ActiveDirectRttMs => (_inner as ITransportDiagnostics)?.ActiveDirectRttMs ?? 0.0;
@@ -197,7 +197,7 @@ namespace TABCoopMod.Networking
                 {
                     diag.IsDirectUdp = false;
                     diag.DirectRttMs = -1.0;
-                    diag.PathSummary = (L.Zh ? $"{diag.PathSummary} [波动 {_cfg.LatencyMs}ms ±{_cfg.JitterMs}ms 丢包{_cfg.LossRate * 100.0:0.#}%]" : $"{diag.PathSummary} [chaos {_cfg.LatencyMs}ms ±{_cfg.JitterMs}ms loss {_cfg.LossRate * 100.0:0.#}%]");
+                    diag.PathSummary = (L.Zh ? $"{diag.PathSummary} [chaos {_cfg.LatencyMs}ms ±{_cfg.JitterMs}ms loss {_cfg.LossRate * 100.0:0.#}%]" : $"{diag.PathSummary} [chaos {_cfg.LatencyMs}ms ±{_cfg.JitterMs}ms loss {_cfg.LossRate * 100.0:0.#}%]");
                 }
                 return true;
             }

@@ -720,7 +720,7 @@ namespace TABCoopMod.Patches
         }
 
         /// <summary>
-        /// Single-colony promotion for Archon Mode "BalancedPlus" (联机均衡+):
+        /// Single-colony promotion for Archon Mode "BalancedPlus" (Co-op Balanced+):
         /// Operates strictly within the original Archon Balanced wave scale (2P 1.20x / 3P 1.40x)
         /// without adding external multipliers, condensing late/FinalSwarm low-tier overflow at
         /// siege-BTK equivalence (Chubby 8:1, Venom 5:1, Harpy 7:1) and capping Mutants/Giants
@@ -1558,7 +1558,7 @@ namespace TABCoopMod.Patches
                 return;
 
             // Legacy high-multiplier pre-repMult compression is now strictly isolated to the opt-in
-            // "BalancedPlus" (联机均衡+) preset; default "Balanced" runs post-repMult in EndTrigger,
+            // "BalancedPlus" (Co-op Balanced+) preset; default "Balanced" runs post-repMult in EndTrigger,
             // and "Vanilla" skips wave compression completely.
             if (MultiWaveSwarmContext.ResolveEffectiveBalancePreset() != CoopBalancePreset.BalancedPlus)
                 return;

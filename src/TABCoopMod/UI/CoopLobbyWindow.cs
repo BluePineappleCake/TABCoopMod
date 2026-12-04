@@ -61,10 +61,10 @@ namespace TABCoopMod.UI
 
         private static readonly ChaosPresetDef[] ChaosPresets =
         {
-            new ChaosPresetDef { Name = L.T("轻微", "Light", "Leicht"), LatencyMs = 40, JitterMs = 15, LossRate = 0.01 },
-            new ChaosPresetDef { Name = L.T("常规", "Normal", "Normal"), LatencyMs = 80, JitterMs = 20, LossRate = 0.02 },
-            new ChaosPresetDef { Name = L.T("较差", "Poor", "Schlecht"), LatencyMs = 140, JitterMs = 40, LossRate = 0.05 },
-            new ChaosPresetDef { Name = L.T("恶劣", "Severe", "Extrem"), LatencyMs = 220, JitterMs = 80, LossRate = 0.10 }
+            new ChaosPresetDef { Name = L.T("Light", "Light", "Leicht"), LatencyMs = 40, JitterMs = 15, LossRate = 0.01 },
+            new ChaosPresetDef { Name = L.T("Normal", "Normal", "Normal"), LatencyMs = 80, JitterMs = 20, LossRate = 0.02 },
+            new ChaosPresetDef { Name = L.T("Poor", "Poor", "Schlecht"), LatencyMs = 140, JitterMs = 40, LossRate = 0.05 },
+            new ChaosPresetDef { Name = L.T("Severe", "Severe", "Extrem"), LatencyMs = 220, JitterMs = 80, LossRate = 0.10 }
         };
 
         private static readonly Color[] SlotColors =
@@ -191,13 +191,13 @@ namespace TABCoopMod.UI
                     LeaveOrDisbandClicked();
                     return true;
                 case "open_load_save":
-                    OpenHostSingleplayerMenu(L.T("房主正在选择存档...", "Host is choosing a save...", "Der Host wählt einen Spielstand aus ..."), GameBridge.OpenMainMenuLoadSave, rollSeed: false, HostLaunchKind.LoadSave);
+                    OpenHostSingleplayerMenu(L.T("Host is choosing a save...", "Host is choosing a save...", "Der Host wählt einen Spielstand aus ..."), GameBridge.OpenMainMenuLoadSave, rollSeed: false, HostLaunchKind.LoadSave);
                     return true;
                 case "open_new_survival":
-                    OpenHostSingleplayerMenu(L.T("房主正在配置新生存地图...", "Host is configuring a new survival map...", "Der Host richtet eine neue Überlebenskarte ein ..."), GameBridge.OpenMainMenuNewSurvival, rollSeed: true, HostLaunchKind.NewSurvival);
+                    OpenHostSingleplayerMenu(L.T("Host is configuring a new survival map...", "Host is configuring a new survival map...", "Der Host richtet eine neue Überlebenskarte ein ..."), GameBridge.OpenMainMenuNewSurvival, rollSeed: true, HostLaunchKind.NewSurvival);
                     return true;
                 case "open_custom_map":
-                    OpenHostSingleplayerMenu(L.T("房主正在选择自定义地图...", "Host is choosing a custom map...", "Der Host wählt eine benutzerdefinierte Karte aus ..."), GameBridge.OpenMainMenuCustomMap, rollSeed: true, HostLaunchKind.CustomMap);
+                    OpenHostSingleplayerMenu(L.T("Host is choosing a custom map...", "Host is choosing a custom map...", "Der Host wählt eine benutzerdefinierte Karte aus ..."), GameBridge.OpenMainMenuCustomMap, rollSeed: true, HostLaunchKind.CustomMap);
                     return true;
                 case "swap_seat_1":
                     CoopSessionManager.RequestSeatSwap(1);
@@ -261,7 +261,7 @@ namespace TABCoopMod.UI
                 _noModalSinceTicks = -1.0;
                 _entryStatusMessage = string.Empty;
 
-                var win = GameBridge.CreateZXWindow(L.T($"多人合作等候大厅 {ModInfo.Tag}", $"Co-op Lobby {ModInfo.Tag}", $"Koop-Lobby {ModInfo.Tag}"), bigWindow: true);
+                var win = GameBridge.CreateZXWindow(L.T($"Co-op Lobby {ModInfo.Tag}", $"Co-op Lobby {ModInfo.Tag}", $"Koop-Lobby {ModInfo.Tag}"), bigWindow: true);
                 if (win == null)
                 {
                     ModLogger.Error("[CoopLobbyWindow] CreateZXWindow returned null.");
@@ -271,7 +271,7 @@ namespace TABCoopMod.UI
                 BuildWindowContents(win);
                 _window = win;
 
-                var closeBtn = GameBridge.AddZXWindowBottomButton(win, 2, L.T("关闭窗口", "Close Window", "Fenster schließen"), DXKeys.Escape, -120);
+                var closeBtn = GameBridge.AddZXWindowBottomButton(win, 2, L.T("Close Window", "Close Window", "Fenster schließen"), DXKeys.Escape, -120);
                 if (closeBtn != null)
                 {
                     closeBtn.Activated += _ => CloseLobbyModalOnly(null);
@@ -536,11 +536,11 @@ namespace TABCoopMod.UI
         {
             var leftTitle = CreateTextBox(0f, 0f, leftW, 28f * u, 13.5f * u, FontStyle.Bold, Color.Gold,
                 ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
-            leftTitle.Text = L.T("创建合作房间（房主）", "Create Co-op Room (Host)", "Koop-Raum erstellen (Host)");
+            leftTitle.Text = L.T("Create Co-op Room (Host)", "Create Co-op Room (Host)", "Koop-Raum erstellen (Host)");
             _entryView.AddObject(leftTitle);
 
             float padLeft = 10f * u;
-            _btnCreateSteam = CreateNativeButton(L.T("创建 Steam 房间", "Create Steam Room", "Steam-Raum erstellen"), padLeft, 40f * u, 0, () =>
+            _btnCreateSteam = CreateNativeButton(L.T("Create Steam Room", "Create Steam Room", "Steam-Raum erstellen"), padLeft, 40f * u, 0, () =>
             {
                 _entryStatusMessage = string.Empty;
                 try
@@ -550,14 +550,14 @@ namespace TABCoopMod.UI
                 }
                 catch (Exception ex)
                 {
-                    _entryStatusMessage = L.T($"创建 Steam 房间失败: {ex.Message}", $"Failed to create Steam room: {ex.Message}", $"Steam-Raum konnte nicht erstellt werden: {ex.Message}");
+                    _entryStatusMessage = L.T($"Failed to create Steam room: {ex.Message}", $"Failed to create Steam room: {ex.Message}", $"Steam-Raum konnte nicht erstellt werden: {ex.Message}");
                     CoopSessionManager.StopSession();
                     RefreshUI();
                     if (!Testing.TestHarnessConfig.Enabled && !Testing.TestHarnessConfig.ControlEnabled)
                     {
                         try
                         {
-                            GameBridge.ShowAlertMessageBox(L.T("无法创建 Steam 房间", "Could not create Steam room", "Steam-Raum konnte nicht erstellt werden"), ex.Message);
+                            GameBridge.ShowAlertMessageBox(L.T("Could not create Steam room", "Could not create Steam room", "Steam-Raum konnte nicht erstellt werden"), ex.Message);
                         }
                         catch { }
                     }
@@ -566,7 +566,7 @@ namespace TABCoopMod.UI
             _entryView.AddObject(_btnCreateSteam);
 
             float secondBtnY = 40f * u + _btnCreateSteam.Height + 18f * u;
-            _btnCreateLoopback = CreateNativeButton(L.T("创建本地测试房间", "Local Test Room", "Lokalen Testraum erstellen"), padLeft, secondBtnY, 0, () =>
+            _btnCreateLoopback = CreateNativeButton(L.T("Local Test Room", "Local Test Room", "Lokalen Testraum erstellen"), padLeft, secondBtnY, 0, () =>
             {
                 _entryStatusMessage = string.Empty;
                 try
@@ -576,7 +576,7 @@ namespace TABCoopMod.UI
                 }
                 catch (Exception ex)
                 {
-                    _entryStatusMessage = L.T($"端口 27099 启动失败（可能已有房主在运行）: {ex.Message}", $"Failed to start on port 27099 (a host may already be running): {ex.Message}", $"Start auf Port 27099 fehlgeschlagen (möglicherweise läuft bereits ein Host): {ex.Message}");
+                    _entryStatusMessage = L.T($"Failed to start on port 27099 (a host may already be running): {ex.Message}", $"Failed to start on port 27099 (a host may already be running): {ex.Message}", $"Start auf Port 27099 fehlgeschlagen (möglicherweise läuft bereits ein Host): {ex.Message}");
                     CoopSessionManager.StopSession();
                     RefreshUI();
                 }
@@ -585,18 +585,18 @@ namespace TABCoopMod.UI
 
             // LAN / frp TCP room (same wire protocol, host listens on 0.0.0.0).
             float lanBtnY = secondBtnY + _btnCreateLoopback.Height + 18f * u;
-            _btnCreateLan = CreateNativeButton(L.T("创建局域网房间", "Create LAN Room", "LAN-Raum erstellen"), padLeft, lanBtnY, 0, CreateLanRoomClicked);
+            _btnCreateLan = CreateNativeButton(L.T("Create LAN Room", "Create LAN Room", "LAN-Raum erstellen"), padLeft, lanBtnY, 0, CreateLanRoomClicked);
             _entryView.AddObject(_btnCreateLan);
 
             float lanJoinY = lanBtnY + _btnCreateLan.Height + 22f * u;
-            _btnJoinLan = CreateNativeButton(L.T("加入局域网房间", "Join LAN Room", "LAN-Raum beitreten"), padLeft, lanJoinY, -30, JoinLanRoomClicked);
+            _btnJoinLan = CreateNativeButton(L.T("Join LAN Room", "Join LAN Room", "LAN-Raum beitreten"), padLeft, lanJoinY, -30, JoinLanRoomClicked);
             _entryView.AddObject(_btnJoinLan);
 
             float lastBtnX = padLeft + Math.Max(190f * u, _btnJoinLan.Width + 8f * u);
             float maxLastBtnX = leftW - 110f * u;
             if (lastBtnX > maxLastBtnX)
                 lastBtnX = Math.Max(padLeft + 170f * u, maxLastBtnX);
-            _btnJoinLast = CreateNativeButton(L.T("加入上次", "Join Last", "Letztem Raum beitreten"), lastBtnX, lanJoinY, 0, JoinLastLanRoomClicked, smallFont: true);
+            _btnJoinLast = CreateNativeButton(L.T("Join Last", "Join Last", "Letztem Raum beitreten"), lastBtnX, lanJoinY, 0, JoinLastLanRoomClicked, smallFont: true);
             _entryView.AddObject(_btnJoinLast);
 
             _lastLanAddressText = CreateTextBox(padLeft, lanJoinY + _btnJoinLan.Height + 6f * u, leftW - padLeft * 2f, 18f * u,
@@ -608,7 +608,7 @@ namespace TABCoopMod.UI
                 leftW - padLeft * 2f, 54f * u, 8.5f * u, FontStyle.Regular, Color.LightSteelBlue,
                 ContentAlignment.TopLeft, PanelBgColor, BorderDimColor, 1f);
             _entryConnectionHintText.Text = L.T(
-                "推荐 Steam 邀请用于好友联机。局域网仅用于真实物理局域网；本地测试用于同一台电脑上的多个游戏实例。",
+                "Recommended: Steam invites for playing with friends. Use LAN only on a physical LAN; Local Test is for multiple game instances on this PC.",
                 "Recommended: Steam invites for playing with friends. Use LAN only on a physical LAN; Local Test is for multiple game instances on this PC.",
                 "Für das Spielen mit Freunden empfehlen wir Steam-Einladungen. LAN ist für ein echtes lokales Netzwerk gedacht; der lokale Test ist für mehrere Spielinstanzen auf diesem PC.");
             _entryView.AddObject(_entryConnectionHintText);
@@ -616,7 +616,7 @@ namespace TABCoopMod.UI
             // Right column: Probe & Join
             var rightTitle = CreateTextBox(rightX, 0f, rightW, 28f * u, 13.5f * u, FontStyle.Bold, Color.Gold,
                 ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
-            rightTitle.Text = L.T("加入已有房间（客机）", "Join Existing Room (Client)", "Bestehendem Raum beitreten (Client)");
+            rightTitle.Text = L.T("Join Existing Room (Client)", "Join Existing Room (Client)", "Bestehendem Raum beitreten (Client)");
             _entryView.AddObject(rightTitle);
 
             _probeCardText = CreateTextBox(rightX, 40f * u, rightW, 96f * u, 10.5f * u, FontStyle.Regular, Color.WhiteSmoke,
@@ -624,11 +624,11 @@ namespace TABCoopMod.UI
             _entryView.AddObject(_probeCardText);
 
             float joinBtnY = _probeCardText.Y + _probeCardText.Height + 14f * u;
-            _btnJoinLoopback = CreateNativeButton(L.T("加入本地房间", "Join Local Room", "Lokalen Raum beitreten"), rightX, joinBtnY, -30, JoinLocalRoomClicked);
+            _btnJoinLoopback = CreateNativeButton(L.T("Join Local Room", "Join Local Room", "Lokalen Raum beitreten"), rightX, joinBtnY, -30, JoinLocalRoomClicked);
             _entryView.AddObject(_btnJoinLoopback);
 
             float refreshBtnY = joinBtnY + _btnJoinLoopback.Height + 10f * u;
-            _btnRefreshProbe = CreateNativeButton(L.T("刷新本地探测", "Refresh Scan", "Lokale Suche aktualisieren"), rightX, refreshBtnY, 0, () =>
+            _btnRefreshProbe = CreateNativeButton(L.T("Refresh Scan", "Refresh Scan", "Lokale Suche aktualisieren"), rightX, refreshBtnY, 0, () =>
             {
                 _entryStatusMessage = string.Empty;
                 TriggerLocalProbeIfDue(force: true);
@@ -639,7 +639,7 @@ namespace TABCoopMod.UI
             float tipY = refreshBtnY + _btnRefreshProbe.Height + 14f * u;
             var joinTip = CreateTextBox(rightX, tipY, rightW, 46f * u, 10f * u, FontStyle.Regular, Color.LightSteelBlue,
                 ContentAlignment.MiddleLeft, PanelBgColor, BorderDimColor, 1f);
-            joinTip.Text = L.T("  Steam 好友联机：\n  接受邀请后自动进入等候房间。", "  Steam friends:\n  Accepting an invite puts you in the lobby automatically.", "  Steam-Freunde:\n  Nach Annahme der Einladung wirst du automatisch in die Lobby gebracht.");
+            joinTip.Text = L.T("  Steam friends:\n  Accepting an invite puts you in the lobby automatically.", "  Steam friends:\n  Accepting an invite puts you in the lobby automatically.", "  Steam-Freunde:\n  Nach Annahme der Einladung wirst du automatisch in die Lobby gebracht.");
             _entryView.AddObject(joinTip);
 
             _entryMessageText = CreateTextBox(0f, bodyH - 32f * u, rightX + rightW, 28f * u,
@@ -677,7 +677,7 @@ namespace TABCoopMod.UI
 
                 byte targetSlot = (byte)(i + 1);
                 var swapBtn = CreateCompactButton(
-                    L.T("移至此", "Move Here", "Hierher verschieben"),
+                    L.T("Move Here", "Move Here", "Hierher verschieben"),
                     leftW - 76f * u,
                     6f * u,
                     68f * u,
@@ -713,33 +713,33 @@ namespace TABCoopMod.UI
             _comboThemeApplied = false;
             var rightHeader = CreateTextBox(rightX, 0f, rightW, 22f * u, 13.5f * u, FontStyle.Bold, Color.Gold,
                 ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
-            rightHeader.Text = L.T("房间操作", "Room Actions", "Raumaktionen");
+            rightHeader.Text = L.T("Room Actions", "Room Actions", "Raumaktionen");
             _roomView.AddObject(rightHeader);
 
             float ry = 22f * u;
             float gapY = -2f * u;
 
-            _btnInviteSteam = CreateNativeButton(L.T("邀请 Steam 好友", "Invite Friends", "Steam-Freunde einladen"), rightX, ry, 0, InviteSteamClicked);
+            _btnInviteSteam = CreateNativeButton(L.T("Invite Friends", "Invite Friends", "Steam-Freunde einladen"), rightX, ry, 0, InviteSteamClicked);
             _roomView.AddObject(_btnInviteSteam);
 
             ry += _btnInviteSteam.Height + gapY;
-            _btnHostLoadSave = CreateNativeButton(L.T("从存档加载...", "Load Save...", "Spielstand laden ..."), rightX, ry, -30, () =>
+            _btnHostLoadSave = CreateNativeButton(L.T("Load Save...", "Load Save...", "Spielstand laden ..."), rightX, ry, -30, () =>
             {
-                OpenHostSingleplayerMenu(L.T("房主正在选择存档...", "Host is choosing a save...", "Der Host wählt einen Spielstand aus ..."), GameBridge.OpenMainMenuLoadSave, rollSeed: false, HostLaunchKind.LoadSave);
+                OpenHostSingleplayerMenu(L.T("Host is choosing a save...", "Host is choosing a save...", "Der Host wählt einen Spielstand aus ..."), GameBridge.OpenMainMenuLoadSave, rollSeed: false, HostLaunchKind.LoadSave);
             });
             _roomView.AddObject(_btnHostLoadSave);
 
             ry += _btnHostLoadSave.Height + gapY;
-            _btnHostNewSurvival = CreateNativeButton(L.T("新建生存游戏...", "New Survival...", "Neues Überlebensspiel ..."), rightX, ry, -30, () =>
+            _btnHostNewSurvival = CreateNativeButton(L.T("New Survival...", "New Survival...", "Neues Überlebensspiel ..."), rightX, ry, -30, () =>
             {
-                OpenHostSingleplayerMenu(L.T("房主正在配置新生存地图...", "Host is configuring a new survival map...", "Der Host richtet eine neue Überlebenskarte ein ..."), GameBridge.OpenMainMenuNewSurvival, rollSeed: true, HostLaunchKind.NewSurvival);
+                OpenHostSingleplayerMenu(L.T("Host is configuring a new survival map...", "Host is configuring a new survival map...", "Der Host richtet eine neue Überlebenskarte ein ..."), GameBridge.OpenMainMenuNewSurvival, rollSeed: true, HostLaunchKind.NewSurvival);
             });
             _roomView.AddObject(_btnHostNewSurvival);
 
             ry += _btnHostNewSurvival.Height + gapY;
-            _btnHostCustomMap = CreateNativeButton(L.T("自定义地图...", "Custom Map...", "Benutzerdefinierte Karte ..."), rightX, ry, -30, () =>
+            _btnHostCustomMap = CreateNativeButton(L.T("Custom Map...", "Custom Map...", "Benutzerdefinierte Karte ..."), rightX, ry, -30, () =>
             {
-                OpenHostSingleplayerMenu(L.T("房主正在选择自定义地图...", "Host is choosing a custom map...", "Der Host wählt eine benutzerdefinierte Karte aus ..."), GameBridge.OpenMainMenuCustomMap, rollSeed: true, HostLaunchKind.CustomMap);
+                OpenHostSingleplayerMenu(L.T("Host is choosing a custom map...", "Host is choosing a custom map...", "Der Host wählt eine benutzerdefinierte Karte aus ..."), GameBridge.OpenMainMenuCustomMap, rollSeed: true, HostLaunchKind.CustomMap);
             });
             _roomView.AddObject(_btnHostCustomMap);
 
@@ -765,12 +765,12 @@ namespace TABCoopMod.UI
 
             _lblGameMode = CreateTextBox(col1X, row1LblY, colW, lblH, 9f * u, FontStyle.Bold, Color.Khaki,
                 ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
-            _lblGameMode.Text = L.T("新局模式", "Game Mode", "Spielmodus");
+            _lblGameMode.Text = L.T("Game Mode", "Game Mode", "Spielmodus");
             _lblGameMode.Z = 5;
             _roomView.AddObject(_lblGameMode);
 
             _cmbGameMode = CreateNativeComboBox(
-                new List<string> { L.T("执政官共控", "Archon (Shared Base)", "Archon (gemeinsame Basis)"), L.T("独立基地 (M4)", "Separate Bases (M4)", "Getrennte Basen (M4)") },
+                new List<string> { L.T("Archon (Shared Base)", "Archon (Shared Base)", "Archon (gemeinsame Basis)"), L.T("Separate Bases (M4)", "Separate Bases (M4)", "Getrennte Basen (M4)") },
                 CoopSessionManager.GameMode == CoopGameMode.MultiFaction ? 1 : 0,
                 col1X, row1CmbY, colW, cmbH, idx =>
                 {
@@ -782,12 +782,12 @@ namespace TABCoopMod.UI
 
             _lblBalancePreset = CreateTextBox(col2X, row1LblY, colW, lblH, 9f * u, FontStyle.Bold, Color.Khaki,
                 ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
-            _lblBalancePreset.Text = L.T("新局预设", "Preset", "Voreinstellung");
+            _lblBalancePreset.Text = L.T("Preset", "Preset", "Voreinstellung");
             _lblBalancePreset.Z = 5;
             _roomView.AddObject(_lblBalancePreset);
 
             _cmbBalancePreset = CreateNativeComboBox(
-                new List<string> { L.T("联机均衡", "Co-op Balanced", "Koop-Balance"), L.T("联机均衡+", "Co-op Balanced+", "Koop-Balance+"), L.T("原版纯净", "Vanilla", "Original") },
+                new List<string> { L.T("Co-op Balanced", "Co-op Balanced", "Koop-Balance"), L.T("Co-op Balanced+", "Co-op Balanced+", "Koop-Balance+"), L.T("Vanilla", "Vanilla", "Original") },
                 PresetToComboIndex(CoopSessionManager.BalancePreset),
                 col2X, row1CmbY, colW, cmbH, idx =>
                 {
@@ -799,12 +799,12 @@ namespace TABCoopMod.UI
 
             _lblSpawnMode = CreateTextBox(col1X, row2LblY, colW, lblH, 9f * u, FontStyle.Bold, Color.LightCyan,
                 ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
-            _lblSpawnMode.Text = L.T("出生布局", "Spawn Layout", "Startaufstellung");
+            _lblSpawnMode.Text = L.T("Spawn Layout", "Spawn Layout", "Startaufstellung");
             _lblSpawnMode.Z = 5;
             _roomView.AddObject(_lblSpawnMode);
 
             _cmbSpawnMode = CreateNativeComboBox(
-                new List<string> { L.T("分离分城 (对称)", "Separated (Symmetric)", "Getrennt (symmetrisch)"), L.T("聚集联城 (并网)", "Clustered (Shared Grid)", "Zusammengelegt (gemeinsames Stromnetz)") },
+                new List<string> { L.T("Separated (Symmetric)", "Separated (Symmetric)", "Getrennt (symmetrisch)"), L.T("Clustered (Shared Grid)", "Clustered (Shared Grid)", "Zusammengelegt (gemeinsames Stromnetz)") },
                 CoopSessionManager.SpawnMode == MultiFactionSpawnMode.Clustered ? 1 : 0,
                 col1X, row2CmbY, colW, cmbH, idx =>
                 {
@@ -816,12 +816,12 @@ namespace TABCoopMod.UI
 
             _lblDefeatRule = CreateTextBox(col2X, row2LblY, colW, lblH, 9f * u, FontStyle.Bold, Color.LightSkyBlue,
                 ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
-            _lblDefeatRule.Text = L.T("败北规则", "Defeat Rule", "Niederlagenregel");
+            _lblDefeatRule.Text = L.T("Defeat Rule", "Defeat Rule", "Niederlagenregel");
             _lblDefeatRule.Z = 5;
             _roomView.AddObject(_lblDefeatRule);
 
             _cmbDefeatRule = CreateNativeComboBox(
-                new List<string> { L.T("流亡交接 (全灭败)", "Exile Handover (All Lost)", "Exil-Übergabe (Niederlage bei Verlust aller Basen)"), L.T("一损俱损 (单灭败)", "Shared Fate (One Lost)", "Gemeinsames Schicksal (Niederlage bei Verlust einer Basis)") },
+                new List<string> { L.T("Exile Handover (All Lost)", "Exile Handover (All Lost)", "Exil-Übergabe (Niederlage bei Verlust aller Basen)"), L.T("Shared Fate (One Lost)", "Shared Fate (One Lost)", "Gemeinsames Schicksal (Niederlage bei Verlust einer Basis)") },
                 CoopSessionManager.DefeatRule == MultiFactionDefeatRule.AnyBaseLost ? 1 : 0,
                 col2X, row2CmbY, colW, cmbH, idx =>
                 {
@@ -839,11 +839,11 @@ namespace TABCoopMod.UI
             _hostSettingsHintText.Visible = false;
             _roomView.AddObject(_hostSettingsHintText);
 
-            _btnDisbandRoom = CreateNativeButton(L.T("解散房间", "Disband Room", "Raum auflösen"), rightX, leaveY, -120, LeaveOrDisbandClicked);
+            _btnDisbandRoom = CreateNativeButton(L.T("Disband Room", "Disband Room", "Raum auflösen"), rightX, leaveY, -120, LeaveOrDisbandClicked);
             _roomView.AddObject(_btnDisbandRoom);
 
             // Client controls share the right column when !IsHost
-            _btnClientReady = CreateNativeButton(L.T("进入准备状态", "Ready Up", "Bereit melden"), rightX, 40f * u, -30, ClientReadyClicked);
+            _btnClientReady = CreateNativeButton(L.T("Ready Up", "Ready Up", "Bereit melden"), rightX, 40f * u, -30, ClientReadyClicked);
             _roomView.AddObject(_btnClientReady);
 
             float hintY = 40f * u + _btnClientReady.Height + 16f * u;
@@ -851,7 +851,7 @@ namespace TABCoopMod.UI
                 ContentAlignment.MiddleLeft, PanelBgColor, BorderDimColor, 1f);
             _roomView.AddObject(_clientHintText);
 
-            _btnLeaveRoom = CreateNativeButton(L.T("退出房间", "Leave Room", "Raum verlassen"), rightX, leaveY, -120, LeaveOrDisbandClicked);
+            _btnLeaveRoom = CreateNativeButton(L.T("Leave Room", "Leave Room", "Raum verlassen"), rightX, leaveY, -120, LeaveOrDisbandClicked);
             _roomView.AddObject(_btnLeaveRoom);
         }
 
@@ -873,10 +873,10 @@ namespace TABCoopMod.UI
 
             _chaosTitleText = CreateTextBox(10f * u, 7f * u, 192f * u, 24f * u, 10f * u, FontStyle.Bold, Color.Gold,
                 ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
-            _chaosTitleText.Text = L.T("网络波动模拟 (本地测试)", "Network Chaos Sim (Local Test)", "Netzwerksimulation (lokaler Test)");
+            _chaosTitleText.Text = L.T("Network Chaos Sim (Local Test)", "Network Chaos Sim (Local Test)", "Netzwerksimulation (lokaler Test)");
             _chaosPanelBg.AddObject(_chaosTitleText);
 
-            _btnChaosToggle = CreateCompactButton(L.T("模拟: 已关闭", "Sim: Off", "Simulation: Aus"), 206f * u, 7f * u, 90f * u, 24f * u, 9.5f * u,
+            _btnChaosToggle = CreateCompactButton(L.T("Sim: Off", "Sim: Off", "Simulation: Aus"), 206f * u, 7f * u, 90f * u, 24f * u, 9.5f * u,
                 Color.FromArgb(220, 32, 38, 46), BorderDimColor, Color.Silver, () =>
                 {
                     CoopSessionManager.ToggleLocalChaosEnabled();
@@ -885,7 +885,7 @@ namespace TABCoopMod.UI
             _chaosPanelBg.AddObject(_btnChaosToggle);
 
             float presetX = 301f * u;
-            _btnChaosPreset = CreateCompactButton(L.T("预设: 常规", "Preset: Normal", "Voreinstellung: Normal"), presetX, 7f * u, leftW - presetX - 9f * u, 24f * u, 9.5f * u,
+            _btnChaosPreset = CreateCompactButton(L.T("Preset: Normal", "Preset: Normal", "Voreinstellung: Normal"), presetX, 7f * u, leftW - presetX - 9f * u, 24f * u, 9.5f * u,
                 Color.FromArgb(220, 26, 36, 48), BorderGoldColor, Color.Khaki, CycleChaosPresetClicked);
             _chaosPanelBg.AddObject(_btnChaosPreset);
 
@@ -951,13 +951,13 @@ namespace TABCoopMod.UI
 
             var titleLbl = CreateTextBox(padX, 7f * u, textW, 20f * u, 9.8f * u, FontStyle.Bold, Color.Khaki,
                 ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
-            titleLbl.Text = L.T("联机通道建议：虚拟局域网推荐优先使用 Steam 房间", "Connection tip: on a virtual LAN, prefer a Steam room", "Verbindungstipp: In einem virtuellen LAN empfiehlt sich ein Steam-Raum");
+            titleLbl.Text = L.T("Connection tip: on a virtual LAN, prefer a Steam room", "Connection tip: on a virtual LAN, prefer a Steam room", "Verbindungstipp: In einem virtuellen LAN empfiehlt sich ein Steam-Raum");
             bg.AddObject(titleLbl);
 
             var bodyLbl = CreateTextBox(padX, 29f * u, textW, tipH - 35f * u, 9.2f * u, FontStyle.Regular, Color.LightSteelBlue,
                 ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
             bodyLbl.Text = L.T(
-                "除非为真实物理局域网连接，或完全无法访问 Steam 好友服务器，\n否则即便使用虚拟局域网，也建议通过 Steam 邀请通道建立房间：\nSteam 通道兼容虚拟局域网传输，且可借用更高带宽加快同步重载下载。",
+                "Unless you are on a real physical LAN or cannot reach Steam friends at all,\nit is recommended to create the room via Steam invite even on a virtual LAN:\nThe Steam channel works over virtual LANs and can use extra bandwidth to speed up resync downloads.",
                 "Unless you are on a real physical LAN or cannot reach Steam friends at all,\nit is recommended to create the room via Steam invite even on a virtual LAN:\nThe Steam channel works over virtual LANs and can use extra bandwidth to speed up resync downloads.",
                 "Außer bei einer echten kabelgebundenen LAN-Verbindung oder wenn Steam-Freunde gar nicht erreichbar sind,\nempfiehlt es sich auch in einem virtuellen LAN, den Raum über eine Steam-Einladung zu erstellen:\nDer Steam-Kanal funktioniert über virtuelle LANs und kann den erneuten Synchronisierungs-Download beschleunigen.");
             bg.AddObject(bodyLbl);
@@ -1002,19 +1002,19 @@ namespace TABCoopMod.UI
         private static void RefreshEntryView()
         {
             LanEndpointStore.EnsureLoaded();
-            GameBridge.SetZXButtonSteamText(_btnCreateSteam, L.T("创建 Steam 房间", "Create Steam Room", "Steam-Raum erstellen"));
+            GameBridge.SetZXButtonSteamText(_btnCreateSteam, L.T("Create Steam Room", "Create Steam Room", "Steam-Raum erstellen"));
             GameBridge.SetZXButtonSteamHue(_btnCreateSteam, -30);
-            GameBridge.SetZXButtonSteamText(_btnCreateLoopback, L.T("创建本地测试房间", "Local Test Room", "Lokalen Testraum erstellen"));
-            GameBridge.SetZXButtonSteamText(_btnCreateLan, L.T("创建局域网房间", "Create LAN Room", "LAN-Raum erstellen"));
-            GameBridge.SetZXButtonSteamText(_btnJoinLan, L.T("加入局域网房间", "Join LAN Room", "LAN-Raum beitreten"));
-            GameBridge.SetZXButtonSteamText(_btnJoinLast, L.T("加入上次", "Join Last", "Letztem Raum beitreten"));
+            GameBridge.SetZXButtonSteamText(_btnCreateLoopback, L.T("Local Test Room", "Local Test Room", "Lokalen Testraum erstellen"));
+            GameBridge.SetZXButtonSteamText(_btnCreateLan, L.T("Create LAN Room", "Create LAN Room", "LAN-Raum erstellen"));
+            GameBridge.SetZXButtonSteamText(_btnJoinLan, L.T("Join LAN Room", "Join LAN Room", "LAN-Raum beitreten"));
+            GameBridge.SetZXButtonSteamText(_btnJoinLast, L.T("Join Last", "Join Last", "Letztem Raum beitreten"));
 
             string lastAddress = LanEndpointStore.LastJoinAddress;
             bool hasLastAddress = !string.IsNullOrWhiteSpace(lastAddress);
             if (_btnJoinLast != null)
                 _btnJoinLast.Enabled = hasLastAddress;
             SetDynamicText(_lastLanAddressText,
-                hasLastAddress ? L.T($"上次地址: {lastAddress}", $"Last address: {lastAddress}", $"Letzte Adresse: {lastAddress}") : L.T("上次地址: 无", "Last address: none", "Letzte Adresse: keine"),
+                hasLastAddress ? L.T($"Last address: {lastAddress}", $"Last address: {lastAddress}", $"Letzte Adresse: {lastAddress}") : L.T("Last address: none", "Last address: none", "Letzte Adresse: keine"),
                 textColor: hasLastAddress ? Color.LightGreen : Color.Silver);
 
             var probe = _lastProbe;
@@ -1024,27 +1024,27 @@ namespace TABCoopMod.UI
                 string phaseLabel = DescribePhase((LobbyRoomPhase)probe.RoomPhase);
                 SetDynamicText(
                     _probeCardText,
-                    L.T($"  检测到本地房主 (127.0.0.1:27099)\n  房主: {probe.HostName}   |   人数: {probe.PlayerCount} / {probe.MaxPlayers}\n  状态: {phaseLabel}",
+                    L.T($"  Local host found (127.0.0.1:27099)\n  Host: {probe.HostName}   |   Players: {probe.PlayerCount} / {probe.MaxPlayers}\n  Status: {phaseLabel}",
                         $"  Local host found (127.0.0.1:27099)\n  Host: {probe.HostName}   |   Players: {probe.PlayerCount} / {probe.MaxPlayers}\n  Status: {phaseLabel}",
                         $"  Lokaler Host gefunden (127.0.0.1:27099)\n  Host: {probe.HostName}   |   Spieler: {probe.PlayerCount} / {probe.MaxPlayers}\n  Status: {phaseLabel}"),
                     textColor: joinable ? Color.LightGreen : Color.Orange,
                     borderColor: joinable ? Color.SpringGreen : Color.OrangeRed);
                 _btnJoinLoopback.Enabled = joinable;
                 GameBridge.SetZXButtonSteamText(_btnJoinLoopback,
-                    joinable ? L.T("加入本地房间", "Join Local Room", "Lokalen Raum beitreten") : L.T("本地房间已满", "Room Full", "Raum ist voll"));
+                    joinable ? L.T("Join Local Room", "Join Local Room", "Lokalen Raum beitreten") : L.T("Room Full", "Room Full", "Raum ist voll"));
                 GameBridge.SetZXButtonSteamHue(_btnJoinLoopback, joinable ? -30 : 0);
             }
             else
             {
                 SetDynamicText(
                     _probeCardText,
-                    L.T("  未检测到本地房主 (127.0.0.1:27099)\n  请先在另一窗口点击 [创建本地测试房间]，\n  或等待 1.5 秒自动探测。",
+                    L.T("  No local host found (127.0.0.1:27099)\n  Click [Local Test Room] in the other window first,\n  or wait 1.5 s for auto-detection.",
                         "  No local host found (127.0.0.1:27099)\n  Click [Local Test Room] in the other window first,\n  or wait 1.5 s for auto-detection.",
                         "  Kein lokaler Host gefunden (127.0.0.1:27099)\n  Klicke zuerst im anderen Fenster auf [Lokalen Testraum erstellen]\n  oder warte 1,5 s auf die automatische Suche."),
                     textColor: Color.Silver,
                     borderColor: BorderDimColor);
                 _btnJoinLoopback.Enabled = false;
-                GameBridge.SetZXButtonSteamText(_btnJoinLoopback, L.T("暂未检测到主机", "No Host Found", "Noch kein Host gefunden"));
+                GameBridge.SetZXButtonSteamText(_btnJoinLoopback, L.T("No Host Found", "No Host Found", "Noch kein Host gefunden"));
                 GameBridge.SetZXButtonSteamHue(_btnJoinLoopback, 0);
             }
 
@@ -1059,9 +1059,9 @@ namespace TABCoopMod.UI
 
             bool isMultiFaction = CoopSessionManager.GameMode == CoopGameMode.MultiFaction;
             string modeTitle = isMultiFaction
-                ? L.T("独立基地合作 (M4)", "Separate Bases Co-op (M4)", "Koop mit getrennten Basen (M4)")
-                : L.T("执政官共控模式", "Archon Mode (Shared Base)", "Archon-Modus (gemeinsame Basis)");
-            SetDynamicText(_rosterHeaderText, L.T($"房间成员 ({peers.Count} / 3) — {modeTitle}", $"Room Members ({peers.Count} / 3) — {modeTitle}", $"Raummitglieder ({peers.Count} / 3) — {modeTitle}"));
+                ? L.T("Separate Bases Co-op (M4)", "Separate Bases Co-op (M4)", "Koop mit getrennten Basen (M4)")
+                : L.T("Archon Mode (Shared Base)", "Archon Mode (Shared Base)", "Archon-Modus (gemeinsame Basis)");
+            SetDynamicText(_rosterHeaderText, L.T($"Room Members ({peers.Count} / 3) — {modeTitle}", $"Room Members ({peers.Count} / 3) — {modeTitle}", $"Raummitglieder ({peers.Count} / 3) — {modeTitle}"));
 
             byte localSlot = CoopSessionManager.GetFactionSlotForTransportId(localId);
             bool canSwapSeat = CoopSessionManager.IsSessionActive
@@ -1086,20 +1086,20 @@ namespace TABCoopMod.UI
                     SetSolidBoxColors(row.Background, SlotBgActiveColor, isMe ? SlotColors[i] : BorderGoldColor);
                     SetSolidBoxColors(row.Swatch, SlotColors[i], Color.Transparent);
 
-                    SetDynamicText(row.NameLabel, L.T($"P{slotFactionId} · {match.PlayerName}{(isMe ? " (我)" : "")}", $"P{slotFactionId} · {match.PlayerName}{(isMe ? " (me)" : "")}", $"P{slotFactionId} · {match.PlayerName}{(isMe ? " (ich)" : "")}"),
+                    SetDynamicText(row.NameLabel, L.T($"P{slotFactionId} · {match.PlayerName}{(isMe ? " (me)" : "")}", $"P{slotFactionId} · {match.PlayerName}{(isMe ? " (me)" : "")}", $"P{slotFactionId} · {match.PlayerName}{(isMe ? " (ich)" : "")}"),
                         textColor: Color.WhiteSmoke);
 
                     if (isSlotHost)
                     {
-                        SetDynamicText(row.RoleBadge, L.T("★ 房主", "★ Host", "★ Host"), textColor: Color.Gold);
+                        SetDynamicText(row.RoleBadge, L.T("★ Host", "★ Host", "★ Host"), textColor: Color.Gold);
                     }
                     else if (match.IsReady)
                     {
-                        SetDynamicText(row.RoleBadge, L.T("✓ 已准备", "✓ Ready", "✓ Bereit"), textColor: Color.SpringGreen);
+                        SetDynamicText(row.RoleBadge, L.T("✓ Ready", "✓ Ready", "✓ Bereit"), textColor: Color.SpringGreen);
                     }
                     else
                     {
-                        SetDynamicText(row.RoleBadge, L.T("○ 未准备", "○ Not ready", "○ Nicht bereit"), textColor: Color.Orange);
+                        SetDynamicText(row.RoleBadge, L.T("○ Not ready", "○ Not ready", "○ Nicht bereit"), textColor: Color.Orange);
                     }
 
                     if (row.SwapButton != null)
@@ -1109,7 +1109,7 @@ namespace TABCoopMod.UI
                         {
                             SetCompactButtonStyle(
                                 row.SwapButton,
-                                L.T("互换", "Swap", "Tauschen"),
+                                L.T("Swap", "Swap", "Tauschen"),
                                 Color.FromArgb(225, 28, 42, 58),
                                 Color.FromArgb(240, 46, 72, 100),
                                 BorderGoldColor,
@@ -1123,9 +1123,9 @@ namespace TABCoopMod.UI
                     SetSolidBoxColors(row.Background, SlotBgEmptyColor, BorderDimColor);
                     SetSolidBoxColors(row.Swatch, Color.FromArgb(90, SlotColors[i]), Color.Transparent);
 
-                    SetDynamicText(row.NameLabel, L.T($"P{slotFactionId} · 空位（等待玩家加入）", $"P{slotFactionId} · Empty (waiting for player)", $"P{slotFactionId} · Frei (wartet auf Spieler)"),
+                    SetDynamicText(row.NameLabel, L.T($"P{slotFactionId} · Empty (waiting for player)", $"P{slotFactionId} · Empty (waiting for player)", $"P{slotFactionId} · Frei (wartet auf Spieler)"),
                         textColor: Color.DimGray);
-                    SetDynamicText(row.RoleBadge, L.T("空位", "Empty", "Frei"), textColor: Color.DimGray);
+                    SetDynamicText(row.RoleBadge, L.T("Empty", "Empty", "Frei"), textColor: Color.DimGray);
 
                     if (row.SwapButton != null)
                     {
@@ -1134,7 +1134,7 @@ namespace TABCoopMod.UI
                         {
                             SetCompactButtonStyle(
                                 row.SwapButton,
-                                L.T("移至此", "Move Here", "Hierher verschieben"),
+                                L.T("Move Here", "Move Here", "Hierher verschieben"),
                                 Color.FromArgb(225, 28, 42, 58),
                                 Color.FromArgb(240, 46, 72, 100),
                                 BorderDimColor,
@@ -1178,16 +1178,16 @@ namespace TABCoopMod.UI
             if (isHost)
             {
                 string modeHelp = isMultiFaction
-                    ? L.T("独立基地：每位玩家各自经营基地。", "Separate bases: each player runs a base.", "Getrennte Basen: Jeder Spieler verwaltet eine eigene Basis.")
-                    : L.T("执政官：全队共同控制同一基地。", "Archon: the team controls one shared base.", "Archon: Das Team verwaltet gemeinsam eine Basis.");
+                    ? L.T("Separate bases: each player runs a base.", "Separate bases: each player runs a base.", "Getrennte Basen: Jeder Spieler verwaltet eine eigene Basis.")
+                    : L.T("Archon: the team controls one shared base.", "Archon: the team controls one shared base.", "Archon: Das Team verwaltet gemeinsam eine Basis.");
                 string spawnHelp = CoopSessionManager.SpawnMode == MultiFactionSpawnMode.Clustered
-                    ? L.T("出生布局：出生点靠近，地图网格相连。", "Spawn: bases start close together on a connected grid.", "Startaufstellung: Basen liegen nahe beieinander und sind über das Straßennetz verbunden.")
-                    : L.T("出生布局：出生点对称分开。", "Spawn: bases start apart in symmetric positions.", "Startaufstellung: Basen liegen symmetrisch voneinander entfernt.");
+                    ? L.T("Spawn: bases start close together on a connected grid.", "Spawn: bases start close together on a connected grid.", "Startaufstellung: Basen liegen nahe beieinander und sind über das Straßennetz verbunden.")
+                    : L.T("Spawn: bases start apart in symmetric positions.", "Spawn: bases start apart in symmetric positions.", "Startaufstellung: Basen liegen symmetrisch voneinander entfernt.");
                 string defeatHelp = CoopSessionManager.DefeatRule == MultiFactionDefeatRule.AnyBaseLost
-                    ? L.T("败北：任意基地沦陷，全队失败。", "Defeat: losing any base ends the run.", "Niederlage: Sobald eine Basis fällt, ist das Spiel für alle verloren.")
-                    : L.T("败北：全队基地都沦陷才失败。", "Defeat: all bases must fall for the team to lose.", "Niederlage: Das Team verliert erst, wenn alle Basen gefallen sind.");
+                    ? L.T("Defeat: losing any base ends the run.", "Defeat: losing any base ends the run.", "Niederlage: Sobald eine Basis fällt, ist das Spiel für alle verloren.")
+                    : L.T("Defeat: all bases must fall for the team to lose.", "Defeat: all bases must fall for the team to lose.", "Niederlage: Das Team verliert erst, wenn alle Basen gefallen sind.");
                 string presetHelp = L.T(
-                    $"新生存预设：{presetDesc}。读档/自定义地图使用原版规则。",
+                    $"New survival preset: {presetDesc}. Saves/custom maps use vanilla rules.",
                     $"New survival preset: {presetDesc}. Saves/custom maps use vanilla rules.",
                     $"Voreinstellung für neue Überlebensspiele: {presetDesc}. Spielstände und benutzerdefinierte Karten verwenden die Originalregeln.");
                 SetDynamicText(_hostSettingsHintText,
@@ -1207,8 +1207,8 @@ namespace TABCoopMod.UI
                 _btnInviteSteam.Enabled = isSteam && (lobbyValid || hasLobbyErr);
                 GameBridge.SetZXButtonSteamText(_btnInviteSteam,
                     hasLobbyErr
-                        ? L.T("大厅创建失败", "Lobby Failed", "Lobby-Erstellung fehlgeschlagen")
-                        : ((isSteam && !lobbyValid) ? L.T("正在创建大厅...", "Creating lobby...", "Lobby wird erstellt ...") : L.T("邀请 Steam 好友", "Invite Friends", "Steam-Freunde einladen")));
+                        ? L.T("Lobby Failed", "Lobby Failed", "Lobby-Erstellung fehlgeschlagen")
+                        : ((isSteam && !lobbyValid) ? L.T("Creating lobby...", "Creating lobby...", "Lobby wird erstellt ...") : L.T("Invite Friends", "Invite Friends", "Steam-Freunde einladen")));
                 GameBridge.SetZXButtonSteamHue(_btnInviteSteam, hasLobbyErr ? 140 : 0);
 
                 bool canStart = CoopSessionManager.CanHostStartGame;
@@ -1275,25 +1275,25 @@ namespace TABCoopMod.UI
                 bool joined = CoopSessionManager.Transport.LocalPlayerId != 0;
                 _btnClientReady.Enabled = joined;
                 GameBridge.SetZXButtonSteamText(_btnClientReady,
-                    !joined ? L.T("正在连接房主...", "Connecting...", "Verbindung zum Host wird hergestellt ...")
-                        : (ready ? L.T("取消准备", "Cancel Ready", "Bereitschaft zurückziehen")
-                            : L.T("进入准备状态", "Ready Up", "Bereit melden")));
+                    !joined ? L.T("Connecting...", "Connecting...", "Verbindung zum Host wird hergestellt ...")
+                        : (ready ? L.T("Cancel Ready", "Cancel Ready", "Bereitschaft zurückziehen")
+                            : L.T("Ready Up", "Ready Up", "Bereit melden")));
                 GameBridge.SetZXButtonSteamHue(_btnClientReady, ready ? 0 : -30);
 
                 string defeatDesc = CoopSessionManager.DefeatRule == MultiFactionDefeatRule.AnyBaseLost
-                    ? L.T("一损俱损 (任意基地沦陷即败)", "Shared Fate (lose if any base falls)", "Gemeinsames Schicksal (Niederlage, sobald eine Basis fällt)")
-                    : L.T("流亡交接 (全员基地沦陷才败)", "Exile Handover (lose only if all bases fall)", "Exil-Übergabe (Niederlage erst, wenn alle Basen fallen)");
+                    ? L.T("Shared Fate (lose if any base falls)", "Shared Fate (lose if any base falls)", "Gemeinsames Schicksal (Niederlage, sobald eine Basis fällt)")
+                    : L.T("Exile Handover (lose only if all bases fall)", "Exile Handover (lose only if all bases fall)", "Exil-Übergabe (Niederlage erst, wenn alle Basen fallen)");
                 string spawnDesc = CoopSessionManager.SpawnMode == MultiFactionSpawnMode.Clustered
-                    ? L.T("聚集联城 (18~24格并网)", "Clustered (18~24 tiles, shared grid)", "Zusammengelegt (18–24 Felder, gemeinsames Stromnetz)")
-                    : L.T("分离分城 (85~105格对称)", "Separated (85~105 tiles, symmetric)", "Getrennt (85–105 Felder, symmetrisch)");
+                    ? L.T("Clustered (18~24 tiles, shared grid)", "Clustered (18~24 tiles, shared grid)", "Zusammengelegt (18–24 Felder, gemeinsames Stromnetz)")
+                    : L.T("Separated (85~105 tiles, symmetric)", "Separated (85~105 tiles, symmetric)", "Getrennt (85–105 Felder, symmetrisch)");
                 string modeDesc = isMultiFaction
-                    ? L.T($"\n  合作模式: 独立基地 (M4)\n  出生布局: {spawnDesc}\n  败北规则: {defeatDesc}", $"\n  Co-op mode: Separate Bases (M4)\n  Spawn layout: {spawnDesc}\n  Defeat rule: {defeatDesc}", $"\n  Koop-Modus: Getrennte Basen (M4)\n  Startaufstellung: {spawnDesc}\n  Niederlagenregel: {defeatDesc}")
-                    : L.T("\n  合作模式: 执政官共控", "\n  Co-op mode: Archon (Shared Base)", "\n  Koop-Modus: Archon (gemeinsame Basis)");
+                    ? L.T($"\n  Co-op mode: Separate Bases (M4)\n  Spawn layout: {spawnDesc}\n  Defeat rule: {defeatDesc}", $"\n  Co-op mode: Separate Bases (M4)\n  Spawn layout: {spawnDesc}\n  Defeat rule: {defeatDesc}", $"\n  Koop-Modus: Getrennte Basen (M4)\n  Startaufstellung: {spawnDesc}\n  Niederlagenregel: {defeatDesc}")
+                    : L.T("\n  Co-op mode: Archon (Shared Base)", "\n  Co-op mode: Archon (Shared Base)", "\n  Koop-Modus: Archon (gemeinsame Basis)");
 
                 SetDynamicText(_clientHintText, (CoopSessionManager.RoomPhase == LobbyRoomPhase.InGame
-                    ? L.T("  房主当前正在对局中，\n  等待房主返回大厅或同步重连。", "  The host is currently in a match.\n  Wait for the host to return to the lobby or resync.", "  Der Host spielt gerade.\n  Warte, bis er zur Lobby zurückkehrt oder die Synchronisierung startet.")
-                    : L.T("  点击上方按钮切换准备状态。\n  全员准备后房主即可选图或读档，\n  加载完毕后将自动同步并开始。", "  Click the button above to toggle ready.\n  Once everyone is ready the host can pick a map or save;\n  the game syncs and starts automatically after loading.", "  Klicke oben, um deine Bereitschaft umzuschalten.\n  Sobald alle bereit sind, kann der Host eine Karte oder einen Spielstand wählen.\n  Nach dem Laden wird synchronisiert und das Spiel startet automatisch."))
-                    + L.T($"{modeDesc}\n  新生存预设: {presetDesc}", $"{modeDesc}\n  New survival preset: {presetDesc}", $"{modeDesc}\n  Voreinstellung für neue Überlebensspiele: {presetDesc}"));
+                    ? L.T("  The host is currently in a match.\n  Wait for the host to return to the lobby or resync.", "  The host is currently in a match.\n  Wait for the host to return to the lobby or resync.", "  Der Host spielt gerade.\n  Warte, bis er zur Lobby zurückkehrt oder die Synchronisierung startet.")
+                    : L.T("  Click the button above to toggle ready.\n  Once everyone is ready the host can pick a map or save;\n  the game syncs and starts automatically after loading.", "  Click the button above to toggle ready.\n  Once everyone is ready the host can pick a map or save;\n  the game syncs and starts automatically after loading.", "  Klicke oben, um deine Bereitschaft umzuschalten.\n  Sobald alle bereit sind, kann der Host eine Karte oder einen Spielstand wählen.\n  Nach dem Laden wird synchronisiert und das Spiel startet automatisch."))
+                    + L.T($"{modeDesc}\n  New survival preset: {presetDesc}", $"{modeDesc}\n  New survival preset: {presetDesc}", $"{modeDesc}\n  Voreinstellung für neue Überlebensspiele: {presetDesc}"));
             }
 
             RefreshLocalChaosPanel(isHost);
@@ -1317,16 +1317,16 @@ namespace TABCoopMod.UI
 
             SetSolidBoxColors(_chaosPanelBg, PanelBgColor, enabled ? Color.Orange : BorderDimColor);
             SetDynamicText(_chaosTitleText,
-                enabled ? L.T("网络波动模拟 (模拟中)", "Network Chaos Sim (Active)", "Netzwerksimulation (aktiv)")
-                    : L.T("网络波动模拟 (本地测试)", "Network Chaos Sim (Local Test)", "Netzwerksimulation (lokaler Test)"),
+                enabled ? L.T("Network Chaos Sim (Active)", "Network Chaos Sim (Active)", "Netzwerksimulation (aktiv)")
+                    : L.T("Network Chaos Sim (Local Test)", "Network Chaos Sim (Local Test)", "Netzwerksimulation (lokaler Test)"),
                 textColor: enabled ? Color.Orange : Color.Gold);
 
             int estRtt = lat * 2 + jit;
-            SetDynamicText(_chaosLatencyText, L.T($"单向延迟: {lat} ms (RTT~{estRtt}ms)", $"One-way latency: {lat} ms (RTT~{estRtt}ms)", $"Einweg-Latenz: {lat} ms (RTT ca. {estRtt} ms)"),
+            SetDynamicText(_chaosLatencyText, L.T($"One-way latency: {lat} ms (RTT~{estRtt}ms)", $"One-way latency: {lat} ms (RTT~{estRtt}ms)", $"Einweg-Latenz: {lat} ms (RTT ca. {estRtt} ms)"),
                 textColor: enabled ? Color.WhiteSmoke : Color.Silver);
-            SetDynamicText(_chaosJitterText, L.T($"随机抖动: 0~{jit} ms", $"Random jitter: 0~{jit} ms", $"Zufälliger Jitter: 0–{jit} ms"),
+            SetDynamicText(_chaosJitterText, L.T($"Random jitter: 0~{jit} ms", $"Random jitter: 0~{jit} ms", $"Zufälliger Jitter: 0–{jit} ms"),
                 textColor: enabled ? Color.WhiteSmoke : Color.Silver);
-            SetDynamicText(_chaosLossText, L.T($"随机丢包: {loss * 100.0:0.#} %", $"Random loss: {loss * 100.0:0.#} %", $"Zufälliger Paketverlust: {loss * 100.0:0.#} %"),
+            SetDynamicText(_chaosLossText, L.T($"Random loss: {loss * 100.0:0.#} %", $"Random loss: {loss * 100.0:0.#} %", $"Zufälliger Paketverlust: {loss * 100.0:0.#} %"),
                 textColor: enabled ? Color.WhiteSmoke : Color.Silver);
 
             _btnChaosToggle.Visible = canEdit;
@@ -1341,19 +1341,19 @@ namespace TABCoopMod.UI
                 _chaosClientNoteText.Visible = false;
                 if (enabled)
                 {
-                    SetCompactButtonStyle(_btnChaosToggle, L.T("模拟: 已开启", "Sim: On", "Simulation: Ein"),
+                    SetCompactButtonStyle(_btnChaosToggle, L.T("Sim: On", "Sim: On", "Simulation: Ein"),
                         Color.FromArgb(220, 140, 74, 18), Color.FromArgb(240, 178, 96, 26),
                         Color.Orange, Color.Gold, Color.White);
                 }
                 else
                 {
-                    SetCompactButtonStyle(_btnChaosToggle, L.T("模拟: 已关闭", "Sim: Off", "Simulation: Aus"),
+                    SetCompactButtonStyle(_btnChaosToggle, L.T("Sim: Off", "Sim: Off", "Simulation: Aus"),
                         Color.FromArgb(220, 34, 42, 50), Color.FromArgb(235, 50, 62, 74),
                         BorderDimColor, Color.Silver, Color.Silver);
                 }
 
                 string presetName = DetectChaosPresetName(lat, jit, loss);
-                SetCompactButtonStyle(_btnChaosPreset, L.T($"预设: {presetName}", $"Preset: {presetName}", $"Voreinstellung: {presetName}"),
+                SetCompactButtonStyle(_btnChaosPreset, L.T($"Preset: {presetName}", $"Preset: {presetName}", $"Voreinstellung: {presetName}"),
                     Color.FromArgb(220, 26, 40, 54), Color.FromArgb(240, 38, 58, 78),
                     BorderGoldColor, Color.Gold, Color.Khaki);
             }
@@ -1361,10 +1361,10 @@ namespace TABCoopMod.UI
             {
                 _chaosClientNoteText.Visible = true;
                 string note = lockedByEnv
-                    ? L.T("  已由环境变量 TABCOOP_CHAOS\n  锁定参数，界面不可修改。", "  Parameters locked by env var\n  TABCOOP_CHAOS; cannot change here.", "  Parameter sind durch die Umgebungsvariable\n  TABCOOP_CHAOS gesperrt und hier nicht änderbar.")
+                    ? L.T("  Parameters locked by env var\n  TABCOOP_CHAOS; cannot change here.", "  Parameters locked by env var\n  TABCOOP_CHAOS; cannot change here.", "  Parameter sind durch die Umgebungsvariable\n  TABCOOP_CHAOS gesperrt und hier nicht änderbar.")
                     : (enabled
-                        ? L.T("  当前已开启（由房主同步）\n  双向均已应用相同延迟/丢包，\n  顶部状态栏可查看实时 RTT。", "  Currently ON (synced by host)\n  Same latency/loss applied both ways;\n  live RTT shown in the top status bar.", "  Aktiv (vom Host synchronisiert)\n  Latenz und Paketverlust gelten in beide Richtungen.\n  Die aktuelle RTT steht oben in der Statusleiste.")
-                        : L.T("  当前未开启（由房主同步）\n  房主可在左侧实时开启并调参。", "  Currently OFF (synced by host)\n  The host can enable and tune it on the left.", "  Inaktiv (vom Host synchronisiert)\n  Der Host kann die Simulation links aktivieren und einstellen."));
+                        ? L.T("  Currently ON (synced by host)\n  Same latency/loss applied both ways;\n  live RTT shown in the top status bar.", "  Currently ON (synced by host)\n  Same latency/loss applied both ways;\n  live RTT shown in the top status bar.", "  Aktiv (vom Host synchronisiert)\n  Latenz und Paketverlust gelten in beide Richtungen.\n  Die aktuelle RTT steht oben in der Statusleiste.")
+                        : L.T("  Currently OFF (synced by host)\n  The host can enable and tune it on the left.", "  Currently OFF (synced by host)\n  The host can enable and tune it on the left.", "  Inaktiv (vom Host synchronisiert)\n  Der Host kann die Simulation links aktivieren und einstellen."));
                 SetDynamicText(_chaosClientNoteText, note,
                     textColor: enabled ? Color.Orange : Color.LightSteelBlue,
                     borderColor: enabled ? Color.Orange : BorderDimColor);
@@ -1378,7 +1378,7 @@ namespace TABCoopMod.UI
                 if (p.LatencyMs == lat && p.JitterMs == jit && Math.Abs(p.LossRate - loss) < 0.0005)
                     return p.Name;
             }
-            return L.T("自定义", "Custom", "Benutzerdefiniert");
+            return L.T("Custom", "Custom", "Benutzerdefiniert");
         }
 
         private static void CycleChaosPresetClicked()
@@ -1440,7 +1440,7 @@ namespace TABCoopMod.UI
             if (CoopSessionManager.HasVersionMismatch)
             {
                 SetDynamicText(_roomStatusBanner,
-                    L.T($"{CoopSessionManager.VersionMismatchSummary}\n请双方更新至完全一致的 Mod 版本后再开始游戏",
+                    L.T($"{CoopSessionManager.VersionMismatchSummary}\nAll players must install exactly the same mod version before starting",
                         $"{CoopSessionManager.VersionMismatchSummary}\nAll players must install exactly the same mod version before starting",
                         $"{CoopSessionManager.VersionMismatchSummary}\nVor dem Start müssen alle Spieler dieselbe Mod-Version installieren."),
                     textColor: Color.OrangeRed, borderColor: Color.OrangeRed);
@@ -1450,8 +1450,8 @@ namespace TABCoopMod.UI
             if (!string.IsNullOrEmpty(CoopSessionManager.SteamLobbyError))
             {
                 string hintLine = isHost
-                    ? L.T("请点击右侧 [大厅创建失败] 查看排查建议，或解散房间重试", "Click [Lobby Failed] on the right for troubleshooting, or disband and retry", "Klicke rechts auf [Lobby-Erstellung fehlgeschlagen], um Hinweise zu erhalten, oder löse den Raum auf und versuche es erneut.")
-                    : L.T("请确认 Steam 在线状态与网络连接正常，或退出后重新接受邀请", "Check that Steam is online and your network works, or leave and accept the invite again", "Prüfe, ob Steam online und die Netzwerkverbindung verfügbar ist. Verlasse andernfalls den Raum und nimm die Einladung erneut an.");
+                    ? L.T("Click [Lobby Failed] on the right for troubleshooting, or disband and retry", "Click [Lobby Failed] on the right for troubleshooting, or disband and retry", "Klicke rechts auf [Lobby-Erstellung fehlgeschlagen], um Hinweise zu erhalten, oder löse den Raum auf und versuche es erneut.")
+                    : L.T("Check that Steam is online and your network works, or leave and accept the invite again", "Check that Steam is online and your network works, or leave and accept the invite again", "Prüfe, ob Steam online und die Netzwerkverbindung verfügbar ist. Verlasse andernfalls den Raum und nimm die Einladung erneut an.");
                 SetDynamicText(_roomStatusBanner,
                     $"{CoopSessionManager.SteamLobbyError}\n{hintLine}",
                     textColor: Color.OrangeRed, borderColor: Color.OrangeRed);
@@ -1463,20 +1463,20 @@ namespace TABCoopMod.UI
                 if (!CoopSessionManager.HasJoinedClient)
                 {
                     SetDynamicText(_roomStatusBanner,
-                        L.T("等待至少 1 名客机加入房间后，方可开启或读取游戏", "Wait for at least 1 client to join before starting or loading a game", "Warte, bis mindestens ein Client beigetreten ist, bevor du ein Spiel startest oder lädst."),
+                        L.T("Wait for at least 1 client to join before starting or loading a game", "Wait for at least 1 client to join before starting or loading a game", "Warte, bis mindestens ein Client beigetreten ist, bevor du ein Spiel startest oder lädst."),
                         textColor: Color.Orange, borderColor: Color.Orange);
                 }
                 else if (!CoopSessionManager.AreAllClientsReady)
                 {
                     SetDynamicText(_roomStatusBanner,
-                        L.T($"已有 {peerCount} 名玩家在房间，等待所有客机进入准备状态...", $"{peerCount} players in room, waiting for all clients to ready up...", $"{peerCount} Spieler im Raum. Warte darauf, dass sich alle Clients bereitmelden ..."),
+                        L.T($"{peerCount} players in room, waiting for all clients to ready up...", $"{peerCount} players in room, waiting for all clients to ready up...", $"{peerCount} Spieler im Raum. Warte darauf, dass sich alle Clients bereitmelden ..."),
                         textColor: Color.Gold, borderColor: Color.Goldenrod);
                 }
                 else
                 {
                     string presetLabel = CoopBalanceManager.DescribePreset(CoopSessionManager.BalancePreset);
                     SetDynamicText(_roomStatusBanner,
-                        L.T($"全员已准备就绪！请在右侧开启游戏\n新生存预设: {presetLabel}（读原版档/自定义图固定为执政官原版）", $"Everyone is ready! Start the game on the right\nNew survival preset: {presetLabel} (vanilla saves/custom maps always use Archon vanilla)", $"Alle sind bereit! Starte das Spiel rechts.\nVoreinstellung für neue Überlebensspiele: {presetLabel} (Spielstände und benutzerdefinierte Karten verwenden immer die originalen Archon-Regeln)"),
+                        L.T($"Everyone is ready! Start the game on the right\nNew survival preset: {presetLabel} (vanilla saves/custom maps always use Archon vanilla)", $"Everyone is ready! Start the game on the right\nNew survival preset: {presetLabel} (vanilla saves/custom maps always use Archon vanilla)", $"Alle sind bereit! Starte das Spiel rechts.\nVoreinstellung für neue Überlebensspiele: {presetLabel} (Spielstände und benutzerdefinierte Karten verwenden immer die originalen Archon-Regeln)"),
                         textColor: Color.SpringGreen, borderColor: Color.SpringGreen);
                 }
                 return;
@@ -1485,7 +1485,7 @@ namespace TABCoopMod.UI
             if (CoopSessionManager.Transport.LocalPlayerId == 0)
             {
                 SetDynamicText(_roomStatusBanner,
-                    L.T("正在与房主建立联机握手...", "Handshaking with host...", "Verbindungshandshake mit dem Host läuft ..."),
+                    L.T("Handshaking with host...", "Handshaking with host...", "Verbindungshandshake mit dem Host läuft ..."),
                     textColor: Color.Gold, borderColor: Color.Goldenrod);
                 return;
             }
@@ -1494,7 +1494,7 @@ namespace TABCoopMod.UI
             {
                 SetDynamicText(_roomStatusBanner,
                     string.IsNullOrEmpty(CoopSessionManager.HostActionHint)
-                        ? L.T("房主正在选择地图或存档...", "Host is choosing a map or save...", "Der Host wählt eine Karte oder einen Spielstand aus ...")
+                        ? L.T("Host is choosing a map or save...", "Host is choosing a map or save...", "Der Host wählt eine Karte oder einen Spielstand aus ...")
                         : CoopSessionManager.HostActionHint,
                     textColor: Color.Cyan, borderColor: Color.Cyan);
                 return;
@@ -1511,7 +1511,7 @@ namespace TABCoopMod.UI
             if (CoopSessionManager.RoomPhase == LobbyRoomPhase.HostLoadingLevel)
             {
                 SetDynamicText(_roomStatusBanner,
-                    L.T("房主正在加载游戏，即将自动接收存档快照并同步进入...", "Host is loading the game; the save snapshot will be received and synced automatically...", "Der Host lädt das Spiel. Der Spielstand wird gleich automatisch empfangen und synchronisiert."),
+                    L.T("Host is loading the game; the save snapshot will be received and synced automatically...", "Host is loading the game; the save snapshot will be received and synced automatically...", "Der Host lädt das Spiel. Der Spielstand wird gleich automatisch empfangen und synchronisiert."),
                     textColor: Color.Cyan, borderColor: Color.Cyan);
                 return;
             }
@@ -1519,16 +1519,16 @@ namespace TABCoopMod.UI
             bool meReady = CoopSessionManager.LocalPeer != null && CoopSessionManager.LocalPeer.IsReady;
             SetDynamicText(_roomStatusBanner,
                 meReady
-                    ? L.T("您已准备就绪，等待房主开始游戏...", "You are ready, waiting for the host to start...", "Du bist bereit. Warte darauf, dass der Host das Spiel startet ...")
-                    : L.T("请点击右侧 [进入准备状态] 以通知房主开局", "Click [Ready Up] on the right to tell the host you are ready", "Klicke rechts auf [Bereit melden], um dem Host deine Bereitschaft mitzuteilen."),
+                    ? L.T("You are ready, waiting for the host to start...", "You are ready, waiting for the host to start...", "Du bist bereit. Warte darauf, dass der Host das Spiel startet ...")
+                    : L.T("Click [Ready Up] on the right to tell the host you are ready", "Click [Ready Up] on the right to tell the host you are ready", "Klicke rechts auf [Bereit melden], um dem Host deine Bereitschaft mitzuteilen."),
                 textColor: meReady ? Color.SpringGreen : Color.Orange,
                 borderColor: meReady ? Color.SpringGreen : Color.Orange);
         }
 
         private static void RefreshHeaderAndConnections(bool inSession)
         {
-            string persona = L.T("本地玩家", "Local player", "Lokaler Spieler");
-            string steamTag = L.T("未连接 Steam", "Steam not connected", "Steam nicht verbunden");
+            string persona = L.T("Local player", "Local player", "Lokaler Spieler");
+            string steamTag = L.T("Steam not connected", "Steam not connected", "Steam nicht verbunden");
             try
             {
                 persona = SteamFriends.GetPersonaName() ?? Environment.UserName ?? "Player";
@@ -1539,7 +1539,7 @@ namespace TABCoopMod.UI
 
             if (!inSession)
             {
-                SetDynamicText(_identityLabel, L.T($"当前玩家: {persona} ({steamTag})   |   状态: 未加入房间", $"Player: {persona} ({steamTag})   |   Status: not in a room", $"Spieler: {persona} ({steamTag})   |   Status: in keinem Raum"),
+                SetDynamicText(_identityLabel, L.T($"Player: {persona} ({steamTag})   |   Status: not in a room", $"Player: {persona} ({steamTag})   |   Status: not in a room", $"Spieler: {persona} ({steamTag})   |   Status: in keinem Raum"),
                     textColor: Color.Khaki);
                 if (_connLine1 != null) _connLine1.Visible = false;
                 if (_connLine2 != null) _connLine2.Visible = false;
@@ -1548,8 +1548,8 @@ namespace TABCoopMod.UI
 
             byte mySlot = CoopSessionManager.GetFactionSlotForTransportId(CoopSessionManager.Transport.LocalPlayerId);
             string role = CoopSessionManager.Transport.IsHost
-                ? L.T($"房主 P{mySlot}", $"Host P{mySlot}", $"Host P{mySlot}")
-                : L.T($"客机 P{mySlot}", $"Client P{mySlot}", $"Client P{mySlot}");
+                ? L.T($"Host P{mySlot}", $"Host P{mySlot}", $"Host P{mySlot}")
+                : L.T($"Client P{mySlot}", $"Client P{mySlot}", $"Client P{mySlot}");
             var snapshots = CoopSessionManager.GetRoomPeerConnectionSnapshots();
             int delayTicks = CoopSessionManager.InputDelayTicks;
             int delayMs = (int)Math.Round(delayTicks * Determinism.LockstepClock.MsPerLogicTick);
@@ -1557,15 +1557,15 @@ namespace TABCoopMod.UI
             if (snapshots.Count == 0)
             {
                 string modeLabel = CoopSessionManager.IsLanSession
-                    ? L.T("局域网 TCP", "LAN TCP", "LAN-TCP")
-                    : (CoopSessionManager.IsLocalLoopbackSession ? L.T("本地回环", "Local loopback", "Lokale Schleife") : "Steam P2P");
+                    ? L.T("LAN TCP", "LAN TCP", "LAN-TCP")
+                    : (CoopSessionManager.IsLocalLoopbackSession ? L.T("Local loopback", "Local loopback", "Lokale Schleife") : "Steam P2P");
                 SetDynamicText(_identityLabel,
-                    L.T($"当前玩家: {persona}  |  角色: {role}  |  模式: {modeLabel}", $"Player: {persona}  |  Role: {role}  |  Mode: {modeLabel}", $"Spieler: {persona}  |  Rolle: {role}  |  Modus: {modeLabel}"),
+                    L.T($"Player: {persona}  |  Role: {role}  |  Mode: {modeLabel}", $"Player: {persona}  |  Role: {role}  |  Mode: {modeLabel}", $"Spieler: {persona}  |  Rolle: {role}  |  Modus: {modeLabel}"),
                     textColor: Color.SpringGreen);
                 if (_connLine1 != null)
                 {
                     _connLine1.Visible = true;
-                    SetDynamicText(_connLine1, L.T("链路状态: 等待客机加入后探测直连/中继方式与推算实际延迟...", "Link: after a client joins, direct/relay route and real latency will be probed...", "Verbindung: Sobald ein Client beitritt, werden Direkt-/Relay-Verbindung und tatsächliche Latenz ermittelt ..."),
+                    SetDynamicText(_connLine1, L.T("Link: after a client joins, direct/relay route and real latency will be probed...", "Link: after a client joins, direct/relay route and real latency will be probed...", "Verbindung: Sobald ein Client beitritt, werden Direkt-/Relay-Verbindung und tatsächliche Latenz ermittelt ..."),
                         textColor: Color.Silver);
                 }
                 if (_connLine2 != null) _connLine2.Visible = false;
@@ -1573,10 +1573,10 @@ namespace TABCoopMod.UI
             }
 
             string roomSyncNote = snapshots.Count >= 2
-                ? L.T($"{delayTicks}t ({delayMs}ms, 3人协同)", $"{delayTicks}t ({delayMs}ms, 3-player)", $"{delayTicks} Ticks ({delayMs} ms, 3 Spieler)")
+                ? L.T($"{delayTicks}t ({delayMs}ms, 3-player)", $"{delayTicks}t ({delayMs}ms, 3-player)", $"{delayTicks} Ticks ({delayMs} ms, 3 Spieler)")
                 : $"{delayTicks}t ({delayMs}ms)";
             SetDynamicText(_identityLabel,
-                L.T($"当前玩家: {persona}  |  角色: {role}  |  全房同步缓冲: {roomSyncNote}", $"Player: {persona}  |  Role: {role}  |  Room sync buffer: {roomSyncNote}", $"Spieler: {persona}  |  Rolle: {role}  |  Synchronisierungspuffer: {roomSyncNote}"),
+                L.T($"Player: {persona}  |  Role: {role}  |  Room sync buffer: {roomSyncNote}", $"Player: {persona}  |  Role: {role}  |  Room sync buffer: {roomSyncNote}", $"Spieler: {persona}  |  Rolle: {role}  |  Synchronisierungspuffer: {roomSyncNote}"),
                 textColor: Color.SpringGreen);
 
             if (_connLine1 != null)
@@ -1602,8 +1602,8 @@ namespace TABCoopMod.UI
         {
             string pathZh = TranslatePathSummary(snap.PathSummary);
             string delayText = snap.EstimatedActualDelayMs >= 0.0
-                ? L.T($"推算实际延迟: ~{snap.EstimatedActualDelayMs:F0}ms (链路RTT {snap.RawRttMs:F0}ms)", $"Est. real latency: ~{snap.EstimatedActualDelayMs:F0}ms (link RTT {snap.RawRttMs:F0}ms)", $"Geschätzte tatsächliche Latenz: ca. {snap.EstimatedActualDelayMs:F0} ms (Verbindungs-RTT {snap.RawRttMs:F0} ms)")
-                : L.T("推算实际延迟: 探测中...", "Est. real latency: probing...", "Geschätzte tatsächliche Latenz: wird ermittelt ...");
+                ? L.T($"Est. real latency: ~{snap.EstimatedActualDelayMs:F0}ms (link RTT {snap.RawRttMs:F0}ms)", $"Est. real latency: ~{snap.EstimatedActualDelayMs:F0}ms (link RTT {snap.RawRttMs:F0}ms)", $"Geschätzte tatsächliche Latenz: ca. {snap.EstimatedActualDelayMs:F0} ms (Verbindungs-RTT {snap.RawRttMs:F0} ms)")
+                : L.T("Est. real latency: probing...", "Est. real latency: probing...", "Geschätzte tatsächliche Latenz: wird ermittelt ...");
 
             Color color = snap.EstimatedActualDelayMs < 0.0
                 ? Color.LightSteelBlue
@@ -1620,27 +1620,27 @@ namespace TABCoopMod.UI
                 bool splitPath = !string.IsNullOrEmpty(snap.BulkPathSummary)
                     && !string.Equals(snap.BulkPathSummary, snap.PathSummary, StringComparison.Ordinal);
                 bulkTag = splitPath
-                    ? L.T($"  |  存档通道: {TranslatePathSummary(snap.BulkPathSummary)} ({speedStr})", $"  |  Save channel: {TranslatePathSummary(snap.BulkPathSummary)} ({speedStr})", $"  |  Spielstand-Kanal: {TranslatePathSummary(snap.BulkPathSummary)} ({speedStr})")
-                    : L.T($"  |  存档测速: {speedStr}", $"  |  Save speed test: {speedStr}", $"  |  Spielstand-Test: {speedStr}");
+                    ? L.T($"  |  Save channel: {TranslatePathSummary(snap.BulkPathSummary)} ({speedStr})", $"  |  Save channel: {TranslatePathSummary(snap.BulkPathSummary)} ({speedStr})", $"  |  Spielstand-Kanal: {TranslatePathSummary(snap.BulkPathSummary)} ({speedStr})")
+                    : L.T($"  |  Save speed test: {speedStr}", $"  |  Save speed test: {speedStr}", $"  |  Spielstand-Test: {speedStr}");
             }
 
-            string text = L.T($"  P{snap.PlayerId} ({snap.PlayerName}) ↔ 房主: {pathZh}  |  {delayText}{bulkTag}", $"  P{snap.PlayerId} ({snap.PlayerName}) ↔ Host: {pathZh}  |  {delayText}{bulkTag}", $"  P{snap.PlayerId} ({snap.PlayerName}) ↔ Host: {pathZh}  |  {delayText}{bulkTag}");
+            string text = L.T($"  P{snap.PlayerId} ({snap.PlayerName}) ↔ Host: {pathZh}  |  {delayText}{bulkTag}", $"  P{snap.PlayerId} ({snap.PlayerName}) ↔ Host: {pathZh}  |  {delayText}{bulkTag}", $"  P{snap.PlayerId} ({snap.PlayerName}) ↔ Host: {pathZh}  |  {delayText}{bulkTag}");
             SetDynamicText(target, text, textColor: color);
         }
 
         private static string TranslatePathSummary(string raw)
         {
-            if (string.IsNullOrEmpty(raw)) return L.T("探测中", "Probing", "Wird ermittelt");
+            if (string.IsNullOrEmpty(raw)) return L.T("Probing", "Probing", "Wird ermittelt");
             if (raw.StartsWith("Direct ", StringComparison.Ordinal))
-                return L.T("UDP直连 (", "UDP direct (", "UDP-Direktverbindung (") + raw.Substring("Direct ".Length) + ")";
-            if (raw == "Steam Relay") return L.T("Steam 中继 (Relay)", "Steam Relay", "Steam-Relay");
-            if (raw == "Steam Direct") return L.T("Steam 直连 (P2P)", "Steam Direct (P2P)", "Steam-Direktverbindung (P2P)");
-            if (raw == "Steam Connecting") return L.T("Steam 连接中...", "Steam connecting...", "Steam-Verbindung wird hergestellt ...");
-            if (raw == "Steam Idle") return L.T("Steam 待握手", "Steam awaiting handshake", "Steam wartet auf Handshake");
+                return L.T("UDP direct (", "UDP direct (", "UDP-Direktverbindung (") + raw.Substring("Direct ".Length) + ")";
+            if (raw == "Steam Relay") return L.T("Steam Relay", "Steam Relay", "Steam-Relay");
+            if (raw == "Steam Direct") return L.T("Steam Direct (P2P)", "Steam Direct (P2P)", "Steam-Direktverbindung (P2P)");
+            if (raw == "Steam Connecting") return L.T("Steam connecting...", "Steam connecting...", "Steam-Verbindung wird hergestellt ...");
+            if (raw == "Steam Idle") return L.T("Steam awaiting handshake", "Steam awaiting handshake", "Steam wartet auf Handshake");
             if (raw.StartsWith("Local Loopback", StringComparison.Ordinal))
-                return raw.Replace("Local Loopback", L.T("本地回环", "Local loopback", "Lokale Schleife"));
+                return raw.Replace("Local Loopback", L.T("Local loopback", "Local loopback", "Lokale Schleife"));
             if (raw.StartsWith("LAN TCP", StringComparison.Ordinal))
-                return raw.Replace("LAN TCP", L.T("局域网 TCP", "LAN TCP", "LAN-TCP"));
+                return raw.Replace("LAN TCP", L.T("LAN TCP", "LAN TCP", "LAN-TCP"));
             return raw;
         }
 
@@ -1691,7 +1691,7 @@ namespace TABCoopMod.UI
             }
             catch (Exception ex)
             {
-                _entryStatusMessage = L.T($"连接本地房主失败: {ex.Message}", $"Failed to connect to local host: {ex.Message}", $"Verbindung zum lokalen Host fehlgeschlagen: {ex.Message}");
+                _entryStatusMessage = L.T($"Failed to connect to local host: {ex.Message}", $"Failed to connect to local host: {ex.Message}", $"Verbindung zum lokalen Host fehlgeschlagen: {ex.Message}");
                 CoopSessionManager.StopSession();
                 RefreshUI();
             }
@@ -1708,14 +1708,14 @@ namespace TABCoopMod.UI
             if (int.TryParse(envPortText, out int envPort) && envPort > 0 && envPort <= 65535)
                 defaultPort = envPort;
             GameBridge.ShowInputBox(
-                L.T("创建局域网房间", "Create LAN Room", "LAN-Raum erstellen"),
-                L.T("请输入监听端口（默认 27099；frp/nps 请映射这个 TCP 端口）：" , "Enter listen port (default 27099; for frp/nps, map this TCP port):", "Gib den Listen-Port ein (Standard: 27099; bei frp/nps muss dieser TCP-Port weitergeleitet werden):"),
+                L.T("Create LAN Room", "Create LAN Room", "LAN-Raum erstellen"),
+                L.T("Enter listen port (default 27099; for frp/nps, map this TCP port):" , "Enter listen port (default 27099; for frp/nps, map this TCP port):", "Gib den Listen-Port ein (Standard: 27099; bei frp/nps muss dieser TCP-Port weitergeleitet werden):"),
                 defaultPort.ToString(),
                 text =>
                 {
                     if (!int.TryParse((text ?? string.Empty).Trim(), out int port) || port <= 0 || port > 65535)
                     {
-                        _entryStatusMessage = L.T("端口无效，请输入 1~65535。", "Invalid port, enter 1~65535.", "Ungültiger Port. Gib einen Wert von 1 bis 65535 ein.");
+                        _entryStatusMessage = L.T("Invalid port, enter 1~65535.", "Invalid port, enter 1~65535.", "Ungültiger Port. Gib einen Wert von 1 bis 65535 ein.");
                         RefreshUI();
                         return;
                     }
@@ -1728,7 +1728,7 @@ namespace TABCoopMod.UI
                     }
                     catch (Exception ex)
                     {
-                        _entryStatusMessage = L.T($"创建局域网房间失败: {ex.Message}", $"Failed to create LAN room: {ex.Message}", $"LAN-Raum konnte nicht erstellt werden: {ex.Message}");
+                        _entryStatusMessage = L.T($"Failed to create LAN room: {ex.Message}", $"Failed to create LAN room: {ex.Message}", $"LAN-Raum konnte nicht erstellt werden: {ex.Message}");
                         CoopSessionManager.StopSession();
                         RefreshUI();
                     }
@@ -1748,15 +1748,15 @@ namespace TABCoopMod.UI
                     : "127.0.0.1:27099";
             }
             GameBridge.ShowInputBox(
-                L.T("加入局域网房间", "Join LAN Room", "LAN-Raum beitreten"),
-                L.T("请输入房主地址（IP 或域名:端口，例如 192.168.1.10:27099 或 xxx.sakurafrp.com:37099）：" , "Enter host address (IP or domain:port, e.g. 192.168.1.10:27099 or xxx.sakurafrp.com:37099):", "Gib die Adresse des Hosts ein (IP oder Domain:Port, z. B. 192.168.1.10:27099 oder xxx.sakurafrp.com:37099):"),
+                L.T("Join LAN Room", "Join LAN Room", "LAN-Raum beitreten"),
+                L.T("Enter host address (IP or domain:port, e.g. 192.168.1.10:27099 or xxx.sakurafrp.com:37099):" , "Enter host address (IP or domain:port, e.g. 192.168.1.10:27099 or xxx.sakurafrp.com:37099):", "Gib die Adresse des Hosts ein (IP oder Domain:Port, z. B. 192.168.1.10:27099 oder xxx.sakurafrp.com:37099):"),
                 defaultTarget,
                 text =>
                 {
                     string target = (text ?? string.Empty).Trim();
                     if (string.IsNullOrEmpty(target))
                     {
-                        _entryStatusMessage = L.T("地址不能为空。", "Address cannot be empty.", "Die Adresse darf nicht leer sein.");
+                        _entryStatusMessage = L.T("Address cannot be empty.", "Address cannot be empty.", "Die Adresse darf nicht leer sein.");
                         RefreshUI();
                         return;
                     }
@@ -1772,7 +1772,7 @@ namespace TABCoopMod.UI
                     }
                     catch (Exception ex)
                     {
-                        _entryStatusMessage = L.T($"连接局域网房主失败: {ex.Message}", $"Failed to connect to LAN host: {ex.Message}", $"Verbindung zum LAN-Host fehlgeschlagen: {ex.Message}");
+                        _entryStatusMessage = L.T($"Failed to connect to LAN host: {ex.Message}", $"Failed to connect to LAN host: {ex.Message}", $"Verbindung zum LAN-Host fehlgeschlagen: {ex.Message}");
                         CoopSessionManager.StopSession();
                         RefreshUI();
                     }
@@ -1787,7 +1787,7 @@ namespace TABCoopMod.UI
             string target = LanEndpointStore.LastJoinAddress;
             if (string.IsNullOrWhiteSpace(target))
             {
-                _entryStatusMessage = L.T("还没有可用的上次地址，请先手动加入一次局域网房间。", "No previous address yet; join a LAN room manually once first.", "Es ist keine frühere Adresse gespeichert. Tritt zuerst manuell einem LAN-Raum bei.");
+                _entryStatusMessage = L.T("No previous address yet; join a LAN room manually once first.", "No previous address yet; join a LAN room manually once first.", "Es ist keine frühere Adresse gespeichert. Tritt zuerst manuell einem LAN-Raum bei.");
                 RefreshUI();
                 return;
             }
@@ -1802,7 +1802,7 @@ namespace TABCoopMod.UI
             }
             catch (Exception ex)
             {
-                _entryStatusMessage = L.T($"连接上次房间失败: {ex.Message}", $"Failed to connect to last room: {ex.Message}", $"Verbindung zum letzten Raum fehlgeschlagen: {ex.Message}");
+                _entryStatusMessage = L.T($"Failed to connect to last room: {ex.Message}", $"Failed to connect to last room: {ex.Message}", $"Verbindung zum letzten Raum fehlgeschlagen: {ex.Message}");
                 CoopSessionManager.StopSession();
                 RefreshUI();
             }
@@ -1819,7 +1819,7 @@ namespace TABCoopMod.UI
                 else if (!string.IsNullOrEmpty(steamTrans.LobbyError))
                 {
                     GameBridge.ShowAlertMessageBox(
-                        L.T("Steam 大厅创建失败", "Steam lobby creation failed", "Steam-Lobby konnte nicht erstellt werden"),
+                        L.T("Steam lobby creation failed", "Steam lobby creation failed", "Steam-Lobby konnte nicht erstellt werden"),
                         steamTrans.LobbyErrorDetail ?? steamTrans.LobbyError);
                 }
             }
@@ -1873,11 +1873,11 @@ namespace TABCoopMod.UI
         {
             switch (phase)
             {
-                case LobbyRoomPhase.InLobby: return L.T("等候大厅中", "In lobby", "In der Lobby");
-                case LobbyRoomPhase.HostSelectingMenu: return L.T("房主正在选图", "Host is choosing a map", "Host wählt eine Karte aus");
-                case LobbyRoomPhase.HostLoadingLevel: return L.T("正在加载同步关卡", "Loading synced level", "Synchronisiertes Level wird geladen");
-                case LobbyRoomPhase.InGame: return L.T("游戏中（支持重连/中途加入）", "In game (reconnect/mid-game join supported)", "Im Spiel (Reconnect und Beitritt während der Partie möglich)");
-                default: return L.T("就绪", "Ready", "Bereit");
+                case LobbyRoomPhase.InLobby: return L.T("In lobby", "In lobby", "In der Lobby");
+                case LobbyRoomPhase.HostSelectingMenu: return L.T("Host is choosing a map", "Host is choosing a map", "Host wählt eine Karte aus");
+                case LobbyRoomPhase.HostLoadingLevel: return L.T("Loading synced level", "Loading synced level", "Synchronisiertes Level wird geladen");
+                case LobbyRoomPhase.InGame: return L.T("In game (reconnect/mid-game join supported)", "In game (reconnect/mid-game join supported)", "Im Spiel (Reconnect und Beitritt während der Partie möglich)");
+                default: return L.T("Ready", "Ready", "Bereit");
             }
         }
 

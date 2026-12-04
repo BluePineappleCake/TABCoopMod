@@ -316,7 +316,7 @@ namespace TABCoopMod.Sync
                 return;
             _lastManualResyncAdvisoryTicks = now;
             ModLogger.Warn($"[CoopSessionManager] L2 advisory surfaced ({reasonTag}): suggesting manual F9 sync during combat lull.");
-            GameBridge.ShowTopBanner(L.T("检测到局部状态偏差（后台修补中），建议在战斗间隙按 F9 手动同步", "Partial state drift detected (patching in background); press F9 between fights to resync manually", "Lokale Abweichung erkannt (wird im Hintergrund behoben). Drücke zwischen Kämpfen F9, um manuell zu synchronisieren."), Color.Gold, 4000);
+            GameBridge.ShowTopBanner(L.T("Partial state drift detected (patching in background); press F9 between fights to resync manually", "Partial state drift detected (patching in background); press F9 between fights to resync manually", "Lokale Abweichung erkannt (wird im Hintergrund behoben). Drücke zwischen Kämpfen F9, um manuell zu synchronisieren."), Color.Gold, 4000);
         }
 
         private sealed class PeerDesyncStreakState
@@ -1858,8 +1858,8 @@ namespace TABCoopMod.Sync
                 if (DXGame.Current != null)
                     DXGame.Current.Paused = nextPaused;
                 GameBridge.ShowTopBanner(
-                    nextPaused ? L.T("已暂停游戏，等待断线玩家通过 Steam 加入重连", "Game paused, waiting for the disconnected player to rejoin via Steam", "Spiel pausiert. Warte darauf, dass der getrennte Spieler über Steam wieder beitritt.")
-                        : L.T("已恢复游戏", "Game resumed", "Spiel fortgesetzt"),
+                    nextPaused ? L.T("Game paused, waiting for the disconnected player to rejoin via Steam", "Game paused, waiting for the disconnected player to rejoin via Steam", "Spiel pausiert. Warte darauf, dass der getrennte Spieler über Steam wieder beitritt.")
+                        : L.T("Game resumed", "Game resumed", "Spiel fortgesetzt"),
                     nextPaused ? Color.Gold : Color.SpringGreen,
                     3000);
                 return;
@@ -2314,7 +2314,7 @@ namespace TABCoopMod.Sync
                         RemoveDisconnectedReservationForPeer(peer);
                         EnsureDisconnectAlertUpdated(broadcastToClients: true);
                         BroadcastLobbyRoster();
-                        GameBridge.ShowTopBanner(L.T($"P{peer.EffectiveFactionSlot} ({peer.PlayerName}) 正在重连加入，正在同步战局...", $"P{peer.EffectiveFactionSlot} ({peer.PlayerName}) is reconnecting, syncing the match...", $"P{peer.EffectiveFactionSlot} ({peer.PlayerName}) verbindet sich erneut. Spiel wird synchronisiert ..."), Color.Cyan, 4000);
+                        GameBridge.ShowTopBanner(L.T($"P{peer.EffectiveFactionSlot} ({peer.PlayerName}) is reconnecting, syncing the match...", $"P{peer.EffectiveFactionSlot} ({peer.PlayerName}) is reconnecting, syncing the match...", $"P{peer.EffectiveFactionSlot} ({peer.PlayerName}) verbindet sich erneut. Spiel wird synchronisiert ..."), Color.Cyan, 4000);
                         RequestSnapshotBroadcast();
                     }
                     else
@@ -2405,7 +2405,7 @@ namespace TABCoopMod.Sync
 
                         EnsureDisconnectAlertUpdated(broadcastToClients: true);
                         ModLogger.Warn($"[Disconnect] Mid-game peer {deadName} (TransportP{playerId}, FactionSlot P{deadSlot}) disconnected. Ownership preserved; slot P{deadSlot} reserved for Steam rejoin.");
-                        GameBridge.ShowTopBanner(L.T($"玩家 {deadName} (P{deadSlot}) 已断线（基地已保留）！可暂停等待 Steam 加入重连或保存退出", $"Player {deadName} (P{deadSlot}) disconnected (base kept)! Pause to wait for a Steam rejoin, or save and quit", $"Spieler {deadName} (P{deadSlot}) ist getrennt (Basis bleibt erhalten)! Pausiere, um auf den Steam-Reconnect zu warten, oder speichere und beende das Spiel."), Color.OrangeRed, 6000);
+                        GameBridge.ShowTopBanner(L.T($"Player {deadName} (P{deadSlot}) disconnected (base kept)! Pause to wait for a Steam rejoin, or save and quit", $"Player {deadName} (P{deadSlot}) disconnected (base kept)! Pause to wait for a Steam rejoin, or save and quit", $"Spieler {deadName} (P{deadSlot}) ist getrennt (Basis bleibt erhalten)! Pausiere, um auf den Steam-Reconnect zu warten, oder speichere und beende das Spiel."), Color.OrangeRed, 6000);
                     }
                     else
                     {
@@ -2439,7 +2439,7 @@ namespace TABCoopMod.Sync
                             DisconnectAlertSlot = deadSlot;
                             DisconnectAlertPlayerName = deadName;
                             DisconnectAlertDismissed = false;
-                            GameBridge.ShowTopBanner(L.T($"玩家 {deadName} (P{deadSlot}) 已断线（基地保留，等待房主处理）", $"Player {deadName} (P{deadSlot}) disconnected (base kept, waiting for host)", $"Spieler {deadName} (P{deadSlot}) ist getrennt (Basis bleibt erhalten). Warte auf den Host."), Color.OrangeRed, 5000);
+                            GameBridge.ShowTopBanner(L.T($"Player {deadName} (P{deadSlot}) disconnected (base kept, waiting for host)", $"Player {deadName} (P{deadSlot}) disconnected (base kept, waiting for host)", $"Spieler {deadName} (P{deadSlot}) ist getrennt (Basis bleibt erhalten). Warte auf den Host."), Color.OrangeRed, 5000);
                         }
                         else
                         {
@@ -2474,20 +2474,20 @@ namespace TABCoopMod.Sync
         private static void OnTransportVersionMismatch(string peerName, string localVer, string remoteVer)
         {
             string peerLabel = string.IsNullOrEmpty(peerName)
-                ? (Transport != null && Transport.IsHost ? L.T("客机", "client", "Client") : L.T("房主", "host", "Host"))
+                ? (Transport != null && Transport.IsHost ? L.T("client", "client", "Client") : L.T("host", "host", "Host"))
                 : peerName;
             HasVersionMismatch = true;
-            VersionMismatchSummary = L.T($"⚠ 版本不一致：本机 v{localVer} ≠ {peerLabel} (v{remoteVer})", $"⚠ Version mismatch: local v{localVer} ≠ {peerLabel} (v{remoteVer})", $"⚠ Versionskonflikt: lokal v{localVer} ≠ {peerLabel} (v{remoteVer})");
+            VersionMismatchSummary = L.T($"⚠ Version mismatch: local v{localVer} ≠ {peerLabel} (v{remoteVer})", $"⚠ Version mismatch: local v{localVer} ≠ {peerLabel} (v{remoteVer})", $"⚠ Versionskonflikt: lokal v{localVer} ≠ {peerLabel} (v{remoteVer})");
 
             string key = $"{peerLabel}|{localVer}|{remoteVer}";
             if (_versionMismatchAlertedKeys.Add(key))
             {
                 ModLogger.Warn($"[CoopSessionManager] {VersionMismatchSummary}");
                 _pendingVersionMismatchAlert =
-                    L.T($"检测到联机 Mod 版本不一致！\n\n本机版本：v{localVer}\n对端 ({peerLabel}) 版本：v{remoteVer}\n\n版本不一致会导致市长候选不同、重开天数异常、物理/尸潮不同步等问题。\n请所有联机玩家安装完全相同的 TABCoopMod 版本后再开始游戏！",
+                    L.T($"Co-op mod version mismatch detected!\n\nLocal version: v{localVer}\nPeer ({peerLabel}) version: v{remoteVer}\n\nMismatched versions cause different mayor choices, wrong restart days, physics/horde desyncs, etc.\nAll players must install exactly the same TABCoopMod version before starting!",
                         $"Co-op mod version mismatch detected!\n\nLocal version: v{localVer}\nPeer ({peerLabel}) version: v{remoteVer}\n\nMismatched versions cause different mayor choices, wrong restart days, physics/horde desyncs, etc.\nAll players must install exactly the same TABCoopMod version before starting!",
                         $"Unterschiedliche Mod-Versionen erkannt!\n\nLokale Version: v{localVer}\nVersion des Gegenübers ({peerLabel}): v{remoteVer}\n\nUnterschiedliche Versionen können zu abweichenden Bürgermeister-Kandidaten, falschen Neustart-Tagen sowie Synchronisierungsfehlern bei Physik und Horden führen.\nAlle Spieler müssen dieselbe TABCoopMod-Version installieren, bevor das Spiel beginnt!");
-                GameBridge.ShowTopBanner(L.T($"版本不一致：v{localVer} ≠ v{remoteVer}", $"Version Mismatch: v{localVer} != v{remoteVer}", $"Versionskonflikt: v{localVer} ≠ v{remoteVer}"), Color.OrangeRed, 5000);
+                GameBridge.ShowTopBanner(L.T($"Version Mismatch: v{localVer} != v{remoteVer}", $"Version Mismatch: v{localVer} != v{remoteVer}", $"Versionskonflikt: v{localVer} ≠ v{remoteVer}"), Color.OrangeRed, 5000);
             }
             LobbyStateChanged?.Invoke();
         }
@@ -2569,7 +2569,7 @@ namespace TABCoopMod.Sync
             if (!IsInSyncedLevel)
             {
                 RejectLateJoin(peer, JoinRejectCode.HostLoading,
-                    L.T("房主正在加载，暂不能加入", "Host is loading, cannot join right now", "Der Host lädt gerade. Beitritt momentan nicht möglich."));
+                    L.T("Host is loading, cannot join right now", "Host is loading, cannot join right now", "Der Host lädt gerade. Beitritt momentan nicht möglich."));
                 return false;
             }
 
@@ -2579,18 +2579,18 @@ namespace TABCoopMod.Sync
             if (LockstepClock.LoadingLevel || GameBridge.IsGameLoading())
             {
                 rejectCode = JoinRejectCode.HostLoading;
-                reason = L.T("房主正在加载，暂不能加入", "Host is loading, cannot join right now", "Der Host lädt gerade. Beitritt momentan nicht möglich.");
+                reason = L.T("Host is loading, cannot join right now", "Host is loading, cannot join right now", "Der Host lädt gerade. Beitritt momentan nicht möglich.");
             }
             else if (GameBridge.IsLevelEnded())
             {
                 rejectCode = JoinRejectCode.MatchEnded;
-                reason = L.T("本局已结束", "This match has ended", "Diese Partie ist beendet.");
+                reason = L.T("This match has ended", "This match has ended", "Diese Partie ist beendet.");
             }
             else if (_pendingHostSnapshotExport || _awaitingClientSnapshotAck
                 || _hostSnapshotReloadPending || _hostWaitingOwnReload || _lateJoinInProgress)
             {
                 rejectCode = JoinRejectCode.HostSyncing;
-                reason = L.T("房主正在同步，请稍后再试", "Host is syncing, please try again shortly", "Der Host synchronisiert gerade. Bitte versuche es gleich erneut.");
+                reason = L.T("Host is syncing, please try again shortly", "Host is syncing, please try again shortly", "Der Host synchronisiert gerade. Bitte versuche es gleich erneut.");
             }
             else
             {
@@ -2603,7 +2603,7 @@ namespace TABCoopMod.Sync
                 if (otherClientCount >= 2)
                 {
                     rejectCode = JoinRejectCode.RoomFull;
-                    reason = L.T("房间已满（最多 3 人）", "Room is full (max 3 players)", "Der Raum ist voll (max. 3 Spieler).");
+                    reason = L.T("Room is full (max 3 players)", "Room is full (max 3 players)", "Der Raum ist voll (max. 3 Spieler).");
                 }
                 else
                 {
@@ -2614,8 +2614,8 @@ namespace TABCoopMod.Sync
                             ? JoinRejectCode.NoFreeFactionSlot
                             : JoinRejectCode.NoFreeSlot;
                         reason = GameMode == CoopGameMode.MultiFaction
-                            ? L.T("当前独立基地对局无可用空闲阵营槽位", "No free faction slot in this Separate Bases match", "In dieser Partie mit getrennten Basen ist kein Fraktionsplatz frei.")
-                            : L.T("当前对局无可用空闲位置", "No free slot in this match", "In dieser Partie ist kein Platz frei.");
+                            ? L.T("No free faction slot in this Separate Bases match", "No free faction slot in this Separate Bases match", "In dieser Partie mit getrennten Basen ist kein Fraktionsplatz frei.")
+                            : L.T("No free slot in this match", "No free slot in this match", "In dieser Partie ist kein Platz frei.");
                     }
                 }
             }
@@ -2676,7 +2676,7 @@ namespace TABCoopMod.Sync
 
             if (GameBridge.IsLevelEnded())
             {
-                GameBridge.ShowTopBanner(L.T("本局已结束，无法手动同步", "Match has ended, manual sync unavailable", "Die Partie ist beendet. Manuelle Synchronisierung nicht verfügbar."), Color.Orange, 1600);
+                GameBridge.ShowTopBanner(L.T("Match has ended, manual sync unavailable", "Match has ended, manual sync unavailable", "Die Partie ist beendet. Manuelle Synchronisierung nicht verfügbar."), Color.Orange, 1600);
                 return false;
             }
 
@@ -2685,14 +2685,14 @@ namespace TABCoopMod.Sync
                 || _hostSnapshotReloadPending || _hostWaitingOwnReload
                 || _awaitingSnapshotLoad || _lateJoinInProgress)
             {
-                GameBridge.ShowTopBanner(L.T("同步已在进行中...", "Sync already in progress...", "Synchronisierung läuft bereits ..."), Color.Gold, 1600);
+                GameBridge.ShowTopBanner(L.T("Sync already in progress...", "Sync already in progress...", "Synchronisierung läuft bereits ..."), Color.Gold, 1600);
                 return false;
             }
 
             double now = DXHelper_Environment.Ticks;
             if (now - _lastManualResyncRequestTicks < ManualResyncCooldownMs && now >= _lastManualResyncRequestTicks)
             {
-                GameBridge.ShowTopBanner(L.T("手动同步冷却中，请稍候", "Manual sync on cooldown, please wait", "Manuelle Synchronisierung ist noch abgekühlt. Bitte warte kurz."), Color.Gold, 1400);
+                GameBridge.ShowTopBanner(L.T("Manual sync on cooldown, please wait", "Manual sync on cooldown, please wait", "Manuelle Synchronisierung ist noch abgekühlt. Bitte warte kurz."), Color.Gold, 1400);
                 return false;
             }
             _lastManualResyncRequestTicks = now;
@@ -2702,14 +2702,14 @@ namespace TABCoopMod.Sync
                 _lastAutoResyncTicks = now;
                 ResetTieredResyncState();
                 ModLogger.WarnImmediate("[CoopSessionManager] Manual resync requested by Host.");
-                GameBridge.ShowTopBanner(L.T("手动同步：正在导出并广播快照...", "Manual sync: exporting and broadcasting snapshot...", "Manueller Sync: Snapshot wird exportiert und gesendet ..."), Color.Cyan, 3000);
+                GameBridge.ShowTopBanner(L.T("Manual sync: exporting and broadcasting snapshot...", "Manual sync: exporting and broadcasting snapshot...", "Manueller Sync: Snapshot wird exportiert und gesendet ..."), Color.Cyan, 3000);
                 RequestSnapshotBroadcast();
                 return true;
             }
 
             ModLogger.Info("[CoopSessionManager] Manual resync requested by Client; asking Host.");
             Transport.SendToPeer(1, SendChannel.ReliableCommand, PacketType.ManualResyncRequest, _ => { });
-            GameBridge.ShowTopBanner(L.T("已请求房主手动同步...", "Requested manual sync from host...", "Manuelle Synchronisierung beim Host angefordert ..."), Color.Cyan, 2200);
+            GameBridge.ShowTopBanner(L.T("Requested manual sync from host...", "Requested manual sync from host...", "Manuelle Synchronisierung beim Host angefordert ..."), Color.Cyan, 2200);
             return true;
         }
 
@@ -3140,8 +3140,8 @@ namespace TABCoopMod.Sync
             int sec = (int)Math.Ceiling(remainingBytes / bytesPerSec);
             if (sec <= 0) return string.Empty;
             if (sec >= 60)
-                return L.T($"预计 ~{sec / 60}分{sec % 60:D2}秒", $"ETA ~{sec / 60}m{sec % 60:D2}s", $"Noch ca. {sec / 60} min {sec % 60:D2} s");
-            return L.T($"预计 ~{sec}秒", $"ETA ~{sec}s", $"Noch ca. {sec} s");
+                return L.T($"ETA ~{sec / 60}m{sec % 60:D2}s", $"ETA ~{sec / 60}m{sec % 60:D2}s", $"Noch ca. {sec / 60} min {sec % 60:D2} s");
+            return L.T($"ETA ~{sec}s", $"ETA ~{sec}s", $"Noch ca. {sec} s");
         }
 
         public static bool TryGetSnapshotProgressUiState(out SnapshotProgressUiState state)
@@ -3180,7 +3180,7 @@ namespace TABCoopMod.Sync
                     if (_clientSnapshotAckPeers.Contains(p.PlayerId))
                     {
                         sumProgress += 1.0;
-                        peerParts.Add(L.T($"P{slot} {shortName}: 已就绪 ✓", $"P{slot} {shortName}: ready ✓", $"P{slot} {shortName}: bereit ✓"));
+                        peerParts.Add(L.T($"P{slot} {shortName}: ready ✓", $"P{slot} {shortName}: ready ✓", $"P{slot} {shortName}: bereit ✓"));
                         continue;
                     }
 
@@ -3210,12 +3210,12 @@ namespace TABCoopMod.Sync
                         double frac = Math.Max(0.0, Math.Min(0.99, (double)sentBytes / totalBytes));
                         sumProgress += frac;
                         double rate = _hostPeerTxRateBps.TryGetValue(p.PlayerId, out double bps) ? bps : 0.0;
-                        peerParts.Add(L.T($"P{slot} {shortName}{bulkRouteTag}: 发送 {(int)(frac * 100.0)}% ({FormatTransferRate(rate)})", $"P{slot} {shortName}{bulkRouteTag}: sending {(int)(frac * 100.0)}% ({FormatTransferRate(rate)})", $"P{slot} {shortName}{bulkRouteTag}: wird gesendet {(int)(frac * 100.0)}% ({FormatTransferRate(rate)})"));
+                        peerParts.Add(L.T($"P{slot} {shortName}{bulkRouteTag}: sending {(int)(frac * 100.0)}% ({FormatTransferRate(rate)})", $"P{slot} {shortName}{bulkRouteTag}: sending {(int)(frac * 100.0)}% ({FormatTransferRate(rate)})", $"P{slot} {shortName}{bulkRouteTag}: wird gesendet {(int)(frac * 100.0)}% ({FormatTransferRate(rate)})"));
                     }
                     else
                     {
                         sumProgress += 0.96;
-                        peerParts.Add(L.T($"P{slot} {shortName}: 传输完毕，客机载入中...", $"P{slot} {shortName}: transfer done, client loading...", $"P{slot} {shortName}: Übertragung abgeschlossen, Client lädt ..."));
+                        peerParts.Add(L.T($"P{slot} {shortName}: transfer done, client loading...", $"P{slot} {shortName}: transfer done, client loading...", $"P{slot} {shortName}: Übertragung abgeschlossen, Client lädt ..."));
                     }
                 }
 
@@ -3223,8 +3223,8 @@ namespace TABCoopMod.Sync
                 state.Active = true;
                 state.Progress01 = (float)Math.Max(0.0, Math.Min(1.0, sumProgress / remoteCount));
                 state.Title = anySending
-                    ? L.T($"正在向队友传输同步快照 ({totalMb:F1} MB · {(int)(state.Progress01 * 100f)}%)", $"Sending sync snapshot to teammates ({totalMb:F1} MB · {(int)(state.Progress01 * 100f)}%)", $"Synchronisierungs-Snapshot wird an Teammitglieder gesendet ({totalMb:F1} MB · {(int)(state.Progress01 * 100f)} %)")
-                    : L.T($"快照传输完成 ({totalMb:F1} MB)，等待队友载入关卡...", $"Snapshot sent ({totalMb:F1} MB), waiting for teammates to load the level...", $"Snapshot gesendet ({totalMb:F1} MB). Warte, bis Teammitglieder das Level geladen haben ...");
+                    ? L.T($"Sending sync snapshot to teammates ({totalMb:F1} MB · {(int)(state.Progress01 * 100f)}%)", $"Sending sync snapshot to teammates ({totalMb:F1} MB · {(int)(state.Progress01 * 100f)}%)", $"Synchronisierungs-Snapshot wird an Teammitglieder gesendet ({totalMb:F1} MB · {(int)(state.Progress01 * 100f)} %)")
+                    : L.T($"Snapshot sent ({totalMb:F1} MB), waiting for teammates to load the level...", $"Snapshot sent ({totalMb:F1} MB), waiting for teammates to load the level...", $"Snapshot gesendet ({totalMb:F1} MB). Warte, bis Teammitglieder das Level geladen haben ...");
                 state.Detail = string.Join("   |   ", peerParts);
                 return true;
             }
@@ -3260,17 +3260,17 @@ namespace TABCoopMod.Sync
                         int totalBytes = _expectedSaveBytes;
                         float frac = (float)Math.Max(0.0, Math.Min(0.99, (double)_clientReceivedSnapshotBytes / totalBytes));
                         double totMb = totalBytes / (1024.0 * 1024.0);
-                        string chunkPart = L.T($"{_incomingChunks.Count}/{_expectedChunks} 块", $"{_incomingChunks.Count}/{_expectedChunks} chunks", $"{_incomingChunks.Count}/{_expectedChunks} Datenblöcke");
+                        string chunkPart = L.T($"{_incomingChunks.Count}/{_expectedChunks} chunks", $"{_incomingChunks.Count}/{_expectedChunks} chunks", $"{_incomingChunks.Count}/{_expectedChunks} Datenblöcke");
                         string eta = totalBytes > _clientReceivedSnapshotBytes
                             ? FormatShortEta(totalBytes - _clientReceivedSnapshotBytes, _clientSmoothedRxBps)
                             : string.Empty;
 
                         state.Active = true;
                         state.Progress01 = frac;
-                        state.Title = L.T($"正在接收关卡同步快照: {(int)(frac * 100f)}% ({rxMb:F1} / {totMb:F1} MB)", $"Receiving level sync snapshot: {(int)(frac * 100f)}% ({rxMb:F1} / {totMb:F1} MB)", $"Level-Snapshot wird empfangen: {(int)(frac * 100f)}% ({rxMb:F1} / {totMb:F1} MB)");
+                        state.Title = L.T($"Receiving level sync snapshot: {(int)(frac * 100f)}% ({rxMb:F1} / {totMb:F1} MB)", $"Receiving level sync snapshot: {(int)(frac * 100f)}% ({rxMb:F1} / {totMb:F1} MB)", $"Level-Snapshot wird empfangen: {(int)(frac * 100f)}% ({rxMb:F1} / {totMb:F1} MB)");
                         state.Detail = string.IsNullOrEmpty(eta)
-                            ? L.T($"分片: {chunkPart}   ·   速率: {FormatTransferRate(_clientSmoothedRxBps)}", $"Chunks: {chunkPart}   ·   Rate: {FormatTransferRate(_clientSmoothedRxBps)}", $"Datenblöcke: {chunkPart}   ·   Rate: {FormatTransferRate(_clientSmoothedRxBps)}")
-                            : L.T($"分片: {chunkPart}   ·   速率: {FormatTransferRate(_clientSmoothedRxBps)}   ·   {eta}", $"Chunks: {chunkPart}   ·   Rate: {FormatTransferRate(_clientSmoothedRxBps)}   ·   {eta}", $"Datenblöcke: {chunkPart}   ·   Rate: {FormatTransferRate(_clientSmoothedRxBps)}   ·   {eta}");
+                            ? L.T($"Chunks: {chunkPart}   ·   Rate: {FormatTransferRate(_clientSmoothedRxBps)}", $"Chunks: {chunkPart}   ·   Rate: {FormatTransferRate(_clientSmoothedRxBps)}", $"Datenblöcke: {chunkPart}   ·   Rate: {FormatTransferRate(_clientSmoothedRxBps)}")
+                            : L.T($"Chunks: {chunkPart}   ·   Rate: {FormatTransferRate(_clientSmoothedRxBps)}   ·   {eta}", $"Chunks: {chunkPart}   ·   Rate: {FormatTransferRate(_clientSmoothedRxBps)}   ·   {eta}", $"Datenblöcke: {chunkPart}   ·   Rate: {FormatTransferRate(_clientSmoothedRxBps)}   ·   {eta}");
                         return true;
                     }
                     else
@@ -3284,8 +3284,8 @@ namespace TABCoopMod.Sync
                         float estFrac = (float)Math.Max(0.05, Math.Min(0.85, (double)_incomingChunks.Count / minTotalChunks));
                         state.Active = true;
                         state.Progress01 = estFrac;
-                        state.Title = L.T($"正在接收关卡同步快照 (已收 {rxMb:F1} MB，等待包头信息...)", $"Receiving level sync snapshot ({rxMb:F1} MB received, waiting for header...)", $"Level-Snapshot wird empfangen ({rxMb:F1} MB erhalten, warte auf Kopfzeile ...)");
-                        state.Detail = L.T($"分片: 已预收 {_incomingChunks.Count} 块   ·   速率: {FormatTransferRate(_clientSmoothedRxBps)}", $"Chunks: {_incomingChunks.Count} pre-received   ·   Rate: {FormatTransferRate(_clientSmoothedRxBps)}", $"Datenblöcke: {_incomingChunks.Count} vorab empfangen   ·   Rate: {FormatTransferRate(_clientSmoothedRxBps)}");
+                        state.Title = L.T($"Receiving level sync snapshot ({rxMb:F1} MB received, waiting for header...)", $"Receiving level sync snapshot ({rxMb:F1} MB received, waiting for header...)", $"Level-Snapshot wird empfangen ({rxMb:F1} MB erhalten, warte auf Kopfzeile ...)");
+                        state.Detail = L.T($"Chunks: {_incomingChunks.Count} pre-received   ·   Rate: {FormatTransferRate(_clientSmoothedRxBps)}", $"Chunks: {_incomingChunks.Count} pre-received   ·   Rate: {FormatTransferRate(_clientSmoothedRxBps)}", $"Datenblöcke: {_incomingChunks.Count} vorab empfangen   ·   Rate: {FormatTransferRate(_clientSmoothedRxBps)}");
                         return true;
                     }
                 }
@@ -3294,8 +3294,8 @@ namespace TABCoopMod.Sync
                 {
                     state.Active = true;
                     state.Progress01 = 1f;
-                    state.Title = L.T("快照接收完毕 (100%)，正在载入关卡...", "Snapshot received (100%), loading level...", "Snapshot empfangen (100 %). Level wird geladen ...");
-                    state.Detail = L.T("正在反序列化存档与初始化场景，请稍候...", "Deserializing save and initializing scene, please wait...", "Spielstand wird deserialisiert und Szene initialisiert. Bitte warten ...");
+                    state.Title = L.T("Snapshot received (100%), loading level...", "Snapshot received (100%), loading level...", "Snapshot empfangen (100 %). Level wird geladen ...");
+                    state.Detail = L.T("Deserializing save and initializing scene, please wait...", "Deserializing save and initializing scene, please wait...", "Spielstand wird deserialisiert und Szene initialisiert. Bitte warten ...");
                     return true;
                 }
 
@@ -3303,8 +3303,8 @@ namespace TABCoopMod.Sync
                 {
                     state.Active = true;
                     state.Progress01 = 1f;
-                    state.Title = L.T("本地关卡载入完成 (100%)", "Local level loaded (100%)", "Lokales Level geladen (100 %)");
-                    state.Detail = L.T("正在等待房主与其他队友完成同步屏障...", "Waiting for host and teammates to reach the sync barrier...", "Warte darauf, dass Host und Teammitglieder die Synchronisierungsschranke erreichen ...");
+                    state.Title = L.T("Local level loaded (100%)", "Local level loaded (100%)", "Lokales Level geladen (100 %)");
+                    state.Detail = L.T("Waiting for host and teammates to reach the sync barrier...", "Waiting for host and teammates to reach the sync barrier...", "Warte darauf, dass Host und Teammitglieder die Synchronisierungsschranke erreichen ...");
                     return true;
                 }
 
@@ -3353,7 +3353,7 @@ namespace TABCoopMod.Sync
                 EnsureDisconnectAlertUpdated(broadcastToClients: true);
                 byte joinedSlot = GetFactionSlotForTransportId(lateJoinPeerId);
                 ModLogger.Info($"[LateJoin] P{joinedSlot} (Transport P{lateJoinPeerId}) completed snapshot load; paused={startPaused}.");
-                GameBridge.ShowTopBanner(L.T($"P{joinedSlot} 已重连回到战局", $"P{joinedSlot} reconnected to the match", $"P{joinedSlot} ist der Partie wieder beigetreten") + (startPaused ? L.T("（保持暂停中）", " (still paused)", " (bleibt pausiert)") : ""), Color.SpringGreen, 3000);
+                GameBridge.ShowTopBanner(L.T($"P{joinedSlot} reconnected to the match", $"P{joinedSlot} reconnected to the match", $"P{joinedSlot} ist der Partie wieder beigetreten") + (startPaused ? L.T(" (still paused)", " (still paused)", " (bleibt pausiert)") : ""), Color.SpringGreen, 3000);
             }
 
             int startTick = DXGame.Current?.IAIterationInt ?? 0;
@@ -4096,15 +4096,15 @@ namespace TABCoopMod.Sync
                 string peerLabel = FormatCompactPeerLabel(slowPid);
                 int backpressureLagThreshold = DeterministicSandboxPatches.DiagAvgTickLogicMs > 30.0 ? 4 : 4;
                 if (sampleAgeMs >= 1200.0)
-                    text = L.T($"等待 {peerLabel} 响应（{sampleAgeMs / 1000.0:F1}s 无上报）", $"Waiting for {peerLabel} to respond ({sampleAgeMs / 1000.0:F1}s without report)", $"Warte auf Antwort von {peerLabel} (seit {sampleAgeMs / 1000.0:F1} s keine Meldung)");
+                    text = L.T($"Waiting for {peerLabel} to respond ({sampleAgeMs / 1000.0:F1}s without report)", $"Waiting for {peerLabel} to respond ({sampleAgeMs / 1000.0:F1}s without report)", $"Warte auf Antwort von {peerLabel} (seit {sampleAgeMs / 1000.0:F1} s keine Meldung)");
                 else if (netLagTicks >= backpressureLagThreshold)
-                    text = L.T($"等待 {peerLabel} 算力（净落后 {netLagTicks}t / 总 {rawLagTicks}t）", $"Waiting for {peerLabel} CPU (net lag {netLagTicks}t / total {rawLagTicks}t)", $"Warte auf CPU von {peerLabel} (Netzwerkrückstand {netLagTicks} Ticks / insgesamt {rawLagTicks} Ticks)");
+                    text = L.T($"Waiting for {peerLabel} CPU (net lag {netLagTicks}t / total {rawLagTicks}t)", $"Waiting for {peerLabel} CPU (net lag {netLagTicks}t / total {rawLagTicks}t)", $"Warte auf CPU von {peerLabel} (Netzwerkrückstand {netLagTicks} Ticks / insgesamt {rawLagTicks} Ticks)");
                 else
-                    text = L.T("本机处理中...", "Processing locally...", "Lokale Verarbeitung läuft ...");
+                    text = L.T("Processing locally...", "Processing locally...", "Lokale Verarbeitung läuft ...");
             }
             else
             {
-                text = L.T("等待客机响应...", "Waiting for clients to respond...", "Warte auf Antwort der Clients ...");
+                text = L.T("Waiting for clients to respond...", "Waiting for clients to respond...", "Warte auf Antwort der Clients ...");
             }
 
             bool changed = !HostWaitStatusActive
@@ -4233,7 +4233,7 @@ namespace TABCoopMod.Sync
                     }
 
                     CoopTechManager.RefreshSceneStateAfterLoad();
-                    SetHostRoomPhase(LobbyRoomPhase.HostLoadingLevel, L.T("正在同步关卡...", "Syncing level...", "Level wird synchronisiert ..."));
+                    SetHostRoomPhase(LobbyRoomPhase.HostLoadingLevel, L.T("Syncing level...", "Syncing level...", "Level wird synchronisiert ..."));
                     RequestSnapshotBroadcast();
                 }
                 return;
@@ -4365,8 +4365,8 @@ namespace TABCoopMod.Sync
         private static bool IsClientReconnectBenignRejectReason(string reason)
         {
             return !string.IsNullOrEmpty(reason)
-                && (reason.Contains("正在同步")
-                    || reason.Contains("正在加载")
+                && (reason.Contains("Host is syncing")
+                    || reason.Contains("Host is loading")
                     || reason.IndexOf("Host is syncing", StringComparison.OrdinalIgnoreCase) >= 0
                     || reason.IndexOf("Host is loading", StringComparison.OrdinalIgnoreCase) >= 0);
         }
@@ -4400,7 +4400,7 @@ namespace TABCoopMod.Sync
                 if (_clientReconnectActive && rxAgeMs < 3000.0)
                 {
                     ModLogger.Info($"[ClientReconnect] Link recovered after {_clientReconnectAttempts} attempt(s), {(now - _clientReconnectStartTicks) / 1000.0:F1}s (selfLost={selfLost}).");
-                    GameBridge.ShowTopBanner("与房主的连接已恢复", Color.SpringGreen, 3000);
+                    GameBridge.ShowTopBanner("Connection to host restored", Color.SpringGreen, 3000);
                     ResetClientReconnectState();
                 }
                 return;
@@ -4423,7 +4423,7 @@ namespace TABCoopMod.Sync
             _clientReconnectNextTicks = now + intervalMs;
             ModLogger.Info($"[ClientReconnect] Attempt #{_clientReconnectAttempts} sent={sent} ({note}); next in {intervalMs / 1000.0:F0}s.");
             if (_clientReconnectAttempts == 1 || _clientReconnectAttempts % 3 == 0)
-                GameBridge.ShowTopBanner($"与房主连接中断，正在自动重连（第 {_clientReconnectAttempts} 次）...", Color.Orange, 3500);
+                GameBridge.ShowTopBanner($"Connection to host lost; reconnecting automatically (attempt {_clientReconnectAttempts})...", Color.Orange, 3500);
         }
 
         private static bool FlushPendingJoinRejectNotice()
@@ -4438,7 +4438,7 @@ namespace TABCoopMod.Sync
                 UI.CoopLobbyWindow.NotifyEntryError(rejectReason);
                 if (!TestHarnessConfig.Enabled && !TestHarnessConfig.ControlEnabled && !GameBridge.IsGameLoading())
                 {
-                    try { GameBridge.ShowAlertMessageBox(L.T("加入房间被拒绝", "Join request rejected", "Beitritt zum Raum abgelehnt"), rejectReason); } catch { }
+                    try { GameBridge.ShowAlertMessageBox(L.T("Join request rejected", "Join request rejected", "Beitritt zum Raum abgelehnt"), rejectReason); } catch { }
                 }
             }
             else
@@ -4496,7 +4496,7 @@ namespace TABCoopMod.Sync
                 _pendingVersionMismatchAlert = null;
                 try
                 {
-                    GameBridge.ShowAlertMessageBox(L.T("TABCoopMod 版本不一致警告", "TABCoopMod version mismatch warning", "Warnung: unterschiedliche TABCoopMod-Versionen"), alertMsg);
+                    GameBridge.ShowAlertMessageBox(L.T("TABCoopMod version mismatch warning", "TABCoopMod version mismatch warning", "Warnung: unterschiedliche TABCoopMod-Versionen"), alertMsg);
                 }
                 catch (Exception ex)
                 {
@@ -4513,7 +4513,7 @@ namespace TABCoopMod.Sync
                 _pendingSteamLobbyErrorAlert = null;
                 try
                 {
-                    GameBridge.ShowAlertMessageBox(L.T("Steam 大厅创建/加入失败", "Steam lobby create/join failed", "Steam-Lobby konnte nicht erstellt werden oder Beitritt fehlgeschlagen"), lobbyErrMsg);
+                    GameBridge.ShowAlertMessageBox(L.T("Steam lobby create/join failed", "Steam lobby create/join failed", "Steam-Lobby konnte nicht erstellt werden oder Beitritt fehlgeschlagen"), lobbyErrMsg);
                 }
                 catch (Exception ex)
                 {
@@ -5230,7 +5230,7 @@ namespace TABCoopMod.Sync
 
         private static string FormatCompactPeerLabel(byte transportPid)
         {
-            if (transportPid == 1) return L.T("房主P1", "Host P1", "Host P1");
+            if (transportPid == 1) return L.T("Host P1", "Host P1", "Host P1");
             byte slot = GetFactionSlotForTransportId(transportPid);
             string name = null;
             var peers = GetEffectivePeers();
@@ -5335,8 +5335,8 @@ namespace TABCoopMod.Sync
             if (!IsSessionActive || !IsInSyncedLevel || Transport == null)
             {
                 if (mspt < tickBudgetMs * 0.72 && (avgFrameMs / localMaxTicksPerFrame) > tickBudgetMs * 1.08)
-                    return L.T("帧率限速", "FPS cap", "FPS-Limit");
-                return L.T("本机算力", "Local CPU", "Lokale CPU-Leistung");
+                    return L.T("FPS cap", "FPS cap", "FPS-Limit");
+                return L.T("Local CPU", "Local CPU", "Lokale CPU-Leistung");
             }
 
             if (Transport.IsHost)
@@ -5345,31 +5345,31 @@ namespace TABCoopMod.Sync
                 if (bKind == BottleneckKind_None)
                     return string.Empty;
                 if (bKind == BottleneckKind_Network)
-                    return bPid > 1 ? L.T($"网络:{FormatCompactPeerLabel(bPid)}", $"Network:{FormatCompactPeerLabel(bPid)}", $"Netzwerk: {FormatCompactPeerLabel(bPid)}") : L.T("网络抖动", "Network jitter", "Netzwerk-Jitter");
+                    return bPid > 1 ? L.T($"Network:{FormatCompactPeerLabel(bPid)}", $"Network:{FormatCompactPeerLabel(bPid)}", $"Netzwerk: {FormatCompactPeerLabel(bPid)}") : L.T("Network jitter", "Network jitter", "Netzwerk-Jitter");
                 if (bPid == 1)
-                    return bKind == BottleneckKind_FrameRate ? L.T("本机帧率限速", "Local FPS cap", "Lokales FPS-Limit") : L.T("本机算力", "Local CPU", "Lokale CPU-Leistung");
+                    return bKind == BottleneckKind_FrameRate ? L.T("Local FPS cap", "Local FPS cap", "Lokales FPS-Limit") : L.T("Local CPU", "Local CPU", "Lokale CPU-Leistung");
                 string pLabel = FormatCompactPeerLabel(bPid);
-                return bKind == BottleneckKind_FrameRate ? L.T($"受限:{pLabel}帧率", $"Limited: {pLabel} FPS", $"Begrenzt: FPS von {pLabel}") : L.T($"受限:{pLabel}", $"Limited: {pLabel}", $"Begrenzt: {pLabel}");
+                return bKind == BottleneckKind_FrameRate ? L.T($"Limited: {pLabel} FPS", $"Limited: {pLabel} FPS", $"Begrenzt: FPS von {pLabel}") : L.T($"Limited: {pLabel}", $"Limited: {pLabel}", $"Begrenzt: {pLabel}");
             }
 
             // Client side: check local overload first, then Host-reported room bottleneck, then network.
             if (mspt >= tickBudgetMs * 0.85)
-                return L.T("本机算力", "Local CPU", "Lokale CPU-Leistung");
+                return L.T("Local CPU", "Local CPU", "Lokale CPU-Leistung");
 
             if (_syncedRoomBottleneckKind != BottleneckKind_None)
             {
                 byte bPid = _syncedRoomBottleneckPid;
                 byte bKind = _syncedRoomBottleneckKind;
                 if (bKind == BottleneckKind_Network)
-                    return bPid == Transport.LocalPlayerId ? L.T("本机网络抖动", "Local network jitter", "Lokaler Netzwerk-Jitter") : L.T("网络抖动", "Network jitter", "Netzwerk-Jitter");
+                    return bPid == Transport.LocalPlayerId ? L.T("Local network jitter", "Local network jitter", "Lokaler Netzwerk-Jitter") : L.T("Network jitter", "Network jitter", "Netzwerk-Jitter");
                 if (bPid == Transport.LocalPlayerId)
-                    return bKind == BottleneckKind_FrameRate ? L.T("本机帧率限速", "Local FPS cap", "Lokales FPS-Limit") : L.T("本机算力", "Local CPU", "Lokale CPU-Leistung");
+                    return bKind == BottleneckKind_FrameRate ? L.T("Local FPS cap", "Local FPS cap", "Lokales FPS-Limit") : L.T("Local CPU", "Local CPU", "Lokale CPU-Leistung");
                 if (bPid == 1)
-                    return bKind == BottleneckKind_FrameRate ? L.T("受限:房主帧率", "Limited: host FPS", "Begrenzt: FPS des Hosts") : L.T("受限:房主算力", "Limited: host CPU", "Begrenzt: CPU-Leistung des Hosts");
+                    return bKind == BottleneckKind_FrameRate ? L.T("Limited: host FPS", "Limited: host FPS", "Begrenzt: FPS des Hosts") : L.T("Limited: host CPU", "Limited: host CPU", "Begrenzt: CPU-Leistung des Hosts");
                 if (bPid > 1)
                 {
                     string allyLabel = FormatCompactPeerLabel(bPid);
-                    return bKind == BottleneckKind_FrameRate ? L.T($"受限:{allyLabel}帧率", $"Limited: {allyLabel} FPS", $"Begrenzt: FPS von {allyLabel}") : L.T($"受限:{allyLabel}", $"Limited: {allyLabel}", $"Begrenzt: {allyLabel}");
+                    return bKind == BottleneckKind_FrameRate ? L.T($"Limited: {allyLabel} FPS", $"Limited: {allyLabel} FPS", $"Begrenzt: FPS von {allyLabel}") : L.T($"Limited: {allyLabel}", $"Limited: {allyLabel}", $"Begrenzt: {allyLabel}");
                 }
             }
 
@@ -5380,15 +5380,15 @@ namespace TABCoopMod.Sync
                     ? (Stopwatch.GetTimestamp() - gateBlockTs) * 1000.0 / Stopwatch.Frequency
                     : 99999.0;
                 if (sinceGateMs > 800.0)
-                    return L.T("本机帧率限速", "Local FPS cap", "Lokales FPS-Limit");
+                    return L.T("Local FPS cap", "Local FPS cap", "Lokales FPS-Limit");
             }
 
             double localRtt = GetLocalEffectiveRttToHostMs();
             double roomRtt = Math.Max(localRtt, CurrentSmoothedRttMs);
             if (roomRtt >= 110.0)
-                return L.T("网络抖动", "Network jitter", "Netzwerk-Jitter");
+                return L.T("Network jitter", "Network jitter", "Netzwerk-Jitter");
 
-            return L.T("受限:房主/队友", "Limited: host/ally", "Begrenzt: Host/Verbündeter");
+            return L.T("Limited: host/ally", "Limited: host/ally", "Begrenzt: Host/Verbündeter");
         }
 
         private static string ResolveHostSidePeerPath(byte peerId)
@@ -6220,7 +6220,7 @@ namespace TABCoopMod.Sync
                     DisconnectAlertPlayerName = dName ?? string.Empty;
                     DisconnectAlertDismissed = false;
                     if (active)
-                        GameBridge.ShowTopBanner(L.T($"玩家 {dName} (P{dSlot}) 已断线（基地保留），等待房主暂停重连或保存退出", $"Player {dName} (P{dSlot}) disconnected (base kept), waiting for host to pause for reconnect or save and quit", $"Spieler {dName} (P{dSlot}) ist getrennt (Basis bleibt erhalten). Warte darauf, dass der Host für den Reconnect pausiert oder speichert und beendet."), Color.OrangeRed, 5000);
+                        GameBridge.ShowTopBanner(L.T($"Player {dName} (P{dSlot}) disconnected (base kept), waiting for host to pause for reconnect or save and quit", $"Player {dName} (P{dSlot}) disconnected (base kept), waiting for host to pause for reconnect or save and quit", $"Spieler {dName} (P{dSlot}) ist getrennt (Basis bleibt erhalten). Warte darauf, dass der Host für den Reconnect pausiert oder speichert und beendet."), Color.OrangeRed, 5000);
                     else
                         UI.DisconnectNoticeOverlay.Reset();
                     break;
@@ -6272,7 +6272,7 @@ namespace TABCoopMod.Sync
                     string payload = r.BaseStream.Position < r.BaseStream.Length
                         ? r.ReadString()
                         : JoinRejectProtocol.Encode(JoinRejectCode.RoomFull,
-                            L.T("房间已满（最多 3 人）", "Room is full (max 3 players)", "Der Raum ist voll (max. 3 Spieler)."));
+                            L.T("Room is full (max 3 players)", "Room is full (max 3 players)", "Der Raum ist voll (max. 3 Spieler)."));
 
                     string reason;
                     if (JoinRejectProtocol.TryDecode(payload, out JoinRejectCode rejectCode, out reason))
@@ -6722,7 +6722,7 @@ namespace TABCoopMod.Sync
                     if (!Transport.IsHost || !IsInSyncedLevel) break;
                     if (GameBridge.IsLevelEnded())
                     {
-                        GameBridge.ShowTopBanner(L.T("本局已结束，无法手动同步", "Match has ended, manual sync unavailable", "Die Partie ist beendet. Manuelle Synchronisierung nicht verfügbar."), Color.Orange, 1600);
+                        GameBridge.ShowTopBanner(L.T("Match has ended, manual sync unavailable", "Match has ended, manual sync unavailable", "Die Partie ist beendet. Manuelle Synchronisierung nicht verfügbar."), Color.Orange, 1600);
                         break;
                     }
                     if (LockstepClock.LoadingLevel || GameBridge.IsGameLoading()
@@ -6730,21 +6730,21 @@ namespace TABCoopMod.Sync
                         || _hostSnapshotReloadPending || _hostWaitingOwnReload
                         || _awaitingSnapshotLoad || _lateJoinInProgress)
                     {
-                        GameBridge.ShowTopBanner(L.T("同步已在进行中...", "Sync already in progress...", "Synchronisierung läuft bereits ..."), Color.Gold, 1600);
+                        GameBridge.ShowTopBanner(L.T("Sync already in progress...", "Sync already in progress...", "Synchronisierung läuft bereits ..."), Color.Gold, 1600);
                         break;
                     }
 
                     double nowReq = DXHelper_Environment.Ticks;
                     if (nowReq - _lastManualResyncRequestTicks < ManualResyncCooldownMs && nowReq >= _lastManualResyncRequestTicks)
                     {
-                        GameBridge.ShowTopBanner(L.T("手动同步冷却中，请稍候", "Manual sync on cooldown, please wait", "Manuelle Synchronisierung ist noch abgekühlt. Bitte warte kurz."), Color.Gold, 1400);
+                        GameBridge.ShowTopBanner(L.T("Manual sync on cooldown, please wait", "Manual sync on cooldown, please wait", "Manuelle Synchronisierung ist noch abgekühlt. Bitte warte kurz."), Color.Gold, 1400);
                         break;
                     }
                     _lastManualResyncRequestTicks = nowReq;
                     _lastAutoResyncTicks = nowReq;
                     ResetTieredResyncState();
                     ModLogger.WarnImmediate($"[CoopSessionManager] Manual resync requested by Client P{senderId}.");
-                    GameBridge.ShowTopBanner(L.T($"P{senderId} 请求手动同步，正在导出快照...", $"P{senderId} requested manual sync, exporting snapshot...", $"P{senderId} hat einen manuellen Sync angefordert. Snapshot wird exportiert ..."), Color.Cyan, 3000);
+                    GameBridge.ShowTopBanner(L.T($"P{senderId} requested manual sync, exporting snapshot...", $"P{senderId} requested manual sync, exporting snapshot...", $"P{senderId} hat einen manuellen Sync angefordert. Snapshot wird exportiert ..."), Color.Cyan, 3000);
                     RequestSnapshotBroadcast();
                     break;
                 }

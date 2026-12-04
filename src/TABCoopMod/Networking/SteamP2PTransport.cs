@@ -633,9 +633,9 @@ namespace TABCoopMod.Networking
         {
             if (_disposed) return;
             if (!SteamAPI.IsSteamRunning())
-                throw new InvalidOperationException((L.Zh ? "未检测到运行中的 Steam 客户端，请从 Steam 启动游戏后重试。" : "No running Steam client detected; please launch the game from Steam and try again."));
+                throw new InvalidOperationException((L.Zh ? "No running Steam client detected; please launch the game from Steam and try again." : "No running Steam client detected; please launch the game from Steam and try again."));
             if (!SteamUser.BLoggedOn())
-                throw new InvalidOperationException((L.Zh ? "Steam 当前未在线登录（可能处于离线模式或与 Steam 服务器断开连接），无法创建 Steam 大厅。" : "Steam is not logged in online (offline mode or disconnected from Steam servers); cannot create a Steam lobby."));
+                throw new InvalidOperationException((L.Zh ? "Steam is not logged in online (offline mode or disconnected from Steam servers); cannot create a Steam lobby." : "Steam is not logged in online (offline mode or disconnected from Steam servers); cannot create a Steam lobby."));
 
             EnsureCallbacksRegistered();
             IsHost = true;
@@ -665,7 +665,7 @@ namespace TABCoopMod.Networking
             SteamNetworking.AllowP2PPacketRelay(true);
             SteamAPICall_t createCall = SteamMatchmaking.CreateLobby(ELobbyType.k_ELobbyTypeFriendsOnly, maxPlayers);
             if (createCall == SteamAPICall_t.Invalid)
-                throw new InvalidOperationException((L.Zh ? "SteamMatchmaking.CreateLobby 返回无效句柄，请确认 Steam 客户端已正常登录。" : "SteamMatchmaking.CreateLobby returned an invalid handle; make sure the Steam client is logged in."));
+                throw new InvalidOperationException((L.Zh ? "SteamMatchmaking.CreateLobby returned an invalid handle; make sure the Steam client is logged in." : "SteamMatchmaking.CreateLobby returned an invalid handle; make sure the Steam client is logged in."));
 
             _crLobbyCreated.Set(createCall);
             _lobbyCreateStartTs = Stopwatch.GetTimestamp();
@@ -756,38 +756,38 @@ namespace TABCoopMod.Networking
         {
             if (ioFailure)
             {
-                shortErr = (L.Zh ? "创建大厅失败 (Steam IPC/IO 通信异常)" : "Lobby creation failed (Steam IPC/IO error)");
-                detailErr = (L.Zh ? "与 Steam 客户端通信发生 I/O 异常（bIOFailure）。\n\n请确认 Steam 客户端正常运行且已在线登录，然后解散房间重试。" : "I/O error while talking to the Steam client (bIOFailure).\n\nMake sure Steam is running and logged in online, then disband the room and retry.");
+                shortErr = (L.Zh ? "Lobby creation failed (Steam IPC/IO error)" : "Lobby creation failed (Steam IPC/IO error)");
+                detailErr = (L.Zh ? "I/O error while talking to the Steam client (bIOFailure).\n\nMake sure Steam is running and logged in online, then disband the room and retry." : "I/O error while talking to the Steam client (bIOFailure).\n\nMake sure Steam is running and logged in online, then disband the room and retry.");
                 return;
             }
 
             switch (result)
             {
                 case EResult.k_EResultAccessDenied:
-                    shortErr = (L.Zh ? "创建大厅被 Steam 拒绝 (k_EResultAccessDenied)" : "Lobby creation denied by Steam (k_EResultAccessDenied)");
+                    shortErr = (L.Zh ? "Lobby creation denied by Steam (k_EResultAccessDenied)" : "Lobby creation denied by Steam (k_EResultAccessDenied)");
                     detailErr =
-                        (L.Zh ? "Steam 后端拒绝了创建大厅请求（错误码：k_EResultAccessDenied）。\n\n" : "The Steam backend denied the lobby creation request (error: k_EResultAccessDenied).\n\n") +
-                        (L.Zh ? "常见原因排查：\n" : "Common causes:\n") +
-                        (L.Zh ? "1. 当前登录的 Steam 账号未直接购买《亿万僵尸》（如通过家庭共享、借号或绕过方式启动）；\n" : "1. The logged-in Steam account does not own They Are Billions directly (Family Sharing, borrowed account, etc.);\n") +
-                        (L.Zh ? "2. 当前为 Steam 受限账号（商店消费未满 5 美元），被限制创建联机大厅；\n" : "2. The account is a limited Steam account (less than $5 spent) and cannot create lobbies;\n") +
-                        (L.Zh ? "3. 开启了 Steam 家庭监护未解锁，或账号授权/客户端状态异常。\n\n" : "3. Steam Family View is locked, or account/client authorization is in a bad state.\n\n") +
-                        (L.Zh ? "建议：使用已购买本游戏且非受限的 Steam 账号从 Steam 启动重试，或改由好友建房后发送邀请。" : "Suggestion: launch from Steam with an unrestricted account that owns the game, or let a friend host and invite you.");
+                        (L.Zh ? "The Steam backend denied the lobby creation request (error: k_EResultAccessDenied).\n\n" : "The Steam backend denied the lobby creation request (error: k_EResultAccessDenied).\n\n") +
+                        (L.Zh ? "Common causes:\n" : "Common causes:\n") +
+                        (L.Zh ? "1. The logged-in Steam account does not own They Are Billions directly (Family Sharing, borrowed account, etc.);\n" : "1. The logged-in Steam account does not own They Are Billions directly (Family Sharing, borrowed account, etc.);\n") +
+                        (L.Zh ? "2. The account is a limited Steam account (less than $5 spent) and cannot create lobbies;\n" : "2. The account is a limited Steam account (less than $5 spent) and cannot create lobbies;\n") +
+                        (L.Zh ? "3. Steam Family View is locked, or account/client authorization is in a bad state.\n\n" : "3. Steam Family View is locked, or account/client authorization is in a bad state.\n\n") +
+                        (L.Zh ? "Suggestion: launch from Steam with an unrestricted account that owns the game, or let a friend host and invite you." : "Suggestion: launch from Steam with an unrestricted account that owns the game, or let a friend host and invite you.");
                     break;
                 case EResult.k_EResultNoConnection:
-                    shortErr = (L.Zh ? "无法连接到 Steam 服务器 (k_EResultNoConnection)" : "Cannot connect to Steam servers (k_EResultNoConnection)");
-                    detailErr = (L.Zh ? "当前无法连接 Steam 匹配服务器，请检查网络连接、代理/加速器设置或确认 Steam 未处于离线模式。" : "Cannot reach Steam matchmaking servers; check your connection, proxy/VPN settings, or that Steam is not in offline mode.");
+                    shortErr = (L.Zh ? "Cannot connect to Steam servers (k_EResultNoConnection)" : "Cannot connect to Steam servers (k_EResultNoConnection)");
+                    detailErr = (L.Zh ? "Cannot reach Steam matchmaking servers; check your connection, proxy/VPN settings, or that Steam is not in offline mode." : "Cannot reach Steam matchmaking servers; check your connection, proxy/VPN settings, or that Steam is not in offline mode.");
                     break;
                 case EResult.k_EResultTimeout:
-                    shortErr = (L.Zh ? "创建 Steam 大厅超时 (k_EResultTimeout)" : "Steam lobby creation timed out (k_EResultTimeout)");
-                    detailErr = (L.Zh ? "Steam 匹配服务器响应超时，请检查网络状况后解散房间重试。" : "Steam matchmaking servers timed out; check your network, then disband the room and retry.");
+                    shortErr = (L.Zh ? "Steam lobby creation timed out (k_EResultTimeout)" : "Steam lobby creation timed out (k_EResultTimeout)");
+                    detailErr = (L.Zh ? "Steam matchmaking servers timed out; check your network, then disband the room and retry." : "Steam matchmaking servers timed out; check your network, then disband the room and retry.");
                     break;
                 case EResult.k_EResultLimitExceeded:
-                    shortErr = (L.Zh ? "创建大厅过于频繁 (k_EResultLimitExceeded)" : "Lobby creation rate-limited (k_EResultLimitExceeded)");
-                    detailErr = (L.Zh ? "创建大厅请求过于频繁或超出 Steam 限制，请稍等片刻后重试。" : "Too many lobby creation requests or Steam limit exceeded; wait a moment and retry.");
+                    shortErr = (L.Zh ? "Lobby creation rate-limited (k_EResultLimitExceeded)" : "Lobby creation rate-limited (k_EResultLimitExceeded)");
+                    detailErr = (L.Zh ? "Too many lobby creation requests or Steam limit exceeded; wait a moment and retry." : "Too many lobby creation requests or Steam limit exceeded; wait a moment and retry.");
                     break;
                 default:
-                    shortErr = (L.Zh ? $"创建 Steam 大厅失败 ({result})" : $"Steam lobby creation failed ({result})");
-                    detailErr = (L.Zh ? $"Steam 返回错误：{result}（错误码 {(int)result}）。\n\n请检查 Steam 在线状态与网络后解散房间重试，详情见游戏目录下的 TABCoopMod.log。" : $"Steam returned an error: {result} (code {(int)result}).\n\nCheck Steam online status and network, then disband and retry. See TABCoopMod.log in the game folder for details.");
+                    shortErr = (L.Zh ? $"Steam lobby creation failed ({result})" : $"Steam lobby creation failed ({result})");
+                    detailErr = (L.Zh ? $"Steam returned an error: {result} (code {(int)result}).\n\nCheck Steam online status and network, then disband and retry. See TABCoopMod.log in the game folder for details." : $"Steam returned an error: {result} (code {(int)result}).\n\nCheck Steam online status and network, then disband and retry. See TABCoopMod.log in the game folder for details.");
                     break;
             }
         }
@@ -811,8 +811,8 @@ namespace TABCoopMod.Networking
             if (param.m_EChatRoomEnterResponse != (uint)EChatRoomEnterResponse.k_EChatRoomEnterResponseSuccess)
             {
                 var enterResp = (EChatRoomEnterResponse)param.m_EChatRoomEnterResponse;
-                string shortErr = (L.Zh ? $"加入 Steam 大厅失败 ({enterResp})" : $"Failed to join Steam lobby ({enterResp})");
-                string detailErr = (L.Zh ? $"无法加入目标 Steam 大厅（错误码：{enterResp}）。\n\n可能原因：房主已关闭房间、大厅已满或网络连接异常。" : $"Could not join the Steam lobby (error: {enterResp}).\n\nPossible causes: the host closed the room, the lobby is full, or a network problem.");
+                string shortErr = (L.Zh ? $"Failed to join Steam lobby ({enterResp})" : $"Failed to join Steam lobby ({enterResp})");
+                string detailErr = (L.Zh ? $"Could not join the Steam lobby (error: {enterResp}).\n\nPossible causes: the host closed the room, the lobby is full, or a network problem." : $"Could not join the Steam lobby (error: {enterResp}).\n\nPossible causes: the host closed the room, the lobby is full, or a network problem.");
                 LobbyError = shortErr;
                 LobbyErrorDetail = detailErr;
                 ModLogger.Error($"[SteamP2PTransport] JoinLobby failed for {param.m_ulSteamIDLobby}: {enterResp}");
@@ -1253,10 +1253,10 @@ namespace TABCoopMod.Networking
                     if (elapsedMs >= 15000.0)
                     {
                         _lobbyCreateTimedOut = true;
-                        LobbyError = (L.Zh ? "创建 Steam 大厅超时 (15s 无响应)" : "Steam lobby creation timed out (no response in 15s)");
+                        LobbyError = (L.Zh ? "Steam lobby creation timed out (no response in 15s)" : "Steam lobby creation timed out (no response in 15s)");
                         LobbyErrorDetail =
-                            (L.Zh ? "超过 15 秒未收到 Steam 大厅创建回执。\n\n" : "No Steam lobby creation callback received within 15 seconds.\n\n") +
-                            (L.Zh ? "请检查 Steam 客户端是否在线、网络或加速器是否拦截了 Steam 联机服务，或尝试解散房间后重试。" : "Check that Steam is online and that your network/VPN is not blocking Steam multiplayer, or disband the room and retry.");
+                            (L.Zh ? "No Steam lobby creation callback received within 15 seconds.\n\n" : "No Steam lobby creation callback received within 15 seconds.\n\n") +
+                            (L.Zh ? "Check that Steam is online and that your network/VPN is not blocking Steam multiplayer, or disband the room and retry." : "Check that Steam is online and that your network/VPN is not blocking Steam multiplayer, or disband the room and retry.");
                         ModLogger.Error("[SteamP2PTransport] CreateLobby timed out after 15s without callback.");
                         OnLobbyError?.Invoke(LobbyError, LobbyErrorDetail);
                     }
@@ -1526,7 +1526,7 @@ namespace TABCoopMod.Networking
                     ? reader.ReadString()
                     : (_currentLobbyId.IsValid() ? SteamMatchmaking.GetLobbyData(_currentLobbyId, "tab_coop_ver") : string.Empty);
                 if (string.IsNullOrEmpty(hostVer))
-                    hostVer = (L.Zh ? "<=0.1.1 (未知旧版本)" : "<=0.1.1 (unknown old version)");
+                    hostVer = (L.Zh ? "<=0.1.1 (unknown old version)" : "<=0.1.1 (unknown old version)");
                 if (reader.BaseStream.Position < reader.BaseStream.Length)
                 {
                     byte slotCount = reader.ReadByte();
