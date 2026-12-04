@@ -20,9 +20,9 @@ namespace TABCoopMod.UI
         private static DXObject _attachedParent;
         private static DXTextObject _panelBg;
         private static DXTextObject _lblMessage;
-        private static DXTextObject _btnPause;
-        private static DXTextObject _btnSaveExit;
-        private static DXTextObject _btnHide;
+        private static DXButton _btnPause;
+        private static DXButton _btnSaveExit;
+        private static DXButton _btnHide;
         private static float _lastUnit = -1f;
         private static double _lastRefreshTicks = -1000.0;
         private static bool _lastBuiltHost;
@@ -60,7 +60,7 @@ namespace TABCoopMod.UI
             }
 
             bool isHost = CoopSessionManager.Transport != null && CoopSessionManager.Transport.IsHost;
-            float u = DXScene.Unit > 0f ? DXScene.Unit : 1f;
+            float u = CoopHudSettings.GetEffectiveUnit();
             bool needRebuild = _panelBg == null
                 || !ReferenceEquals(_attachedParent, grid)
                 || Math.Abs(_lastUnit - u) > 0.02f
@@ -116,47 +116,35 @@ namespace TABCoopMod.UI
                     float by = y + 48f * u;
                     float bh = 28f * u;
 
-                    _btnPause = MakeClickableBox(
-                        x + 10f * u, by, 152f * u, bh,
-                        9f * u,
-                        Color.FromArgb(235, 32, 72, 112), Color.DeepSkyBlue, Color.White,
-                        (L.Zh ? "⏸ 暂停等待重连" : "⏸ Pause & wait for reconnect"), ZBase + 2,
+                    _btnPause = NativeHudButton.Create(
+                        grid, new RectangleF(x + 10f * u, by, 152f * u, bh),
+                        L.Zh ? "⏸ 暂停等待重连" : "⏸ Pause & wait for reconnect", ZBase + 2,
                         () => CoopSessionManager.TogglePauseForDisconnectWait());
-                    grid.AddObject(_btnPause);
 
-                    _btnSaveExit = MakeClickableBox(
-                        x + 170f * u, by, 138f * u, bh,
-                        9f * u,
-                        Color.FromArgb(235, 112, 42, 32), Color.Coral, Color.White,
-                        (L.Zh ? "保存并退出" : "Save & Quit"), ZBase + 2,
+                    _btnSaveExit = NativeHudButton.Create(
+                        grid, new RectangleF(x + 170f * u, by, 138f * u, bh),
+                        L.Zh ? "保存并退出" : "Save & Quit", ZBase + 2,
                         () => CoopSessionManager.HostSaveAndExitFromAlert());
-                    grid.AddObject(_btnSaveExit);
 
-                    _btnHide = MakeClickableBox(
-                        x + 316f * u, by, 142f * u, bh,
-                        9f * u,
-                        Color.FromArgb(225, 42, 46, 54), Color.Gray, Color.LightGray,
-                        (L.Zh ? "隐藏提示 (保留位置)" : "Hide notice (keep slot)"), ZBase + 2,
+                    _btnHide = NativeHudButton.Create(
+                        grid, new RectangleF(x + 316f * u, by, 142f * u, bh),
+                        L.Zh ? "隐藏提示 (保留位置)" : "Hide notice (keep slot)", ZBase + 2,
                         () =>
                         {
                             CoopSessionManager.DismissDisconnectAlert();
                             Destroy();
                         });
-                    grid.AddObject(_btnHide);
                 }
                 else
                 {
-                    _btnHide = MakeClickableBox(
-                        x + w - 134f * u, y + 44f * u, 124f * u, 24f * u,
-                        8.5f * u,
-                        Color.FromArgb(225, 42, 46, 54), Color.Gray, Color.LightGray,
-                        (L.Zh ? "隐藏提示" : "Hide notice"), ZBase + 2,
+                    _btnHide = NativeHudButton.Create(
+                        grid, new RectangleF(x + w - 134f * u, y + 44f * u, 124f * u, 24f * u),
+                        L.Zh ? "隐藏提示" : "Hide notice", ZBase + 2,
                         () =>
                         {
                             CoopSessionManager.DismissDisconnectAlert();
                             Destroy();
                         });
-                    grid.AddObject(_btnHide);
                 }
             }
             catch (Exception ex)
@@ -191,9 +179,7 @@ namespace TABCoopMod.UI
                     {
                         bool paused = LockstepClock.PausedBySession || (DXGame.Current != null && DXGame.Current.Paused);
                         string pauseLabel = paused ? (L.Zh ? "▶ 继续游戏" : "▶ Continue") : (L.Zh ? "⏸ 暂停等待重连" : "⏸ Pause & wait for reconnect");
-                        Color border = paused ? Color.SpringGreen : Color.DeepSkyBlue;
-                        Color bg = paused ? Color.FromArgb(235, 32, 92, 62) : Color.FromArgb(235, 32, 72, 112);
-                        UpdateButtonVisual(_btnPause, pauseLabel, Color.White, bg, border);
+                        UpdateButtonVisual(_btnPause, pauseLabel, paused);
                     }
                 }
                 else
@@ -220,24 +206,10 @@ namespace TABCoopMod.UI
             }
         }
 
-        private static void UpdateButtonVisual(DXTextObject btn, string text, Color fg, Color bg, Color border)
+        private static void UpdateButtonVisual(DXButton btn, string text, bool paused)
         {
-            string desired = text ?? string.Empty;
-            bool textChanged = !string.Equals(btn.Text, desired, StringComparison.Ordinal);
-            bool colorChanged = btn.TextRenderer.ColorText != fg
-                || btn.TextRenderer.ColorBackground != bg
-                || btn.TextRenderer.ColorAreaBorder != border;
-            if (!textChanged && !colorChanged) return;
-
-            btn.TextRenderer.ColorText = fg;
-            btn.TextRenderer.ColorBackground = bg;
-            btn.TextRenderer.ColorAreaBorder = border;
-            if (!textChanged)
-            {
-                if (btn.Image != null) { try { btn.Image.Dispose(); } catch { } btn.Image = null; }
-                btn.Text = desired == " " ? "  " : desired + " ";
-            }
-            btn.Text = desired;
+            NativeHudButton.SetText(btn, text);
+            NativeHudButton.SetHue(btn, paused ? -30 : 0);
         }
 
         private static DXTextObject MakeBox(
@@ -266,20 +238,6 @@ namespace TABCoopMod.UI
             return t;
         }
 
-        private static DXTextObject MakeClickableBox(
-            float x, float y, float w, float h, float fontSize,
-            Color bg, Color border, Color fg, string text, int z, Action onClick)
-        {
-            var t = MakeBox(x, y, w, h, fontSize, FontStyle.Bold, fg, ContentAlignment.MiddleCenter, bg, border, 1.5f, z, clickable: true);
-            t.Text = text ?? string.Empty;
-            t.MouseLeftUp += _ =>
-            {
-                try { onClick?.Invoke(); }
-                catch (Exception ex) { ModLogger.Warn($"[DisconnectOverlay] Click failed: {ex.Message}"); }
-            };
-            return t;
-        }
-
         private static void Destroy()
         {
             LockstepClock.EnterVisualVfxContext();
@@ -303,6 +261,13 @@ namespace TABCoopMod.UI
             if (obj == null) return;
             try { obj.RemoveFromParent(); } catch { }
             obj = null;
+        }
+
+        private static void TryRemove(ref DXButton button)
+        {
+            if (button == null) return;
+            NativeHudButton.Remove(button);
+            button = null;
         }
     }
 }

@@ -483,6 +483,12 @@ namespace TABCoopMod.UI
     {
         private static readonly Dictionary<byte, DXObject> _boxes = new Dictionary<byte, DXObject>();
         private static readonly object _boxesSync = new object();
+        private static readonly DXTextObject[] _legendRows = new DXTextObject[3];
+        private static readonly bool[] _legendVisibleSlots = new bool[3];
+        private static readonly string[] _legendPlayerNames = new string[3];
+        private static DXTextObject _legendHeader;
+        private static DXObject _legendParent;
+        private static float _legendUnit = -1f;
 
         public static MethodBase TargetMethod()
         {
@@ -493,7 +499,17 @@ namespace TABCoopMod.UI
         [HarmonyPostfix]
         public static void Postfix(DXObject __instance)
         {
-            if (__instance == null || !CoopSessionManager.IsSessionActive || !CoopSessionManager.IsInSyncedLevel) return;
+            if (__instance == null) return;
+            if (!CoopSessionManager.IsSessionActive || !CoopSessionManager.IsInSyncedLevel)
+            {
+                lock (_boxesSync)
+                {
+                    LockstepClock.EnterVisualVfxContext();
+                    try { DestroyMinimapLegend(); }
+                    finally { LockstepClock.ExitVisualVfxContext(); }
+                }
+                return;
+            }
             if (DXLevel.Current == null) return;
 
             RectangleF playable = DXLevel.Current.PlayableArea;
@@ -502,6 +518,8 @@ namespace TABCoopMod.UI
 
             lock (_boxesSync)
             {
+                UpdateMinimapLegend(__instance, inner);
+
                 foreach (var kv in _boxes)
                 {
                     if (kv.Value != null && !CoopSessionManager.AllyStates.ContainsKey(kv.Key))
@@ -539,6 +557,103 @@ namespace TABCoopMod.UI
                     box.Visible = true;
                 }
             }
+        }
+
+        private static void UpdateMinimapLegend(DXObject minimap, RectangleF inner)
+        {
+            float u = CoopHudSettings.GetEffectiveUnit();
+            if (!ReferenceEquals(_legendParent, minimap) || Math.Abs(_legendUnit - u) > 0.02f)
+            {
+                LockstepClock.EnterVisualVfxContext();
+                try
+                {
+                    DestroyMinimapLegend();
+                    _legendParent = minimap;
+                    _legendUnit = u;
+                    _legendHeader = MakeLegendLabel(1003, u, Color.Khaki);
+                    minimap.AddObject(_legendHeader);
+                    for (int i = 0; i < _legendRows.Length; i++)
+                    {
+                        _legendRows[i] = MakeLegendLabel(1003, u, Color.WhiteSmoke);
+                        minimap.AddObject(_legendRows[i]);
+                    }
+                }
+                finally
+                {
+                    LockstepClock.ExitVisualVfxContext();
+                }
+            }
+
+            float x = inner.X + 4f * u;
+            float y = inner.Y + 4f * u;
+            float width = Math.Max(1f, Math.Min(154f * u, inner.Width - 8f * u));
+            float rowHeight = 17f * u;
+            _legendHeader.State.Area = new RectangleF(x, y, width, rowHeight);
+            string headerText = L.Zh ? "Alt+点击：队友标记" : "Alt+Click: Tactical ping";
+            if (!string.Equals(_legendHeader.Text, headerText, StringComparison.Ordinal))
+                _legendHeader.Text = headerText;
+
+            var peers = CoopSessionManager.GetEffectivePeers();
+            Array.Clear(_legendVisibleSlots, 0, _legendVisibleSlots.Length);
+            Array.Clear(_legendPlayerNames, 0, _legendPlayerNames.Length);
+            for (int i = 0; i < peers.Count; i++)
+            {
+                var peer = peers[i];
+                if (peer == null || peer.EffectiveFactionSlot < 1 || peer.EffectiveFactionSlot > 3) continue;
+                int slotIndex = peer.EffectiveFactionSlot - 1;
+                _legendVisibleSlots[slotIndex] = true;
+                _legendPlayerNames[slotIndex] = string.IsNullOrWhiteSpace(peer.PlayerName)
+                    ? $"P{peer.EffectiveFactionSlot}"
+                    : peer.PlayerName;
+            }
+
+            for (int i = 0; i < _legendRows.Length; i++)
+            {
+                var row = _legendRows[i];
+                row.Visible = _legendVisibleSlots[i];
+                if (!_legendVisibleSlots[i]) continue;
+
+                byte slot = (byte)(i + 1);
+                row.State.Area = new RectangleF(x, y + (i + 1) * rowHeight, width, rowHeight);
+                row.TextRenderer.ColorAreaBorder = AllyOverlayRenderer.GetPlayerColor(slot);
+                string playerName = _legendPlayerNames[i];
+                if (playerName.Length > 18) playerName = playerName.Substring(0, 17) + "…";
+                string rowText = $"P{slot} · {playerName}";
+                if (!string.Equals(row.Text, rowText, StringComparison.Ordinal))
+                    row.Text = rowText;
+            }
+        }
+
+        private static DXTextObject MakeLegendLabel(int z, float u, Color color)
+        {
+            var label = new DXTextObject
+            {
+                Z = z,
+                InheritImageAttributes = false,
+                MouseClickInteractionEnabled = false
+            };
+            label.State.AreaStyle = DXObjectState.TAreaStyle.AreaInPixels;
+            label.TextRenderer.Font = new Font("Microsoft YaHei", Math.Max(8f, 8.5f * u), FontStyle.Bold);
+            label.TextRenderer.TextAlign = ContentAlignment.MiddleLeft;
+            label.TextRenderer.ColorText = color;
+            label.TextRenderer.ColorBackground = Color.FromArgb(220, 12, 18, 24);
+            label.TextRenderer.ColorAreaBorder = color;
+            label.TextRenderer.AreaBorderWidth = 1f;
+            label.TextRenderer.MakeTransparent = false;
+            return label;
+        }
+
+        private static void DestroyMinimapLegend()
+        {
+            try { _legendHeader?.RemoveFromParent(); } catch { }
+            _legendHeader = null;
+            for (int i = 0; i < _legendRows.Length; i++)
+            {
+                try { _legendRows[i]?.RemoveFromParent(); } catch { }
+                _legendRows[i] = null;
+            }
+            _legendParent = null;
+            _legendUnit = -1f;
         }
     }
 }

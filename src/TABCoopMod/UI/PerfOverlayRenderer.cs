@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using DXVision;
+using DXVision.GUI;
 using TABCoopMod.Core;
 using TABCoopMod.Determinism;
 using TABCoopMod.Sync;
@@ -28,7 +29,13 @@ namespace TABCoopMod.UI
         private static DXTextObject _tpsText;
         private static DXTextObject _pingText;
         private static DXTextObject _bottleneckText;
+        private static DXButton _compactButton;
+        private static DXButton _sizeButton;
         private static bool _bgExpandedForBottleneck;
+        private static bool _bgWasCompact;
+        private static bool _isCompact;
+
+        public static bool IsCompact => _isCompact;
 
         public static void Reset()
         {
@@ -63,7 +70,7 @@ namespace TABCoopMod.UI
             }
 
             double now = DXHelper_Environment.Ticks;
-            float u = DXScene.Unit > 0f ? DXScene.Unit : 1f;
+            float u = CoopHudSettings.GetEffectiveUnit();
             bool needRebuild = !object.ReferenceEquals(_attachedParent, grid) || Math.Abs(_lastUnit - u) > 0.02f;
             if (!needRebuild && now - _lastRefreshTicks < 500.0 && now >= _lastRefreshTicks)
                 return;
@@ -146,18 +153,28 @@ namespace TABCoopMod.UI
                         mspt, tps, targetTps, DeterministicSandboxPatches.DiagAvgFrameMs);
                 bool hasBottleneck = !string.IsNullOrEmpty(bottleneck);
 
-                if (hasBottleneck != _bgExpandedForBottleneck)
+                if (hasBottleneck != _bgExpandedForBottleneck || _bgWasCompact != _isCompact)
                 {
                     _bgExpandedForBottleneck = hasBottleneck;
                     ResizeBgBox(u, hasBottleneck);
                 }
 
+                _msptText.Visible = !_isCompact;
+                _tpsText.Visible = !_isCompact;
+                _pingText.Visible = !_isCompact;
+                _bottleneckText.Visible = !_isCompact && hasBottleneck;
+                NativeHudButton.SetText(_compactButton, _isCompact
+                    ? (L.Zh ? "展开" : "Show")
+                    : (L.Zh ? "收起" : "Hide"));
+                NativeHudButton.SetText(_sizeButton,
+                    L.Zh ? $"大小{CoopHudSettings.Scale * 100f:0}%" : $"Size {CoopHudSettings.Scale * 100f:0}%");
+                NativeHudButton.SetHue(_sizeButton, -30);
                 SetDynamicText(_msptText, msptStr, msptColor);
                 SetDynamicText(_tpsText, tpsStr, tpsColor);
                 SetDynamicText(_pingText, pingStr, pingColor);
                 if (_bottleneckText != null)
                 {
-                    _bottleneckText.Visible = hasBottleneck;
+                    _bottleneckText.Visible = !_isCompact && hasBottleneck;
                     if (hasBottleneck)
                     {
                         Color bColor = bottleneck.StartsWith((L.Zh ? "本机" : "Local"), StringComparison.Ordinal)
@@ -182,7 +199,12 @@ namespace TABCoopMod.UI
             if (_bgBox == null) return;
             float baseW = (108f + 154f + 138f + 14f) * u;
             float extraW = expanded ? 132f * u : 0f;
-            _bgBox.State.Area = new RectangleF(10f * u, 8f * u, baseW + extraW, 24f * u);
+            float controlsX = _isCompact ? 16f * u : 10f * u + baseW + extraW + 4f * u;
+            NativeHudButton.SetArea(_compactButton, new RectangleF(controlsX, 8f * u, 44f * u, 24f * u));
+            NativeHudButton.SetArea(_sizeButton, new RectangleF(controlsX + 48f * u, 8f * u, 76f * u, 24f * u));
+            float width = _isCompact ? 136f * u : baseW + extraW + 134f * u;
+            _bgBox.State.Area = new RectangleF(10f * u, 8f * u, width, 24f * u);
+            _bgWasCompact = _isCompact;
             if (_bgBox.Image != null) { try { _bgBox.Image.Dispose(); } catch { } _bgBox.Image = null; }
             _bgBox.Text = expanded ? "  " : " ";
         }
@@ -200,7 +222,7 @@ namespace TABCoopMod.UI
             float w2 = 154f * u;
             float w3 = 138f * u;
             float w4 = 132f * u;
-            float totalW = w1 + w2 + w3 + 14f * u;
+            float totalW = w1 + w2 + w3 + 134f * u;
             float fontSize = Math.Max(8f, 9f * u);
 
             _bgBox = MakeTextBox(x, y, totalW, h, fontSize, FontStyle.Regular, Color.Transparent,
@@ -224,6 +246,27 @@ namespace TABCoopMod.UI
                 ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f, ZOverlay + 1);
             _bottleneckText.Visible = false;
             grid.AddObject(_bottleneckText);
+
+            _compactButton = NativeHudButton.Create(
+                grid, new RectangleF(0f, y, 44f * u, h),
+                _isCompact ? (L.Zh ? "展开" : "Show") : (L.Zh ? "收起" : "Hide"),
+                ZOverlay + 2,
+                () =>
+                {
+                    _isCompact = !_isCompact;
+                    _lastRefreshTicks = -1000.0;
+                });
+            _sizeButton = NativeHudButton.Create(
+                grid, new RectangleF(0f, y, 76f * u, h),
+                L.Zh ? $"大小{CoopHudSettings.Scale * 100f:0}%" : $"Size {CoopHudSettings.Scale * 100f:0}%",
+                ZOverlay + 2,
+                () =>
+                {
+                    CoopHudSettings.CycleScale();
+                    _lastRefreshTicks = -1000.0;
+                });
+            NativeHudButton.SetHue(_sizeButton, -30);
+            ResizeBgBox(u, false);
         }
 
         private static DXTextObject MakeTextBox(float x, float y, float w, float h, float fontSize, FontStyle style,
@@ -272,11 +315,15 @@ namespace TABCoopMod.UI
             try { _tpsText?.RemoveFromParent(); } catch { }
             try { _pingText?.RemoveFromParent(); } catch { }
             try { _bottleneckText?.RemoveFromParent(); } catch { }
+            NativeHudButton.Remove(_compactButton);
+            NativeHudButton.Remove(_sizeButton);
             _bgBox = null;
             _msptText = null;
             _tpsText = null;
             _pingText = null;
             _bottleneckText = null;
+            _compactButton = null;
+            _sizeButton = null;
             _bgExpandedForBottleneck = false;
             _attachedParent = null;
         }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using DXVision;
+using DXVision.GUI;
 using TABCoopMod.Commands;
 using TABCoopMod.Core;
 using TABCoopMod.Determinism;
@@ -24,27 +25,29 @@ namespace TABCoopMod.UI
         public static FunctionalWonderType SelectedWonder { get; private set; } = FunctionalWonderType.Telescope;
         public static byte SelectedRecipientPlayer { get; private set; } = 2;
 
-        private static readonly List<DXTextObject> _allPanelWidgets = new List<DXTextObject>();
-        private static readonly List<DXTextObject> _marketWidgets = new List<DXTextObject>();
-        private static readonly List<DXTextObject> _wonderWidgets = new List<DXTextObject>();
+        private static readonly List<DXObject> _allPanelWidgets = new List<DXObject>();
+        private static readonly List<DXObject> _marketWidgets = new List<DXObject>();
+        private static readonly List<DXObject> _wonderWidgets = new List<DXObject>();
 
-        private static DXTextObject _badgeBtn;
+        private static DXButton _badgeBtn;
         private static DXTextObject _panelBg;
         private static DXTextObject _headerText;
-        private static DXTextObject _btnTabMarket;
-        private static DXTextObject _btnTabWonder;
-        private static DXTextObject _btnClose;
+        private static DXButton _btnTabMarket;
+        private static DXButton _btnTabWonder;
+        private static DXButton _btnClose;
 
         // Tab 0
         private static DXTextObject _marketStatusLabel;
-        private static readonly DXTextObject[] _recipientButtons = new DXTextObject[3];
+        private static readonly DXButton[] _recipientButtons = new DXButton[3];
         private static readonly DXTextObject[] _resRowLabels = new DXTextObject[5];
+        private static readonly List<Tuple<DXButton, int>> _marketAmountButtons = new List<Tuple<DXButton, int>>();
 
         // Tab 1
-        private static readonly DXTextObject[] _wonderSubTabs = new DXTextObject[3];
+        private static readonly DXButton[] _wonderSubTabs = new DXButton[3];
         private static DXTextObject _wonderPhaseLabel;
+        private static DXTextObject _wonderHelpLabel;
         private static readonly DXTextObject[] _wonderResLabels = new DXTextObject[5];
-        private static DXTextObject _btnWithdrawAll;
+        private static DXButton _btnWithdrawAll;
         private static DXTextObject _wonderProgBg;
         private static DXTextObject _wonderProgFill;
         private static DXTextObject _wonderProgText;
@@ -53,10 +56,10 @@ namespace TABCoopMod.UI
         private static double _lastRefreshTicks = -1000.0;
         private static DXObject _attachedParent;
         private static float _lastScreenW;
+        private static float _lastUnit = -1f;
 
         private static readonly Color BgDark = Color.FromArgb(242, 16, 22, 26);
         private static readonly Color BgRow = Color.FromArgb(236, 26, 36, 44);
-        private static readonly Color BgBtn = Color.FromArgb(242, 38, 54, 66);
         private static readonly Color BorderGold = Color.Goldenrod;
         private static readonly Color BorderDim = Color.FromArgb(235, 86, 108, 120);
 
@@ -125,13 +128,19 @@ namespace TABCoopMod.UI
             if (grid == null) return;
 
             float sw = DXScene.ScreenArea.Width > 0 ? DXScene.ScreenArea.Width : 1920f;
+            float sh = DXScene.ScreenArea.Height > 0 ? DXScene.ScreenArea.Height : 1080f;
+            float maxWidthUnit = (sw - 24f) / 548f;
+            float maxHeightUnit = (sh - 20f) / 452f;
+            float u = Math.Min(CoopHudSettings.GetEffectiveUnit(), Math.Max(0.5f, Math.Min(maxWidthUnit, maxHeightUnit)));
             LockstepClock.EnterVisualVfxContext();
             try
             {
-                if (!object.ReferenceEquals(_attachedParent, grid) || Math.Abs(_lastScreenW - sw) > 4f)
+                if (!object.ReferenceEquals(_attachedParent, grid)
+                    || Math.Abs(_lastScreenW - sw) > 4f
+                    || Math.Abs(_lastUnit - u) > 0.02f)
                 {
                     DestroyUi();
-                    BuildUi(grid, sw);
+                    BuildUi(grid, sw, u);
                 }
 
                 if (_badgeBtn != null)
@@ -156,9 +165,8 @@ namespace TABCoopMod.UI
                     string badgeText = anyReady
                         ? (L.Zh ? "[F7] 盟友/奇观 (就绪!)" : "[F7] Allies/Wonders (ready!)")
                         : (anyResearching ? (L.Zh ? $"[F7] 奇观研究中 ({bestResearchPct}%)" : $"[F7] Wonder research ({bestResearchPct}%)") : (L.Zh ? "[F7] 盟友贸易 & 奇观" : "[F7] Ally Trade & Wonders"));
-                    Color badgeFg = anyReady ? Color.LimeGreen : (anyResearching ? Color.DeepSkyBlue : Color.Gold);
-                    Color badgeBorder = anyReady ? Color.LimeGreen : (anyResearching ? Color.DeepSkyBlue : BorderGold);
-                    SetDynamicText(_badgeBtn, badgeText, badgeFg, badgeBorder, BgDark);
+                    NativeHudButton.SetText(_badgeBtn, badgeText);
+                    NativeHudButton.SetHue(_badgeBtn, anyReady || anyResearching ? -30 : 0);
                 }
 
                 for (int i = 0; i < _allPanelWidgets.Count; i++)
@@ -179,12 +187,10 @@ namespace TABCoopMod.UI
                     (L.Zh ? $"分基地合作面板 (你: P{localPid}{energyTag})" : $"Separate Bases Co-op Panel (you: P{localPid}{energyTag})"),
                     myColor, null, null);
 
-                SetDynamicText(_btnTabMarket, (L.Zh ? "1. 盟友贸易传输 (Market)" : "1. Ally Resource Transfer (Market)"),
-                    ActiveTab == 0 ? Color.Gold : Color.Silver,
-                    ActiveTab == 0 ? BorderGold : BorderDim, BgBtn);
-                SetDynamicText(_btnTabWonder, (L.Zh ? "2. 功能奇观众筹 (Wonders)" : "2. Wonder Crowdfunding (Wonders)"),
-                    ActiveTab == 1 ? Color.Gold : Color.Silver,
-                    ActiveTab == 1 ? BorderGold : BorderDim, BgBtn);
+                NativeHudButton.SetText(_btnTabMarket, L.Zh ? "1. 盟友资源传输" : "1. Ally Resource Transfer");
+                NativeHudButton.SetHue(_btnTabMarket, ActiveTab == 0 ? -30 : 0);
+                NativeHudButton.SetText(_btnTabWonder, L.Zh ? "2. 奇观众筹" : "2. Wonder Crowdfunding");
+                NativeHudButton.SetHue(_btnTabWonder, ActiveTab == 1 ? -30 : 0);
 
                 if (ActiveTab == 0) RefreshMarketTab(localPid);
                 else RefreshWonderTab(localPid);
@@ -205,10 +211,20 @@ namespace TABCoopMod.UI
             int feePct = FactionContextManager.ZeroTransferFeeActive ? 0 : 20;
             SetDynamicText(_marketStatusLabel,
                 unlocked
-                    ? (L.Zh ? $"市场已连通 · 盟友传输税率: {feePct}% {(feePct == 0 ? "(零税市长生效)" : "(20% 常规税率)")}" : $"Market connected · Ally transfer tax: {feePct}% {(feePct == 0 ? "(zero-tax mayor active)" : "(standard 20% tax)")}")
+                    ? (L.Zh
+                        ? $"市场已连通 · 税率 {feePct}% · 按钮显示扣除额→到账额"
+                        : $"Market connected · {feePct}% fee · buttons show sent → received")
                     : (L.Zh ? "市场未解锁：队伍任一玩家建成【市场】后解锁盟友资源传输" : "Market locked: unlocks once any teammate builds a [Market]"),
                 unlocked ? (feePct == 0 ? Color.LightGreen : Color.Gold) : Color.OrangeRed,
                 BorderDim, BgRow);
+
+            for (int i = 0; i < _marketAmountButtons.Count; i++)
+            {
+                var button = _marketAmountButtons[i].Item1;
+                int gross = _marketAmountButtons[i].Item2;
+                int received = feePct == 0 ? gross : (gross * 80) / 100;
+                NativeHudButton.SetText(button, received == gross ? $"+{gross}" : $"+{gross}→{received}");
+            }
 
             EnsureDefaultRecipient();
             for (int i = 0; i < 3; i++)
@@ -221,10 +237,9 @@ namespace TABCoopMod.UI
                 if (!show) continue;
                 bool exiled = FactionOwnershipTracker.IsExiled(pid);
                 bool sel = SelectedRecipientPlayer == pid;
-                SetDynamicText(btn,
-                    exiled ? (L.Zh ? $"P{pid}(沦陷)" : $"P{pid} (fallen)") : (L.Zh ? $"发送至 P{pid}" : $"Send to P{pid}"),
-                    exiled ? Color.Gray : FactionOwnershipTracker.GetPlayerColor(pid),
-                    sel ? BorderGold : BorderDim, BgBtn);
+                NativeHudButton.SetText(btn,
+                    exiled ? (L.Zh ? $"P{pid}(沦陷)" : $"P{pid} (fallen)") : (L.Zh ? $"发送至 P{pid}" : $"Send to P{pid}"));
+                NativeHudButton.SetHue(btn, exiled ? 140 : (sel ? -30 : 0));
             }
 
             var myLedger = FactionContextManager.GetLedger(localPid);
@@ -260,9 +275,8 @@ namespace TABCoopMod.UI
                     else if (ws.Phase == WonderPhase.ReadyVoucher) tag = (L.Zh ? " [就绪]" : " [ready]");
                     else if (ws.Phase == WonderPhase.Completed) tag = (L.Zh ? " [完成]" : " [done]");
                 }
-                SetDynamicText(_wonderSubTabs[i], shortName + tag,
-                    SelectedWonder == k ? Color.Gold : Color.WhiteSmoke,
-                    SelectedWonder == k ? BorderGold : BorderDim, BgBtn);
+                NativeHudButton.SetText(_wonderSubTabs[i], shortName + tag);
+                NativeHudButton.SetHue(_wonderSubTabs[i], SelectedWonder == k ? -30 : 0);
             }
 
             var st = WonderCrowdfundManager.GetState(SelectedWonder);
@@ -344,9 +358,9 @@ namespace TABCoopMod.UI
                 _btnWithdrawAll.Visible = canW;
                 if (canW)
                 {
-                    SetDynamicText(_btnWithdrawAll,
-                        st.Phase == WonderPhase.ResearchFunding ? (L.Zh ? "撤回我当前阶段研究出资" : "Withdraw my research contribution") : (L.Zh ? "撤回我当前阶段建造出资" : "Withdraw my construction contribution"),
-                        Color.Orange, BorderDim, Color.FromArgb(236, 72, 32, 32));
+                    NativeHudButton.SetText(_btnWithdrawAll,
+                        st.Phase == WonderPhase.ResearchFunding ? (L.Zh ? "撤回我当前阶段研究出资" : "Withdraw my research contribution") : (L.Zh ? "撤回我当前阶段建造出资" : "Withdraw my construction contribution"));
+                    NativeHudButton.SetHue(_btnWithdrawAll, -120);
                 }
             }
 
@@ -381,14 +395,14 @@ namespace TABCoopMod.UI
             }
         }
 
-        private static void BuildUi(DXObject grid, float sw)
+        private static void BuildUi(DXObject grid, float sw, float u)
         {
-            float u = DXScene.Unit > 0f ? DXScene.Unit : 1f;
             _attachedParent = grid;
             _lastScreenW = sw;
+            _lastUnit = u;
 
             float bx = (sw - 208f * u) * 0.5f;
-            _badgeBtn = MakeClickableBox(bx, 10f * u, 208f * u, 28f * u, 9.5f * u, BgDark, BorderGold, Color.Gold,
+            _badgeBtn = MakeClickableBox(bx, 10f * u, 208f * u, 28f * u,
                 (L.Zh ? "[F7] 盟友贸易 & 奇观" : "[F7] Ally Trade & Wonders"), () => Toggle(), ZBase);
             grid.AddObject(_badgeBtn);
 
@@ -404,13 +418,13 @@ namespace TABCoopMod.UI
             _headerText = AddPanelWidget(grid, _allPanelWidgets, MakeTextBox(px + 12f * u, py + 8f * u, pw - 56f * u, 26f * u, 11f * u, FontStyle.Bold, Color.Gold,
                 ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f, ZBase + 10));
 
-            _btnClose = AddPanelWidget(grid, _allPanelWidgets, MakeClickableBox(px + pw - 36f * u, py + 6f * u, 28f * u, 24f * u, 10f * u, BgBtn, BorderDim, Color.Silver,
+            _btnClose = AddPanelWidget(grid, _allPanelWidgets, MakeClickableBox(px + pw - 36f * u, py + 6f * u, 28f * u, 24f * u,
                 "X", () => SetOpen(false), ZBase + 10));
 
-            _btnTabMarket = AddPanelWidget(grid, _allPanelWidgets, MakeClickableBox(px + 12f * u, py + 38f * u, 256f * u, 28f * u, 10f * u, BgBtn, BorderGold, Color.Gold,
+            _btnTabMarket = AddPanelWidget(grid, _allPanelWidgets, MakeClickableBox(px + 12f * u, py + 38f * u, 256f * u, 28f * u,
                 (L.Zh ? "1. 盟友贸易传输 (Market)" : "1. Ally Resource Transfer (Market)"), () => { ActiveTab = 0; RefreshNow(); }, ZBase + 10));
 
-            _btnTabWonder = AddPanelWidget(grid, _allPanelWidgets, MakeClickableBox(px + 280f * u, py + 38f * u, 256f * u, 28f * u, 10f * u, BgBtn, BorderDim, Color.Silver,
+            _btnTabWonder = AddPanelWidget(grid, _allPanelWidgets, MakeClickableBox(px + 280f * u, py + 38f * u, 256f * u, 28f * u,
                 (L.Zh ? "2. 功能奇观众筹 (Wonders)" : "2. Wonder Crowdfunding (Wonders)"), () => { ActiveTab = 1; RefreshNow(); }, ZBase + 10));
 
             // Tab 0 widgets
@@ -422,7 +436,7 @@ namespace TABCoopMod.UI
             {
                 byte pid = (byte)(i + 1);
                 _recipientButtons[i] = AddPanelWidget(grid, _marketWidgets, MakeClickableBox(
-                    px + 12f * u + i * 118f * u, ty + 34f * u, 110f * u, 26f * u, 9.5f * u, BgBtn, BorderDim, Color.White,
+                    px + 12f * u + i * 118f * u, ty + 34f * u, 110f * u, 26f * u,
                     (L.Zh ? $"发送至 P{pid}" : $"Send to P{pid}"), () => { SelectedRecipientPlayer = pid; RefreshNow(); }, ZBase + 20));
             }
 
@@ -444,9 +458,10 @@ namespace TABCoopMod.UI
                 for (int b = 0; b < rowSendAmounts.Length; b++)
                 {
                     int amt = rowSendAmounts[b];
-                    AddPanelWidget(grid, _marketWidgets, MakeClickableBox(
-                        px + 262f * u + b * 69f * u, ry + 5f * u, 64f * u, 28f * u, 9f * u, BgBtn, BorderDim, Color.LightSkyBlue,
+                    var amountButton = AddPanelWidget(grid, _marketWidgets, MakeClickableBox(
+                        px + 262f * u + b * 69f * u, ry + 5f * u, 64f * u, 28f * u,
                         $"+{amt}", () => DispatchTransfer(rKind, amt), ZBase + 20));
+                    _marketAmountButtons.Add(Tuple.Create(amountButton, amt));
                 }
             }
 
@@ -455,12 +470,18 @@ namespace TABCoopMod.UI
             {
                 var k = (FunctionalWonderType)i;
                 _wonderSubTabs[i] = AddPanelWidget(grid, _wonderWidgets, MakeClickableBox(
-                    px + 12f * u + i * 177f * u, ty + 2f * u, 170f * u, 26f * u, 9f * u, BgBtn, BorderDim, Color.White,
+                    px + 12f * u + i * 177f * u, ty + 2f * u, 170f * u, 26f * u,
                     k.ToString(), () => { SelectedWonder = k; RefreshNow(); }, ZBase + 20));
             }
 
             _wonderPhaseLabel = AddPanelWidget(grid, _wonderWidgets, MakeTextBox(px + 12f * u, ty + 34f * u, pw - 24f * u, 28f * u, 9f * u, FontStyle.Bold, Color.Gold,
                 ContentAlignment.MiddleLeft, BgRow, BorderDim, 1f, ZBase + 15));
+            _wonderHelpLabel = AddPanelWidget(grid, _wonderWidgets, MakeTextBox(
+                px + 12f * u, ty + 64f * u, pw - 24f * u, 18f * u, 8.5f * u, FontStyle.Regular, Color.LightSteelBlue,
+                ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f, ZBase + 15));
+            _wonderHelpLabel.Text = L.Zh
+                ? "定额按钮投入所示数量；“补足”受剩余需求和你当前库存限制。"
+                : "Fixed buttons add that amount; Max is capped by the remaining target and your stock.";
 
             int[] goldAmounts = { 50, 200, 500 };
             int[] resourceAmounts = { 10, 50, 100 };
@@ -468,7 +489,7 @@ namespace TABCoopMod.UI
             {
                 var rKind = rKinds[row];
                 int[] rowAmounts = rKind == ResourceTransferKind.Gold ? goldAmounts : resourceAmounts;
-                float ry = ty + 68f * u + row * 40f * u;
+                float ry = ty + 86f * u + row * 40f * u;
                 _wonderResLabels[row] = AddPanelWidget(grid, _wonderWidgets, MakeTextBox(px + 12f * u, ry, 244f * u, 34f * u, 9.5f * u, FontStyle.Bold, Color.WhiteSmoke,
                     ContentAlignment.MiddleLeft, BgRow, BorderDim, 1f, ZBase + 15));
 
@@ -478,24 +499,24 @@ namespace TABCoopMod.UI
                     int amt = rowAmounts[b];
                     float btnW = 64f * u;
                     AddPanelWidget(grid, _wonderWidgets, MakeClickableBox(
-                        btnX, ry + 3f * u, btnW, 28f * u, 8.5f * u, BgBtn, BorderDim, Color.Gold,
+                        btnX, ry + 3f * u, btnW, 28f * u,
                         (L.Zh ? $"投+{amt}" : $"Add +{amt}"), () => DispatchWonderContribute(rKind, amt), ZBase + 20));
                     btnX += btnW + 5f * u;
                 }
                 AddPanelWidget(grid, _wonderWidgets, MakeClickableBox(
-                    btnX, ry + 3f * u, pw - (btnX - px) - 12f * u, 28f * u, 8.5f * u, BgBtn, BorderDim, Color.LightGreen,
-                    (L.Zh ? "投满" : "Fill"), () => DispatchWonderContribute(rKind, 100000), ZBase + 20));
+                    btnX, ry + 3f * u, pw - (btnX - px) - 12f * u, 28f * u,
+                    (L.Zh ? "补足" : "Max"), () => DispatchWonderContribute(rKind, 100000), ZBase + 20));
             }
 
             _btnWithdrawAll = AddPanelWidget(grid, _wonderWidgets, MakeClickableBox(
-                px + 12f * u, ty + 276f * u, pw - 24f * u, 30f * u, 9.5f * u, Color.FromArgb(236, 72, 32, 32), BorderDim, Color.Orange,
+                px + 12f * u, ty + 286f * u, pw - 24f * u, 30f * u,
                 (L.Zh ? "撤回我当前阶段出资" : "Withdraw my contribution"), DispatchWonderWithdrawAll, ZBase + 20));
 
             float progX = px + 12f * u;
             float progW = pw - 24f * u;
-            float textY = ty + 268f * u;
+            float textY = ty + 280f * u;
             float textH = 22f * u;
-            float barY = ty + 294f * u;
+            float barY = ty + 306f * u;
             float barH = 14f * u;
 
             _wonderProgText = AddPanelWidget(grid, _wonderWidgets, MakeTextBox(
@@ -518,11 +539,12 @@ namespace TABCoopMod.UI
 
         private const int ZBase = 2147483580;
 
-        private static DXTextObject AddPanelWidget(DXObject grid, List<DXTextObject> bucket, DXTextObject w)
+        private static T AddPanelWidget<T>(DXObject grid, List<DXObject> bucket, T w) where T : DXObject
         {
             w.Visible = false;
             bucket.Add(w);
-            grid.AddObject(w);
+            if (!ReferenceEquals(w.Parent, grid))
+                grid.AddObject(w);
             return w;
         }
 
@@ -542,18 +564,9 @@ namespace TABCoopMod.UI
             return t;
         }
 
-        private static DXTextObject MakeClickableBox(float x, float y, float w, float h, float fontSize,
-            Color bg, Color border, Color fg, string text, Action onClick, int z)
+        private static DXButton MakeClickableBox(float x, float y, float w, float h, string text, Action onClick, int z)
         {
-            var t = MakeTextBox(x, y, w, h, fontSize, FontStyle.Bold, fg, ContentAlignment.MiddleCenter, bg, border, 1.5f, z);
-            t.MouseClickInteractionEnabled = true;
-            t.Text = text;
-            t.MouseLeftUp += _ =>
-            {
-                try { onClick?.Invoke(); }
-                catch (Exception ex) { ModLogger.Warn($"[MultiFactionPanel] Click error: {ex.Message}"); }
-            };
-            return t;
+            return NativeHudButton.Create(null, new RectangleF(x, y, w, h), text, z, onClick);
         }
 
         private static void SetDynamicText(DXTextObject obj, string text, Color? textColor, Color? borderColor, Color? bgColor)
@@ -660,7 +673,9 @@ namespace TABCoopMod.UI
             _allPanelWidgets.Clear();
             _marketWidgets.Clear();
             _wonderWidgets.Clear();
+            _marketAmountButtons.Clear();
             _attachedParent = null;
+            _lastUnit = -1f;
         }
     }
 }

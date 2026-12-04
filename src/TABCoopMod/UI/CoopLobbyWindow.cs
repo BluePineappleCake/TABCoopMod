@@ -113,6 +113,7 @@ namespace TABCoopMod.UI
         private static DXButton _btnJoinLan;
         private static DXButton _btnJoinLast;
         private static DXTextObject _lastLanAddressText;
+        private static DXTextObject _entryConnectionHintText;
         private static DXButton _btnJoinLoopback;
         private static DXButton _btnRefreshProbe;
         private static DXTextObject _entryMessageText;
@@ -130,6 +131,7 @@ namespace TABCoopMod.UI
         private static DXTextObject _lblBalancePreset;
         private static DXTextObject _lblSpawnMode;
         private static DXTextObject _lblDefeatRule;
+        private static DXTextObject _hostSettingsHintText;
         private static DXTextComboBox _cmbGameMode;
         private static DXTextComboBox _cmbBalancePreset;
         private static DXTextComboBox _cmbSpawnMode;
@@ -602,6 +604,14 @@ namespace TABCoopMod.UI
                 Color.Transparent, Color.Transparent, 0f);
             _entryView.AddObject(_lastLanAddressText);
 
+            _entryConnectionHintText = CreateTextBox(padLeft, _lastLanAddressText.Y + _lastLanAddressText.Height + 5f * u,
+                leftW - padLeft * 2f, 54f * u, 8.5f * u, FontStyle.Regular, Color.LightSteelBlue,
+                ContentAlignment.TopLeft, PanelBgColor, BorderDimColor, 1f);
+            _entryConnectionHintText.Text = L.Zh
+                ? "推荐 Steam 邀请用于好友联机。局域网仅用于真实物理局域网；本地测试用于同一台电脑上的多个游戏实例。"
+                : "Recommended: Steam invites for playing with friends. Use LAN only on a physical LAN; Local Test is for multiple game instances on this PC.";
+            _entryView.AddObject(_entryConnectionHintText);
+
             // Right column: Probe & Join
             var rightTitle = CreateTextBox(rightX, 0f, rightW, 28f * u, 13.5f * u, FontStyle.Bold, Color.Gold,
                 ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
@@ -820,6 +830,14 @@ namespace TABCoopMod.UI
             _cmbDefeatRule.Z = 10;
             _roomView.AddObject(_cmbDefeatRule);
 
+            float settingsHintY = settingsTop + settingsH + 4f * u;
+            float settingsHintH = Math.Max(0f, leaveY - settingsHintY - 4f * u);
+            _hostSettingsHintText = CreateTextBox(rightX, settingsHintY, rightW, settingsHintH,
+                8.5f * u, FontStyle.Regular, Color.LightSteelBlue, ContentAlignment.TopLeft,
+                PanelBgColor, BorderDimColor, 1f);
+            _hostSettingsHintText.Visible = false;
+            _roomView.AddObject(_hostSettingsHintText);
+
             _btnDisbandRoom = CreateNativeButton((L.Zh ? "解散房间" : "Disband Room"), rightX, leaveY, -120, LeaveOrDisbandClicked);
             _roomView.AddObject(_btnDisbandRoom);
 
@@ -984,6 +1002,7 @@ namespace TABCoopMod.UI
         {
             LanEndpointStore.EnsureLoaded();
             GameBridge.SetZXButtonSteamText(_btnCreateSteam, (L.Zh ? "创建 Steam 房间" : "Create Steam Room"));
+            GameBridge.SetZXButtonSteamHue(_btnCreateSteam, -30);
             GameBridge.SetZXButtonSteamText(_btnCreateLoopback, (L.Zh ? "创建本地测试房间" : "Local Test Room"));
             GameBridge.SetZXButtonSteamText(_btnCreateLan, (L.Zh ? "创建局域网房间" : "Create LAN Room"));
             GameBridge.SetZXButtonSteamText(_btnJoinLan, (L.Zh ? "加入局域网房间" : "Join LAN Room"));
@@ -1147,12 +1166,31 @@ namespace TABCoopMod.UI
 
             _btnClientReady.Visible = !isHost;
             _clientHintText.Visible = !isHost;
+            if (_hostSettingsHintText != null) _hostSettingsHintText.Visible = isHost;
             _btnLeaveRoom.Visible = !isHost;
 
             string presetDesc = CoopBalanceManager.DescribePreset(CoopSessionManager.BalancePreset);
 
             if (isHost)
             {
+                string modeHelp = isMultiFaction
+                    ? (L.Zh ? "独立基地：每位玩家各自经营基地。" : "Separate bases: each player runs a base.")
+                    : (L.Zh ? "执政官：全队共同控制同一基地。" : "Archon: the team controls one shared base.");
+                string spawnHelp = CoopSessionManager.SpawnMode == MultiFactionSpawnMode.Clustered
+                    ? (L.Zh ? "出生布局：出生点靠近，地图网格相连。" : "Spawn: bases start close together on a connected grid.")
+                    : (L.Zh ? "出生布局：出生点对称分开。" : "Spawn: bases start apart in symmetric positions.");
+                string defeatHelp = CoopSessionManager.DefeatRule == MultiFactionDefeatRule.AnyBaseLost
+                    ? (L.Zh ? "败北：任意基地沦陷，全队失败。" : "Defeat: losing any base ends the run.")
+                    : (L.Zh ? "败北：全队基地都沦陷才失败。" : "Defeat: all bases must fall for the team to lose.");
+                string presetHelp = L.Zh
+                    ? $"新生存预设：{presetDesc}。读档/自定义地图使用原版规则。"
+                    : $"New survival preset: {presetDesc}. Saves/custom maps use vanilla rules.";
+                SetDynamicText(_hostSettingsHintText,
+                    isMultiFaction
+                        ? $"{modeHelp}\n{spawnHelp}\n{defeatHelp}\n{presetHelp}"
+                        : $"{modeHelp}\n{presetHelp}",
+                    textColor: Color.LightSteelBlue);
+
                 var unwrapped = CoopSessionManager.UnwrapTransport();
                 bool isSteam = unwrapped is SteamP2PTransport;
                 var steamTrans = unwrapped as SteamP2PTransport;

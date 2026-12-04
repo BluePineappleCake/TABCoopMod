@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using DXVision;
+using DXVision.GUI;
 using TABCoopMod.Core;
 using TABCoopMod.Determinism;
 using TABCoopMod.Sync;
@@ -16,7 +17,7 @@ namespace TABCoopMod.UI
     public static class ManualSyncButton
     {
         private const int Z = 2147483600;
-        private static DXTextObject _button;
+        private static DXButton _button;
         private static DXObject _parent;
         private static float _lastUnit = -1f;
         private static double _lastRefreshTicks = -1000.0;
@@ -44,7 +45,7 @@ namespace TABCoopMod.UI
                 return;
             }
 
-            float u = DXScene.Unit > 0f ? DXScene.Unit : 1f;
+            float u = CoopHudSettings.GetEffectiveUnit();
             bool unitChanged = Math.Abs(_lastUnit - u) > 0.02f;
 
             double now = DXHelper_Environment.Ticks;
@@ -80,36 +81,14 @@ namespace TABCoopMod.UI
             {
                 _parent = grid;
 
-                _button = new DXTextObject
-                {
-                    Z = Z,
-                    InheritImageAttributes = false
-                };
-                _button.State.AreaStyle = DXObjectState.TAreaStyle.AreaInPixels;
-                float u = DXScene.Unit > 0f ? DXScene.Unit : 1f;
+                float u = CoopHudSettings.GetEffectiveUnit();
                 _lastUnit = u;
-                _button.TextRenderer.Font = new Font("Microsoft YaHei", Math.Max(8f, 9f * u), FontStyle.Bold);
-                _button.TextRenderer.TextAlign = ContentAlignment.MiddleCenter;
-                _button.TextRenderer.ColorText = Color.White;
-                _button.TextRenderer.ColorBackground = Color.FromArgb(235, 24, 44, 66);
-                _button.TextRenderer.ColorAreaBorder = Color.Cyan;
-                _button.TextRenderer.AreaBorderWidth = 1.5f;
-                _button.TextRenderer.MakeTransparent = false;
-                _button.MouseClickInteractionEnabled = true;
-                _button.MouseLeftUp += _ =>
-                {
-                    try
-                    {
-                        CoopSessionManager.RequestManualResync();
-                    }
-                    catch (Exception ex)
-                    {
-                        ModLogger.Warn($"[ManualSyncButton] Click failed: {ex.Message}");
-                    }
-                };
-                _button.Text = (L.Zh ? "手动同步 (F9)" : "Manual Sync (F9)");
-                UpdateArea();
-                grid.AddObject(_button);
+                _button = NativeHudButton.Create(
+                    grid,
+                    new RectangleF(10f * u, 38f * u, 180f * u, 24f * u),
+                    L.Zh ? "手动同步 (F9)" : "Manual Sync (F9)",
+                    Z,
+                    () => CoopSessionManager.RequestManualResync());
             }
             catch (Exception ex)
             {
@@ -126,16 +105,16 @@ namespace TABCoopMod.UI
         private static void UpdateArea()
         {
             if (_button == null) return;
-            float u = DXScene.Unit > 0f ? DXScene.Unit : 1f;
+            float u = CoopHudSettings.GetEffectiveUnit();
             // Top-left, directly under the perf HUD (HUD is 24u tall at y=8u).
-            _button.State.Area = new RectangleF(10f * u, 38f * u, 180f * u, 24f * u);
+            NativeHudButton.SetArea(_button, new RectangleF(10f * u, 38f * u, 180f * u, 24f * u));
         }
 
         private static void Destroy()
         {
             if (_button != null)
             {
-                try { _button.RemoveFromParent(); } catch { }
+                NativeHudButton.Remove(_button);
                 _button = null;
             }
             _parent = null;

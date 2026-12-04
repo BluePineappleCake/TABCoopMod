@@ -64,7 +64,7 @@ namespace TABCoopMod.UI
             }
 
             double now = DXHelper_Environment.Ticks;
-            float u = DXScene.Unit > 0f ? DXScene.Unit : 1f;
+            float u = CoopHudSettings.GetEffectiveUnit();
             bool needRebuild = _panelBg == null
                 || !ReferenceEquals(_attachedParent, grid)
                 || Math.Abs(_lastUnit - u) > 0.02f;
