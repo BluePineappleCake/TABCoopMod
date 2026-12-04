@@ -164,6 +164,12 @@ namespace TABCoopMod.Core
         private static PropertyInfo _propMovableTargetPosProp;
         private static PropertyInfo _propMovablePath;
         private static FieldInfo _fieldMovablePendingPath;
+        private static FieldInfo _fieldMovablePendingPathResult;
+        private static FieldInfo _fieldMovableLastEvaluatedTarget;
+        private static FieldInfo _fieldMovableDirectPathFlag;
+        private static PropertyInfo _propMovableMinDist;
+        private static PropertyInfo _propMovableNTries;
+        private static readonly List<DXEntity> _asyncSnapOverlapScratch = new List<DXEntity>(16);
         private static PropertyInfo _propRandomParamsNCells;
         private static PropertyInfo _propRandomParamsFactorDuration;
         private static PropertyInfo _propRandomParamsFactorZombiePop;
@@ -333,7 +339,7 @@ namespace TABCoopMod.Core
         private static MethodInfo _methodZXFileRead;
         private static MethodInfo _methodZXFileWrite;
         private static PropertyInfo _pMayorBonusEntities, _pMayorBonusTechs, _pMayorExtraGold, _pMayorExtraWood, _pMayorExtraStone, _pMayorExtraIron, _pMayorExtraOil;
-        private static PropertyInfo _pMayorNameProp, _pMayorIdProp, _pMayorLevelProp, _pMayorQuoteProp, _pMayorActiveProp, _pMayorCustomProp;
+        private static PropertyInfo _pMayorNameProp, _pMayorIdProp, _pMayorLevelProp, _pMayorQuoteProp, _pMayorActiveProp, _pMayorCustomProp, _pMayorGenderProp, _pMayorFeaturesProp;
 
         // 14. Phase 4 M4 Multi-Base Map Generator & Multi-Wave Swarms Handles
         private static PropertyInfo _propMapThemeNumDoomVillages;
@@ -798,6 +804,11 @@ namespace TABCoopMod.Core
                     _propMovableTargetPosProp = TypeCMovable.GetProperty("TargetPosition", BindingFlags.Public | BindingFlags.Instance);
                     _propMovablePath = TypeCMovable.GetProperty("Path", BindingFlags.Public | BindingFlags.Instance);
                     _fieldMovablePendingPath = TypeCMovable.GetField(ObfuscatedSymbols.Field_CMovable_PendingPathRequest, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    _fieldMovablePendingPathResult = TypeCMovable.GetField(ObfuscatedSymbols.Field_CMovable_PendingPathResult, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    _fieldMovableLastEvaluatedTarget = TypeCMovable.GetField(ObfuscatedSymbols.Field_CMovable_LastEvaluatedTarget, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    _fieldMovableDirectPathFlag = TypeCMovable.GetField(ObfuscatedSymbols.Field_CMovable_DirectPathFlag, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    _propMovableMinDist = TypeCMovable.GetProperty("MinDistanceWithTarget", BindingFlags.Public | BindingFlags.Instance);
+                    _propMovableNTries = TypeCMovable.GetProperty("NTriesToImproveMinDistanceWithTarget", BindingFlags.Public | BindingFlags.Instance);
                 }
 
                 if (_typeZXRandomLevelParams != null)
@@ -1248,6 +1259,8 @@ namespace TABCoopMod.Core
                     _pMayorQuoteProp = TypeZXMayor.GetProperty("Quote", BindingFlags.Public | BindingFlags.Instance);
                     _pMayorActiveProp = TypeZXMayor.GetProperty("Active", BindingFlags.Public | BindingFlags.Instance);
                     _pMayorCustomProp = TypeZXMayor.GetProperty("Custom", BindingFlags.Public | BindingFlags.Instance);
+                    _pMayorGenderProp = TypeZXMayor.GetProperty("Gender", BindingFlags.Public | BindingFlags.Instance);
+                    _pMayorFeaturesProp = TypeZXMayor.GetProperty("Features", BindingFlags.Public | BindingFlags.Instance);
                 }
 
                 Check(TypeZXMapGenerator, "Type RandomMapGenerator");
@@ -1325,6 +1338,11 @@ namespace TABCoopMod.Core
                 Check(_propMovableTargetPosProp, "CMovable.TargetPosition");
                 Check(_propMovablePath, "CMovable.Path");
                 Check(_fieldMovablePendingPath, "CMovable.PendingPathRequest");
+                Check(_fieldMovablePendingPathResult, "CMovable.PendingPathResult");
+                Check(_fieldMovableLastEvaluatedTarget, "CMovable.LastEvaluatedTarget");
+                Check(_fieldMovableDirectPathFlag, "CMovable.DirectPathFlag");
+                Check(_propMovableMinDist, "CMovable.MinDistanceWithTarget");
+                Check(_propMovableNTries, "CMovable.NTriesToImproveMinDistanceWithTarget");
                 Check(_typeZXSystemMapLayers, "Type ZXSystemMapLayers");
                 Check(_fieldMapLayersCurrent, "ZXSystemMapLayers.Current");
                 Check(_fieldMapLayersEnergyGrid, "ZXSystemMapLayers.EnergyGrid");
@@ -5143,6 +5161,151 @@ namespace TABCoopMod.Core
             return changed;
         }
 
+        /// <summary>
+        /// Checks whether placing a player dynamic unit at (<paramref name="x"/>, <paramref name="y"/>)
+        /// avoids unwalkable terrain/buildings on <see cref="DXWorldGrid"/> and avoids overlapping any
+        /// static obstacle or another dynamic unit's collision core in <see cref="DXPhysicWorld"/>.
+        /// </summary>
+        public static bool IsSafeAsyncPlayerSnapTarget(DXEntity entity, float x, float y, int nCells)
+        {
+            if (entity == null || entity.Disposed) return false;
+            if (float.IsNaN(x) || float.IsInfinity(x) || float.IsNaN(y) || float.IsInfinity(y))
+                return false;
+
+            float maxCoord = nCells > 1 ? nCells - 0.5f : 10000f;
+            if (x < 0.5f || y < 0.5f || x > maxCoord || y > maxCoord)
+                return false;
+
+            int cx = (int)x;
+            int cy = (int)y;
+            uint pathMask = GetEntityPathfindingMask(entity);
+            if (pathMask == uint.MaxValue)
+                pathMask = 1u;
+
+            if (!DXWorldGrid.ExistCell(cx, cy) || !DXWorldGrid.IsCellAvailable(cx, cy, pathMask))
+                return false;
+
+            // Reject snapping tightly onto cliff/wall/building boundaries within unit body clearance margin.
+            const float edgeMargin = 0.14f;
+            int minCx = (int)(x - edgeMargin);
+            int maxCx = (int)(x + edgeMargin);
+            int minCy = (int)(y - edgeMargin);
+            int maxCy = (int)(y + edgeMargin);
+            for (int py = minCy; py <= maxCy; py++)
+            {
+                for (int px = minCx; px <= maxCx; px++)
+                {
+                    if (!DXWorldGrid.ExistCell(px, py) || !DXWorldGrid.IsCellAvailable(px, py, pathMask))
+                        return false;
+                }
+            }
+
+            if (DXPhysicWorld.Handle != IntPtr.Zero)
+            {
+                float selfWidth = Math.Max(0.4f, entity.Size.Width);
+                float checkRadius = Math.Max(0.18f, Math.Min(0.45f, selfWidth * 0.32f));
+                lock (DXPhysicWorld.Sync)
+                {
+                    var hits = DXPhysicWorld.EntitiesAt(new PointF(x, y), checkRadius, 14337u, _asyncSnapOverlapScratch);
+                    for (int i = 0; i < hits.Count; i++)
+                    {
+                        DXEntity blocker = hits[i];
+                        if (blocker == null || blocker.Disposed || blocker.ID == entity.ID)
+                            continue;
+                        if (blocker.PhysicalType != DXBodyType.Dynamic || IsStructureType(blocker.GetType()))
+                            return false;
+
+                        float dx = blocker.Position.X - x;
+                        float dy = blocker.Position.Y - y;
+                        float coreDist = Math.Max(0.22f, (selfWidth + blocker.Size.Width) * 0.20f);
+                        if (dx * dx + dy * dy < coreDist * coreDist)
+                            return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Resolves a collision-safe quantized snap destination for a player dynamic unit: tests the
+        /// proposed <paramref name="nx"/>/<paramref name="ny"/> first, then the un-damped Host delta,
+        /// then a 50% step. Returns false if all candidates would wedge into terrain/obstacles.
+        /// </summary>
+        public static bool TryFindSafeAsyncPlayerSnapTarget(
+            DXEntity entity,
+            ref float nx,
+            ref float ny,
+            int nCells,
+            float curX,
+            float curY,
+            float rawHostDx,
+            float rawHostDy)
+        {
+            if (IsSafeAsyncPlayerSnapTarget(entity, nx, ny, nCells))
+                return true;
+
+            float maxCoord = nCells > 1 ? nCells - 0.5f : 10000f;
+            float fullX = Math.Max(0.5f, Math.Min(maxCoord, Determinism.LockstepClock.QuantizeCoord(curX + rawHostDx)));
+            float fullY = Math.Max(0.5f, Math.Min(maxCoord, Determinism.LockstepClock.QuantizeCoord(curY + rawHostDy)));
+            if ((fullX != nx || fullY != ny) && IsSafeAsyncPlayerSnapTarget(entity, fullX, fullY, nCells))
+            {
+                nx = fullX;
+                ny = fullY;
+                return true;
+            }
+
+            float midX = Math.Max(0.5f, Math.Min(maxCoord, Determinism.LockstepClock.QuantizeCoord(curX + rawHostDx * 0.5f)));
+            float midY = Math.Max(0.5f, Math.Min(maxCoord, Determinism.LockstepClock.QuantizeCoord(curY + rawHostDy * 0.5f)));
+            if ((midX != nx || midY != ny) && IsSafeAsyncPlayerSnapTarget(entity, midX, midY, nCells))
+            {
+                nx = midX;
+                ny = midY;
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Clears stale CMovable path/direct-line state after async position snapping so the next
+        /// logic tick immediately re-evaluates obstacle clearance and re-pathfinds from the new spot
+        /// instead of pushing straight into walls or corners with old waypoints.
+        /// </summary>
+        public static void ResetMovablePathAfterAsyncTeleport(DXEntity entity, bool zeroVelocity)
+        {
+            if (entity == null || entity.Disposed) return;
+            try
+            {
+                if (_mGetEntityMovable != null && _mGetEntityMovable.DeclaringType.IsInstanceOfType(entity))
+                {
+                    object movable = _mGetEntityMovable.Invoke(entity, null);
+                    if (movable != null)
+                    {
+                        (_propMovablePath?.GetValue(movable) as IList)?.Clear();
+                        _fieldMovablePendingPathResult?.SetValue(movable, null);
+                        _fieldMovablePendingPath?.SetValue(movable, null);
+                        _fieldMovableDirectPathFlag?.SetValue(movable, false);
+                        _fieldMovableLastEvaluatedTarget?.SetValue(movable, new PointF(float.NaN, float.NaN));
+                        _propMovableMinDist?.SetValue(movable, float.MaxValue, null);
+                        _propMovableNTries?.SetValue(movable, 10, null);
+                    }
+                }
+
+                if (zeroVelocity)
+                {
+                    var body = entity.Body;
+                    if (body != null && body.Handle != IntPtr.Zero)
+                    {
+                        var zero = new PointF(0f, 0f);
+                        body.PhysicVelocity = zero;
+                        body.Velocity = zero;
+                    }
+                }
+            }
+            catch { }
+        }
+
         public static bool TryCaptureDynamicSpawnMeta(DXEntity entity, out ulong templateId, out byte teamRaw, out ulong targetId)
         {
             templateId = 0UL;
@@ -5575,6 +5738,14 @@ namespace TABCoopMod.Core
                 _mayorNameProp = _typeZXMayor.GetProperty("Name", IF);
                 _mayorLevelProp = _typeZXMayor.GetProperty("Level", IF);
                 _mayorBonusEntitiesProp = _typeZXMayor.GetProperty("IDBonusEntities", IF);
+                if (_pMayorNameProp == null) _pMayorNameProp = _mayorNameProp;
+                if (_pMayorIdProp == null) _pMayorIdProp = _mayorIdProp;
+                if (_pMayorLevelProp == null) _pMayorLevelProp = _mayorLevelProp;
+                if (_pMayorQuoteProp == null) _pMayorQuoteProp = _typeZXMayor.GetProperty("Quote", IF);
+                if (_pMayorActiveProp == null) _pMayorActiveProp = _typeZXMayor.GetProperty("Active", IF);
+                if (_pMayorCustomProp == null) _pMayorCustomProp = _typeZXMayor.GetProperty("Custom", IF);
+                if (_pMayorGenderProp == null) _pMayorGenderProp = _typeZXMayor.GetProperty("Gender", IF);
+                if (_pMayorFeaturesProp == null) _pMayorFeaturesProp = _typeZXMayor.GetProperty("Features", IF);
                 _mayorApplyMethod = AccessTools.Method(_typeZXMayor, ObfuscatedSymbols.Method_ZXMayor_Apply, new[] { LevelStateType });
                 if (_mayorApplyMethod == null)
                 {
@@ -5623,6 +5794,9 @@ namespace TABCoopMod.Core
                 {
                     ["id"] = _mayorIdProp != null ? Convert.ToString(_mayorIdProp.GetValue(mayor)) : Convert.ToString(kv.Key),
                     ["name"] = _mayorNameProp != null ? Convert.ToString(_mayorNameProp.GetValue(mayor)) : "?",
+                    ["quote"] = _pMayorQuoteProp != null ? (Convert.ToString(_pMayorQuoteProp.GetValue(mayor)) ?? string.Empty) : string.Empty,
+                    ["features"] = _pMayorFeaturesProp != null ? (Convert.ToString(_pMayorFeaturesProp.GetValue(mayor)) ?? string.Empty) : string.Empty,
+                    ["active"] = _pMayorActiveProp != null && Convert.ToBoolean(_pMayorActiveProp.GetValue(mayor)),
                     ["level"] = lvl,
                     ["bonusEntities"] = _mayorBonusEntitiesProp != null ? (Convert.ToString(_mayorBonusEntitiesProp.GetValue(mayor)) ?? string.Empty) : string.Empty,
                     ["bonusTechs"] = techNames,
@@ -5993,6 +6167,24 @@ namespace TABCoopMod.Core
             catch (Exception ex)
             {
                 ModLogger.Error("[GameBridge] TriggerMayorPopup failed", ex);
+                return false;
+            }
+        }
+
+        public static bool TriggerSelectedMayorsWindow()
+        {
+            try
+            {
+                object game = _mZXGameCurrent?.Invoke(null, null);
+                if (game == null || CurrentLevelState == null) return false;
+                var m = AccessTools.Method(TypeZXGame, ObfuscatedSymbols.Method_ZXGame_ShowSelectedMayors, Type.EmptyTypes);
+                if (m == null) return false;
+                m.Invoke(game, null);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Error("[GameBridge] TriggerSelectedMayorsWindow failed", ex);
                 return false;
             }
         }
@@ -9229,6 +9421,25 @@ namespace TABCoopMod.Core
             returnFactor = (float)_pDefReturnFactor.GetValue(dp);
         }
 
+        public static string GetZeroFeeMayorName() =>
+            IsGameLanguageChinese() ? "贸易行会特使" : "Trade Guild Envoy";
+
+        public static string GetZeroFeeMayorQuote() =>
+            IsGameLanguageChinese() ? "自由贸易将我们的殖民地紧密相连。" : "Free trade binds our colonies together.";
+
+        public static string GetZeroFeeMayorFeatures() =>
+            IsGameLanguageChinese()
+                ? "\u2022 市场盟友转账税率：降至 0%\n\u2022 全队生效（原为 20%）"
+                : "\u2022 Market ally transfer fee: 0%\n\u2022 Team-wide (was 20%)";
+
+        public static bool IsMayorActive(object mayorObj)
+        {
+            EnsureMayorMeta();
+            if (mayorObj == null || _pMayorActiveProp == null) return true;
+            try { return (bool)_pMayorActiveProp.GetValue(mayorObj); }
+            catch { return true; }
+        }
+
         public static void ApplyZeroFeeMayorToRegistry()
         {
             EnsureMayorMeta();
@@ -9240,11 +9451,14 @@ namespace TABCoopMod.Core
             {
                 object mayor = Activator.CreateInstance(TypeZXMayor);
                 _pMayorIdProp?.SetValue(mayor, Sync.FactionContextManager.CoopMayorZeroFeeId);
-                _pMayorNameProp?.SetValue(mayor, "Trade Guild Envoy (0% Transfer Fee)");
-                _pMayorQuoteProp?.SetValue(mayor, "Free trade binds our colonies together.");
+                _pMayorNameProp?.SetValue(mayor, GetZeroFeeMayorName());
+                _pMayorQuoteProp?.SetValue(mayor, GetZeroFeeMayorQuote());
                 _pMayorLevelProp?.SetValue(mayor, 1);
-                _pMayorActiveProp?.SetValue(mayor, true);
+                // Keep inactive until Multi-Faction mode explicitly enables it before mayor selection.
+                _pMayorActiveProp?.SetValue(mayor, false);
                 _pMayorCustomProp?.SetValue(mayor, false);
+                if (_pMayorGenderProp != null)
+                    _pMayorGenderProp.SetValue(mayor, Enum.ToObject(_pMayorGenderProp.PropertyType, 0));
                 _pMayorExtraGold?.SetValue(mayor, 0);
                 _pMayorExtraWood?.SetValue(mayor, 0);
                 _pMayorExtraStone?.SetValue(mayor, 0);
@@ -9595,7 +9809,13 @@ namespace TABCoopMod.Core
             ApplyZeroFeeMayorToRegistry();
             var dict = _mayorRegistryField?.GetValue(null) as IDictionary;
             if (dict == null || !dict.Contains(Sync.FactionContextManager.CoopMayorZeroFeeId)) return;
-            try { _pMayorActiveProp?.SetValue(dict[Sync.FactionContextManager.CoopMayorZeroFeeId], active); }
+            try
+            {
+                object mayor = dict[Sync.FactionContextManager.CoopMayorZeroFeeId];
+                _pMayorActiveProp?.SetValue(mayor, active);
+                _pMayorNameProp?.SetValue(mayor, GetZeroFeeMayorName());
+                _pMayorQuoteProp?.SetValue(mayor, GetZeroFeeMayorQuote());
+            }
             catch { }
         }
 

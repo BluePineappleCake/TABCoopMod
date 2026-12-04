@@ -219,6 +219,7 @@ namespace TABCoopMod.Sync
         public const double AsyncPosAlignCooldownMs = 2000.0;
         public const double AsyncSoftPosAlignCooldownMs = 8000.0;
         public const int EntityPosRealignCooldownTicks = 180;
+        public const int PlayerUnitPosRealignCooldownTicks = 55;
 
         private const byte SampleKindOtherStatic = 0;
         private const byte SampleKindStructure = 1;
@@ -233,14 +234,51 @@ namespace TABCoopMod.Sync
         }
 
         // Per-owner differential alignment (docs/11 Section 1)
+        public static bool EnableReverseUnitAlign = false;        // Single Host authority eliminates Client->Host->Client3 ping-pong & unvalidated Host jumps
         public const int OwnershipLeaseTicks = 300;               // 10s max lease
         public const int OwnershipIdleGraceTicks = 90;            // 3s idle grace after last order
-        public const float SelfOwnedHostOverrideThreshold = 3.5f; // Client skips Host soft nudges < 3.5 cells for own units
+        public const float SelfOwnedHostOverrideThreshold = 1.50f; // Converge smoothly before units run away >= 3.5 cells
         public const float ReverseAlignMinThreshold = 0.25f;      // Keep Host/Client owned squad within ~0.2-0.3 cells
         public const int MaxReverseAlignUnitsPerReport = 64;
         private const int MaxFavorKillsPerEpoch = 256;
         private const int MaxFavorKeepFarPerEpoch = 128;
         private const int MaxIsolatedTypeCollisions = 8;
+
+        // Multi-Faction & Archon controller-authoritative unit sync & unverified direct client zombie kills
+        public static bool EnableMultiFactionOwnerUnitAlign = true;
+        public static bool EnableArchonStickyOwnerSync = true;
+        public static bool EnableClientDirectZombieKill = true;
+        public const int FactionUnitPosSyncIntervalTicks = 15; // 0.5s at 30Hz
+        public const int FactionPosHistoryDepth = 16;          // 240 ticks (8s) same-tick history
+        public const float FactionUnitAlignDeadzoneCells = 0.35f;
+        public const float FactionUnitHardPathResetCells = 1.50f;
+        public const int MaxFactionUnitsPerSync = 512;
+        public const int MaxArchonStickyOwnedUnits = 4096;
+        public const int MaxDirectZombieKillBatch = 256;
+        public const int MaxRemoteZombieKillMemory = 4096;
+
+        public static bool IsControllerUnitPosSyncActive =>
+            IsSessionActive
+            && IsInSyncedLevel
+            && EnableAsyncPosAlign
+            && !IsStrictMode
+            && (IsMultiFactionActive ? EnableMultiFactionOwnerUnitAlign : EnableArchonStickyOwnerSync);
+
+        public static bool IsDirectZombieKillSyncActive =>
+            IsSessionActive
+            && IsInSyncedLevel
+            && EnableAsyncPosAlign
+            && !IsStrictMode
+            && EnableClientDirectZombieKill;
+
+        public static bool IsArchonStickyOwnerSyncActive =>
+            IsSessionActive
+            && IsInSyncedLevel
+            && !IsMultiFactionActive
+            && EnableArchonStickyOwnerSync;
+
+        public static bool IsArchonStickyOwnerRingsActive =>
+            IsArchonStickyOwnerSyncActive;
 
         public static bool HasVersionMismatch { get; private set; }
         public static string VersionMismatchSummary { get; private set; } = string.Empty;
@@ -683,6 +721,28 @@ namespace TABCoopMod.Sync
             public List<ZombieFavorKeepFarFix> KeepFarFixes;
         }
 
+        private struct FactionUnitPosEntry
+        {
+            public ulong Id;
+            public float X;
+            public float Y;
+        }
+
+        private sealed class PendingFactionUnitPosSync
+        {
+            public int Generation;
+            public byte AuthoritativeOwner;
+            public int Tick;
+            public List<FactionUnitPosEntry> Units;
+        }
+
+        private sealed class PendingClientZombieKill
+        {
+            public int Generation;
+            public byte SenderSlot;
+            public List<ulong> ZombieIds;
+        }
+
         /// <summary>
         /// Lightweight 16x16 coarse spatial grid of live player structures and units used to evaluate
         /// player-favorable zombie position alignment with O(1) pruning for non-frontline zombies.
@@ -889,12 +949,34 @@ namespace TABCoopMod.Sync
             new ConcurrentQueue<PendingReverseAlignApply>();
         private static readonly ConcurrentQueue<PendingZombieFavorAlign> _incomingZombieFavorAlignQueue =
             new ConcurrentQueue<PendingZombieFavorAlign>();
+        private static readonly ConcurrentQueue<PendingFactionUnitPosSync> _incomingFactionUnitPosQueue =
+            new ConcurrentQueue<PendingFactionUnitPosSync>();
+        private static readonly ConcurrentQueue<PendingClientZombieKill> _incomingClientZombieKillQueue =
+            new ConcurrentQueue<PendingClientZombieKill>();
+        private static readonly Dictionary<byte, PendingFactionUnitPosSync> _deferredFactionUnitPosByOwner =
+            new Dictionary<byte, PendingFactionUnitPosSync>();
+        private static readonly Dictionary<int, Dictionary<ulong, PointF>> _factionPosHistory =
+            new Dictionary<int, Dictionary<ulong, PointF>>();
+        private static readonly Queue<int> _factionPosHistoryOrder = new Queue<int>();
+        private static readonly Dictionary<ulong, int> _lastFactionPosSyncedTick = new Dictionary<ulong, int>();
+        private static readonly List<KeyValuePair<ulong, byte>> _scratchFactionOwners =
+            new List<KeyValuePair<ulong, byte>>(256);
+        private static readonly object _zombieKillSync = new object();
+        private static readonly List<ulong> _pendingOutboundZombieKills = new List<ulong>(64);
+        private static readonly HashSet<ulong> _pendingSentZombieKillSet = new HashSet<ulong>();
+        private static readonly HashSet<ulong> _remotelyKilledZombieIdSet = new HashSet<ulong>();
+        private static readonly Queue<ulong> _remotelyKilledZombieIdOrder = new Queue<ulong>();
+        private static double _lastDirectZombieKillLogMs = -100000.0;
+        private static double _lastFactionUnitPosLogMs = -100000.0;
         private static readonly object _clientEpochZombieLock = new object();
         private static readonly HashSet<ulong> _clientLastEpochAliveZombies = new HashSet<ulong>();
         private static int _clientLastEpochZombieTick = -1;
         private static readonly object _unitOwnershipSync = new object();
         private static readonly Dictionary<ulong, UnitOwnershipEntry> _unitOwnership =
             new Dictionary<ulong, UnitOwnershipEntry>();
+        private static readonly HashSet<ulong> _archonTrackedUnitIds = new HashSet<ulong>();
+        private static readonly Dictionary<ulong, byte> _archonBuildingTrainer = new Dictionary<ulong, byte>();
+        private static int _controllerUnitSyncCursor;
         private static volatile int _asyncGeneration;
         private static readonly HashSet<byte> _posSyncBuildInFlightPeers = new HashSet<byte>();
 
@@ -1131,13 +1213,20 @@ namespace TABCoopMod.Sync
             while (_incomingPosAlignQueue.TryDequeue(out _)) { }
             while (_incomingReverseAlignQueue.TryDequeue(out _)) { }
             while (_incomingZombieFavorAlignQueue.TryDequeue(out _)) { }
+            ClearMultiFactionLiveSyncQueues();
             Determinism.ZombieMidpointCanceller.Reset();
             lock (_clientEpochZombieLock)
             {
                 _clientLastEpochAliveZombies.Clear();
                 _clientLastEpochZombieTick = -1;
             }
-            lock (_unitOwnershipSync) _unitOwnership.Clear();
+            lock (_unitOwnershipSync)
+            {
+                _unitOwnership.Clear();
+                _archonTrackedUnitIds.Clear();
+                _archonBuildingTrainer.Clear();
+                _controllerUnitSyncCursor = 0;
+            }
             _peerLastSimTick.Clear();
             _peerLastSimTickWallMs.Clear();
             _peerSmoothedMsptMs.Clear();
@@ -1153,6 +1242,25 @@ namespace TABCoopMod.Sync
             _hostWaitLastTickChangeTicks = -1000.0;
             _hostWaitLastLogTicks = -1000.0;
             _hostWaitLastBannerTicks = -1000.0;
+        }
+
+        private static void ClearMultiFactionLiveSyncQueues()
+        {
+            while (_incomingFactionUnitPosQueue.TryDequeue(out _)) { }
+            while (_incomingClientZombieKillQueue.TryDequeue(out _)) { }
+            _deferredFactionUnitPosByOwner.Clear();
+            _factionPosHistory.Clear();
+            _factionPosHistoryOrder.Clear();
+            _lastFactionPosSyncedTick.Clear();
+            _lastDirectZombieKillLogMs = -100000.0;
+            _lastFactionUnitPosLogMs = -100000.0;
+            lock (_zombieKillSync)
+            {
+                _pendingOutboundZombieKills.Clear();
+                _pendingSentZombieKillSet.Clear();
+                _remotelyKilledZombieIdSet.Clear();
+                _remotelyKilledZombieIdOrder.Clear();
+            }
         }
 
         public static int RollNewGameSeed()
@@ -1913,6 +2021,7 @@ namespace TABCoopMod.Sync
             _peerLastPosSyncSentTicks.Clear();
             _peerLastFullPosAlignSentTicks.Clear();
             _lastEntityPosCorrectedTick.Clear();
+            ClearMultiFactionLiveSyncQueues();
             _pendingHostSnapshotExport = false;
             _pendingClientSnapshotLoadPath = null;
             _lateJoinInProgress = false;
@@ -1920,6 +2029,7 @@ namespace TABCoopMod.Sync
             _lateJoinForcedPause = false;
             if (!preserveRejectReason)
                 _pendingJoinRejectReason = null;
+            ResetClientReconnectState();
             _pendingBroadcastSavBytes = null;
             _pendingBroadcastChkText = null;
             _kickingLoadFade = false;
@@ -2043,6 +2153,7 @@ namespace TABCoopMod.Sync
             _lateJoinPeerId = 0;
             _lateJoinForcedPause = false;
             _pendingJoinRejectReason = null;
+            ResetClientReconnectState();
             _pendingBroadcastSavBytes = null;
             _pendingBroadcastChkText = null;
             _kickingLoadFade = false;
@@ -3359,6 +3470,8 @@ namespace TABCoopMod.Sync
             _hasEnteredSyncedLevelInMatch = true;
             IsInSyncedLevel = true;
             CommandInterceptor.IsInterceptionEnabled = true;
+            if (!IsMultiFactionActive && EnableArchonStickyOwnerSync)
+                SeedArchonTrackedPlayerUnitsAfterLoad();
             RoomPhase = LobbyRoomPhase.InGame;
             HostActionHint = string.Empty;
             if (Transport.IsHost)
@@ -3490,10 +3603,29 @@ namespace TABCoopMod.Sync
             var game = DXGame.Current;
             if (game == null) return;
             Type movableType = GameBridge.TypeCMovable;
+            bool archonSticky = !IsMultiFactionActive && EnableArchonStickyOwnerSync;
 
             lock (_unitOwnershipSync)
             {
-                if (_unitOwnership.Count > 512)
+                if (archonSticky)
+                {
+                    if (_unitOwnership.Count > MaxArchonStickyOwnedUnits)
+                    {
+                        var dead = new List<ulong>();
+                        foreach (var kv in _unitOwnership)
+                        {
+                            DXEntity cur = game.GetEntityByID(kv.Key);
+                            if (cur == null || cur.Disposed)
+                                dead.Add(kv.Key);
+                        }
+                        for (int i = 0; i < dead.Count; i++)
+                        {
+                            _unitOwnership.Remove(dead[i]);
+                            _archonTrackedUnitIds.Remove(dead[i]);
+                        }
+                    }
+                }
+                else if (_unitOwnership.Count > 512)
                 {
                     var stale = new List<ulong>();
                     foreach (var kv in _unitOwnership)
@@ -3514,8 +3646,146 @@ namespace TABCoopMod.Sync
                     if (!GameBridge.IsPlayerEntity(e)) continue;
                     if (movableType != null && !GameBridge.HasComponent(e, movableType)) continue;
                     _unitOwnership[id] = new UnitOwnershipEntry { PlayerId = cmd.PlayerId, LastOrderTick = simTick };
+                    if (archonSticky)
+                        _archonTrackedUnitIds.Add(id);
                 }
             }
+        }
+
+        internal static void SeedArchonTrackedPlayerUnitsAfterLoad()
+        {
+            var game = DXGame.Current;
+            if (game == null || IsMultiFactionActive || !EnableArchonStickyOwnerSync) return;
+
+            var liveUnitIds = new List<ulong>(128);
+            Type tHuman = GameBridge.TypeHuman;
+            if (tHuman != null)
+            {
+                foreach (DXEntity e in game.EntitiesOfType(tHuman))
+                {
+                    if (e == null || e.Disposed || e.PhysicalType != DXBodyType.Dynamic) continue;
+                    if (!GameBridge.IsPlayerEntity(e) || GameBridge.IsZombieType(e.GetType())) continue;
+                    liveUnitIds.Add(e.ID);
+                }
+            }
+            else
+            {
+                foreach (DXEntity e in game.Entities)
+                {
+                    if (e == null || e.Disposed || e.PhysicalType != DXBodyType.Dynamic) continue;
+                    if (!GameBridge.IsPlayerEntity(e) || GameBridge.IsZombieType(e.GetType())) continue;
+                    liveUnitIds.Add(e.ID);
+                }
+            }
+
+            lock (_unitOwnershipSync)
+            {
+                _archonTrackedUnitIds.Clear();
+                for (int i = 0; i < liveUnitIds.Count; i++)
+                    _archonTrackedUnitIds.Add(liveUnitIds[i]);
+
+                if (_unitOwnership.Count > 0)
+                {
+                    var deadOwners = new List<ulong>();
+                    foreach (var kv in _unitOwnership)
+                    {
+                        DXEntity cur = game.GetEntityByID(kv.Key);
+                        if (cur == null || cur.Disposed)
+                            deadOwners.Add(kv.Key);
+                    }
+                    for (int i = 0; i < deadOwners.Count; i++)
+                        _unitOwnership.Remove(deadOwners[i]);
+                }
+            }
+
+            ModLogger.Info($"[ArchonStickyOwner] Seeded {liveUnitIds.Count} dynamic player units (stickyClaims={_unitOwnership.Count}).");
+        }
+
+        public static void RecordArchonSpawnedUnitOwner(DXEntity entity, byte explicitOwner)
+        {
+            if (entity == null || entity.Disposed || IsMultiFactionActive || !EnableArchonStickyOwnerSync)
+                return;
+            if (entity.PhysicalType != DXBodyType.Dynamic || !GameBridge.IsPlayerEntity(entity) || GameBridge.IsZombieType(entity.GetType()))
+                return;
+
+            int curTick = DXGame.Current?.IAIterationInt ?? 0;
+            lock (_unitOwnershipSync)
+            {
+                _archonTrackedUnitIds.Add(entity.ID);
+                if (explicitOwner >= 1 && explicitOwner <= 3 && !_unitOwnership.ContainsKey(entity.ID))
+                {
+                    _unitOwnership[entity.ID] = new UnitOwnershipEntry
+                    {
+                        PlayerId = explicitOwner,
+                        LastOrderTick = curTick
+                    };
+                }
+            }
+        }
+
+        public static void RemoveArchonTrackedUnit(ulong entityId)
+        {
+            if (entityId == 0UL) return;
+            lock (_unitOwnershipSync)
+            {
+                _archonTrackedUnitIds.Remove(entityId);
+                _unitOwnership.Remove(entityId);
+                _archonBuildingTrainer.Remove(entityId);
+            }
+        }
+
+        public static void SetArchonBuildingTrainer(ulong buildingId, byte playerId)
+        {
+            if (buildingId == 0UL || playerId < 1 || playerId > 3) return;
+            lock (_unitOwnershipSync)
+            {
+                if (_archonBuildingTrainer.Count > 1024)
+                    _archonBuildingTrainer.Clear();
+                _archonBuildingTrainer[buildingId] = playerId;
+            }
+        }
+
+        public static byte GetArchonBuildingTrainer(ulong buildingId)
+        {
+            if (buildingId == 0UL) return 0;
+            lock (_unitOwnershipSync)
+                return _archonBuildingTrainer.TryGetValue(buildingId, out byte owner) ? owner : (byte)0;
+        }
+
+        public static void CopyArchonUnitRingOwners(List<KeyValuePair<ulong, byte>> dest)
+        {
+            if (dest == null) return;
+            dest.Clear();
+            if (IsMultiFactionActive || !EnableArchonStickyOwnerSync) return;
+            lock (_unitOwnershipSync)
+            {
+                foreach (var kv in _unitOwnership)
+                {
+                    if (kv.Value.PlayerId >= 1 && kv.Value.PlayerId <= 3)
+                        dest.Add(new KeyValuePair<ulong, byte>(kv.Key, kv.Value.PlayerId));
+                }
+            }
+        }
+
+        private static byte ResolveEffectiveControllerOwner(DXEntity entity, out int lastOrderTick)
+        {
+            lastOrderTick = -1;
+            if (entity == null || entity.Disposed) return 0;
+            if (IsMultiFactionActive)
+                return FactionOwnershipTracker.GetOwner(entity);
+            if (!EnableArchonStickyOwnerSync)
+                return 1;
+
+            byte sticky = 0;
+            lock (_unitOwnershipSync)
+            {
+                if (_unitOwnership.TryGetValue(entity.ID, out var entry))
+                {
+                    sticky = entry.PlayerId;
+                    lastOrderTick = entry.LastOrderTick;
+                }
+            }
+            return (sticky >= 1 && sticky <= 3) ? sticky : (byte)1;
         }
 
         private static bool TryGetActiveUnitOwner(ulong entityId, int curTick, DXEntity entity, out byte ownerPlayerId)
@@ -3528,6 +3798,12 @@ namespace TABCoopMod.Sync
             {
                 if (!_unitOwnership.TryGetValue(entityId, out entry))
                     return false;
+            }
+
+            if (!IsMultiFactionActive && EnableArchonStickyOwnerSync)
+            {
+                ownerPlayerId = entry.PlayerId;
+                return ownerPlayerId > 0;
             }
 
             int age = curTick - entry.LastOrderTick;
@@ -3551,9 +3827,8 @@ namespace TABCoopMod.Sync
 
         /// <summary>
         /// Returns true if any player issued a deterministic lockstep command to this unit at or after
-        /// <paramref name="sampleTick"/> (within the active ownership lease window). An async alignment
-        /// packet sampled at <paramref name="sampleTick"/> predates that command and must not rewind or
-        /// overwrite the unit's post-command movement state.
+        /// <paramref name="sampleTick"/>. An async alignment packet sampled at <paramref name="sampleTick"/>
+        /// predates that command and must not rewind or overwrite the unit's post-command movement state.
         /// </summary>
         private static bool HasUnitOrderSinceTick(ulong entityId, int sampleTick, int liveSimTick)
         {
@@ -3564,16 +3839,19 @@ namespace TABCoopMod.Sync
                     return false;
             }
 
-            int liveAge = liveSimTick - entry.LastOrderTick;
-            if (liveAge < 0 || liveAge > OwnershipLeaseTicks)
-                return false;
+            if (IsMultiFactionActive || !EnableArchonStickyOwnerSync)
+            {
+                int liveAge = liveSimTick - entry.LastOrderTick;
+                if (liveAge < 0 || liveAge > OwnershipLeaseTicks)
+                    return false;
+            }
 
             return entry.LastOrderTick >= sampleTick;
         }
 
         private static List<OwnedUnitPosSample> CollectClientOwnedActiveUnits(int curTick, List<StateHasher.EntityPosSample> dynamicPositions)
         {
-            if (Transport == null || Transport.IsHost || !EnableAsyncPosAlign || dynamicPositions == null || dynamicPositions.Count == 0)
+            if (!EnableReverseUnitAlign || Transport == null || Transport.IsHost || !EnableAsyncPosAlign || dynamicPositions == null || dynamicPositions.Count == 0)
                 return null;
             var game = DXGame.Current;
             if (game == null) return null;
@@ -3990,6 +4268,86 @@ namespace TABCoopMod.Sync
             }
         }
 
+        // ---- Client link watchdog / auto re-handshake (v0.2.26) ----
+        // A client that lost its Steam lobby membership or stopped hearing from the Host on every path used to sit
+        // forever in a dead lockstep gate ("everything is inoperable"). The watchdog re-handshakes with the Host
+        // (re-entering the remembered lobby when needed); the Host answers through the normal late-join resync.
+        private const double ClientHostSilenceMs = 15000.0;
+        private const double ClientSelfLostSilenceMs = 5000.0;
+        private static bool _clientReconnectActive;
+        private static int _clientReconnectAttempts;
+        private static double _clientReconnectStartTicks = -1.0;
+        private static double _clientReconnectNextTicks = -1.0;
+
+        private static void ResetClientReconnectState()
+        {
+            _clientReconnectActive = false;
+            _clientReconnectAttempts = 0;
+            _clientReconnectStartTicks = -1.0;
+            _clientReconnectNextTicks = -1.0;
+        }
+
+        private static bool IsClientReconnectBenignRejectReason(string reason)
+        {
+            return !string.IsNullOrEmpty(reason)
+                && (reason.Contains("正在同步") || reason.Contains("正在加载"));
+        }
+
+        private static void UpdateClientLinkWatchdog()
+        {
+            if (Transport == null || Transport.IsHost || !IsSessionActive)
+            {
+                if (_clientReconnectActive) ResetClientReconnectState();
+                return;
+            }
+
+            var steam = UnwrapTransport() as SteamP2PTransport;
+            if (steam == null) return;
+
+            double now = DXHelper_Environment.Ticks;
+            double rxAgeMs = steam.GetMsSinceLastRx(1);
+            bool selfLost = steam.LocalLobbyMembershipLost;
+
+            bool snapshotBusy = IsSnapshotReloadOrBarrierInProgress
+                || _expectedChunks > 0
+                || _incomingChunks.Count > 0
+                || LockstepClock.LoadingLevel
+                || GameBridge.IsGameLoading()
+                || RoomPhase == LobbyRoomPhase.HostLoadingLevel;
+            bool silentInLevel = IsInSyncedLevel && !snapshotBusy && !_levelEndedSynced && rxAgeMs >= ClientHostSilenceMs;
+            bool selfLostSilent = selfLost && rxAgeMs >= ClientSelfLostSilenceMs;
+
+            if (!silentInLevel && !selfLostSilent)
+            {
+                if (_clientReconnectActive && rxAgeMs < 3000.0)
+                {
+                    ModLogger.Info($"[ClientReconnect] Link recovered after {_clientReconnectAttempts} attempt(s), {(now - _clientReconnectStartTicks) / 1000.0:F1}s (selfLost={selfLost}).");
+                    GameBridge.ShowTopBanner("与房主的连接已恢复", Color.SpringGreen, 3000);
+                    ResetClientReconnectState();
+                }
+                return;
+            }
+
+            if (!_clientReconnectActive)
+            {
+                _clientReconnectActive = true;
+                _clientReconnectAttempts = 0;
+                _clientReconnectStartTicks = now;
+                _clientReconnectNextTicks = now;
+                ModLogger.Warn($"[ClientReconnect] Host link considered dead (rxAge={(rxAgeMs == double.MaxValue ? -1.0 : rxAgeMs):F0}ms, selfLobbyLost={selfLost}, inLevel={IsInSyncedLevel}); starting automatic re-handshake.");
+            }
+
+            if (now < _clientReconnectNextTicks) return;
+
+            _clientReconnectAttempts++;
+            bool sent = steam.TryReconnectToHost(out string note);
+            double intervalMs = _clientReconnectAttempts <= 3 ? 3000.0 : (_clientReconnectAttempts <= 8 ? 6000.0 : 10000.0);
+            _clientReconnectNextTicks = now + intervalMs;
+            ModLogger.Info($"[ClientReconnect] Attempt #{_clientReconnectAttempts} sent={sent} ({note}); next in {intervalMs / 1000.0:F0}s.");
+            if (_clientReconnectAttempts == 1 || _clientReconnectAttempts % 3 == 0)
+                GameBridge.ShowTopBanner($"与房主连接中断，正在自动重连（第 {_clientReconnectAttempts} 次）...", Color.Orange, 3500);
+        }
+
         private static bool FlushPendingJoinRejectNotice()
         {
             if (string.IsNullOrEmpty(_pendingJoinRejectReason)) return false;
@@ -4107,6 +4465,7 @@ namespace TABCoopMod.Sync
             Transport?.PollEvents();
             if (FlushPendingJoinRejectNotice())
                 return;
+            UpdateClientLinkWatchdog();
             ProbeNetworkRtt();
 
             // Keep the engine's loader fades advancing while the Client waits to enter the level.
@@ -4410,6 +4769,14 @@ namespace TABCoopMod.Sync
                 if (IsMultiFactionActive)
                     WonderCrowdfundManager.TickResearchProgress();
                 RunEpochHashAndChecksum(completedTick);
+                if (IsSessionActive && IsInSyncedLevel && EnableAsyncPosAlign && !IsStrictMode
+                    && !LockstepClock.LoadingLevel && !IsSnapshotReloadOrBarrierInProgress && !GameBridge.IsLevelEnded())
+                {
+                    if (EnableClientDirectZombieKill)
+                        FlushPendingZombieKills();
+                    if (IsControllerUnitPosSyncActive && (completedTick % FactionUnitPosSyncIntervalTicks) == 0)
+                        CaptureAndBroadcastMultiFactionUnitPositions(completedTick);
+                }
             }
         }
 
@@ -5442,6 +5809,203 @@ namespace TABCoopMod.Sync
             }
         }
 
+        private static void WriteFactionUnitPosPayload(BinaryWriter w, byte authOwner, int gen, int tick, List<FactionUnitPosEntry> units)
+        {
+            w.Write(authOwner);
+            w.Write(gen);
+            w.Write(tick);
+            ushort cnt = (ushort)(units != null ? Math.Min(units.Count, MaxFactionUnitsPerSync) : 0);
+            w.Write(cnt);
+            for (int i = 0; i < cnt; i++)
+            {
+                w.Write(units[i].Id);
+                w.Write(units[i].X);
+                w.Write(units[i].Y);
+            }
+        }
+
+        private static void WriteClientZombieKillPayload(BinaryWriter w, int gen, byte senderSlot, List<ulong> ids)
+        {
+            w.Write(gen);
+            w.Write(senderSlot);
+            ushort cnt = (ushort)(ids != null ? ids.Count : 0);
+            w.Write(cnt);
+            for (int i = 0; i < cnt; i++)
+                w.Write(ids[i]);
+        }
+
+        public static void OnSyncedEntityDied(DXEntity entity)
+        {
+            if (entity == null || Transport == null) return;
+            if (!IsDirectZombieKillSyncActive)
+                return;
+            if (Transport.IsHost)
+                return;
+            if (LockstepClock.LoadingLevel || GameBridge.IsGameLoading() || IsSnapshotReloadOrBarrierInProgress
+                || _levelEndedSynced || GameBridge.IsLevelEnded())
+                return;
+
+            ulong id = entity.ID;
+            if (id == 0UL || (id & 0x8000000000000000UL) != 0UL)
+                return;
+            if (!GameBridge.IsZombieType(entity.GetType()))
+                return;
+
+            lock (_zombieKillSync)
+            {
+                if (_remotelyKilledZombieIdSet.Contains(id))
+                    return;
+                if (_pendingSentZombieKillSet.Add(id))
+                    _pendingOutboundZombieKills.Add(id);
+            }
+        }
+
+        private static void FlushPendingZombieKills()
+        {
+            if (Transport == null || Transport.IsHost) return;
+            if (!IsDirectZombieKillSyncActive) return;
+
+            List<ulong> batch = null;
+            lock (_zombieKillSync)
+            {
+                if (_pendingOutboundZombieKills.Count == 0) return;
+                int take = Math.Min(MaxDirectZombieKillBatch, _pendingOutboundZombieKills.Count);
+                batch = new List<ulong>(take);
+                for (int i = 0; i < take; i++)
+                    batch.Add(_pendingOutboundZombieKills[i]);
+                _pendingOutboundZombieKills.RemoveRange(0, take);
+                if (_pendingOutboundZombieKills.Count == 0 && _pendingSentZombieKillSet.Count > 1024)
+                    _pendingSentZombieKillSet.Clear();
+            }
+
+            if (batch == null || batch.Count == 0) return;
+            byte senderSlot = CommandInterceptor.LocalPlayerId;
+            if (senderSlot < 1 || senderSlot > 3)
+                senderSlot = GetFactionSlotForTransportId(Transport.LocalPlayerId);
+            int gen = _asyncGeneration;
+            Transport.SendToPeer(1, SendChannel.ReliableOrdered, PacketType.ClientZombieKill, w =>
+            {
+                WriteClientZombieKillPayload(w, gen, senderSlot, batch);
+            });
+        }
+
+        private static void CopyTrackedControllerOwnersForUnitSync(DXGame game, List<KeyValuePair<ulong, byte>> dest)
+        {
+            dest.Clear();
+            if (IsMultiFactionActive)
+            {
+                FactionOwnershipTracker.CopyTrackedOwners(dest);
+                return;
+            }
+
+            lock (_unitOwnershipSync)
+            {
+                if (_archonTrackedUnitIds.Count == 0) return;
+                List<ulong> dead = null;
+                foreach (ulong id in _archonTrackedUnitIds)
+                {
+                    DXEntity cur = game.GetEntityByID(id);
+                    if (cur == null || cur.Disposed)
+                    {
+                        (dead ?? (dead = new List<ulong>(8))).Add(id);
+                        continue;
+                    }
+                    byte owner = 1;
+                    if (_unitOwnership.TryGetValue(id, out var entry) && entry.PlayerId >= 1 && entry.PlayerId <= 3)
+                        owner = entry.PlayerId;
+                    dest.Add(new KeyValuePair<ulong, byte>(id, owner));
+                }
+                if (dead != null)
+                {
+                    for (int i = 0; i < dead.Count; i++)
+                    {
+                        _archonTrackedUnitIds.Remove(dead[i]);
+                        _unitOwnership.Remove(dead[i]);
+                    }
+                }
+            }
+        }
+
+        private static void CaptureAndBroadcastMultiFactionUnitPositions(int curTick)
+        {
+            if (!IsControllerUnitPosSyncActive || Transport == null)
+                return;
+            var game = DXGame.Current;
+            if (game == null) return;
+
+            CopyTrackedControllerOwnersForUnitSync(game, _scratchFactionOwners);
+            int totalTracked = _scratchFactionOwners.Count;
+            var snapshot = new Dictionary<ulong, PointF>(Math.Max(16, totalTracked));
+            List<FactionUnitPosEntry> outbound = null;
+
+            byte localPid = CommandInterceptor.LocalPlayerId;
+            if (localPid < 1 || localPid > 3)
+                localPid = Transport.IsHost ? (byte)1 : GetFactionSlotForTransportId(Transport.LocalPlayerId);
+            bool canSendLocal = Transport.IsHost || !IsMultiFactionActive || !FactionOwnershipTracker.IsExiled(localPid);
+
+            int startIdx = totalTracked > 0 ? (_controllerUnitSyncCursor % totalTracked) : 0;
+            for (int n = 0; n < totalTracked; n++)
+            {
+                int idx = (startIdx + n) % totalTracked;
+                var kv = _scratchFactionOwners[idx];
+                DXEntity e = game.GetEntityByID(kv.Key);
+                if (e == null || e.Disposed || e.PhysicalType != DXBodyType.Dynamic || GameBridge.IsZombieType(e.GetType()))
+                    continue;
+
+                float qx = LockstepClock.QuantizeCoord(e.Position.X);
+                float qy = LockstepClock.QuantizeCoord(e.Position.Y);
+                snapshot[kv.Key] = new PointF(qx, qy);
+
+                if (!canSendLocal) continue;
+                bool exiledInMf = IsMultiFactionActive && FactionOwnershipTracker.IsExiled(kv.Value);
+                bool sendThisUnit = kv.Value == localPid
+                    || (Transport.IsHost && kv.Value != 1 && !exiledInMf && !IsFactionSlotOnline(kv.Value));
+                if (sendThisUnit && (outbound == null || outbound.Count < MaxFactionUnitsPerSync))
+                {
+                    (outbound ?? (outbound = new List<FactionUnitPosEntry>(64))).Add(new FactionUnitPosEntry
+                    {
+                        Id = kv.Key,
+                        X = qx,
+                        Y = qy
+                    });
+                    if (outbound.Count == MaxFactionUnitsPerSync)
+                        _controllerUnitSyncCursor = (idx + 1) % totalTracked;
+                }
+            }
+            if (outbound == null || outbound.Count < MaxFactionUnitsPerSync)
+                _controllerUnitSyncCursor = 0;
+
+            if (!_factionPosHistory.ContainsKey(curTick))
+            {
+                _factionPosHistoryOrder.Enqueue(curTick);
+                while (_factionPosHistoryOrder.Count > FactionPosHistoryDepth)
+                {
+                    int oldTick = _factionPosHistoryOrder.Dequeue();
+                    _factionPosHistory.Remove(oldTick);
+                }
+            }
+            _factionPosHistory[curTick] = snapshot;
+
+            if (outbound == null || outbound.Count == 0)
+                return;
+
+            int gen = _asyncGeneration;
+            if (Transport.IsHost)
+            {
+                Transport.Broadcast(SendChannel.ReliableOrdered, PacketType.FactionUnitPosSync, w =>
+                {
+                    WriteFactionUnitPosPayload(w, localPid, gen, curTick, outbound);
+                });
+            }
+            else
+            {
+                Transport.SendToPeer(1, SendChannel.ReliableOrdered, PacketType.FactionUnitPosSync, w =>
+                {
+                    WriteFactionUnitPosPayload(w, localPid, gen, curTick, outbound);
+                });
+            }
+        }
+
         private static PointF GetLocalMouseWorldPos()
         {
             var levelSys = GameBridge.LevelSystemInstance;
@@ -5629,6 +6193,12 @@ namespace TABCoopMod.Sync
                     string reason = r.BaseStream.Position < r.BaseStream.Length
                         ? r.ReadString()
                         : "房间已满（最多 3 人）";
+                    if (_clientReconnectActive && IsClientReconnectBenignRejectReason(reason))
+                    {
+                        // Host is busy (syncing/loading) while we auto-reconnect: keep the session and retry later.
+                        ModLogger.Info($"[ClientReconnect] Host asked to retry later ({reason}); keeping session and retrying.");
+                        break;
+                    }
                     _pendingJoinRejectReason = reason;
                     break;
                 }
@@ -6395,6 +6965,124 @@ namespace TABCoopMod.Sync
                                 w.Write(state.CameraWorldArea.Height);
                             }
                         });
+                    }
+                    break;
+                }
+
+                case PacketType.FactionUnitPosSync:
+                {
+                    if (!IsControllerUnitPosSyncActive) break;
+                    byte wireOwner = r.ReadByte();
+                    int gen = r.ReadInt32();
+                    int msgTick = r.ReadInt32();
+                    ushort count = r.ReadUInt16();
+                    if (gen != _asyncGeneration || count == 0 || count > MaxFactionUnitsPerSync) break;
+
+                    var units = new List<FactionUnitPosEntry>(count);
+                    for (int i = 0; i < count; i++)
+                    {
+                        units.Add(new FactionUnitPosEntry
+                        {
+                            Id = r.ReadUInt64(),
+                            X = r.ReadSingle(),
+                            Y = r.ReadSingle()
+                        });
+                    }
+
+                    byte localPid = CommandInterceptor.LocalPlayerId;
+                    if (Transport.IsHost)
+                    {
+                        byte senderSlot = GetFactionSlotForTransportId(senderId);
+                        if (senderSlot < 1 || senderSlot > 3) senderSlot = wireOwner;
+                        if (senderSlot <= 1 || (IsMultiFactionActive && FactionOwnershipTracker.IsExiled(senderSlot))) break;
+
+                        _incomingFactionUnitPosQueue.Enqueue(new PendingFactionUnitPosSync
+                        {
+                            Generation = gen,
+                            AuthoritativeOwner = senderSlot,
+                            Tick = msgTick,
+                            Units = units
+                        });
+
+                        var peers = Transport.ConnectedPeers;
+                        if (peers != null)
+                        {
+                            for (int pi = 0; pi < peers.Count; pi++)
+                            {
+                                var p = peers[pi];
+                                if (p == null || p.PlayerId <= 1 || p.PlayerId == senderId) continue;
+                                Transport.SendToPeer(p.PlayerId, SendChannel.ReliableOrdered, PacketType.FactionUnitPosSync, w =>
+                                {
+                                    WriteFactionUnitPosPayload(w, senderSlot, gen, msgTick, units);
+                                });
+                            }
+                        }
+                    }
+                    else
+                    {
+                        if (wireOwner != localPid && wireOwner >= 1 && wireOwner <= 3)
+                        {
+                            _incomingFactionUnitPosQueue.Enqueue(new PendingFactionUnitPosSync
+                            {
+                                Generation = gen,
+                                AuthoritativeOwner = wireOwner,
+                                Tick = msgTick,
+                                Units = units
+                            });
+                        }
+                    }
+                    break;
+                }
+
+                case PacketType.ClientZombieKill:
+                {
+                    if (!IsDirectZombieKillSyncActive) break;
+                    int gen = r.ReadInt32();
+                    byte wireSlot = r.ReadByte();
+                    ushort count = r.ReadUInt16();
+                    if (gen != _asyncGeneration || count == 0 || count > MaxDirectZombieKillBatch * 4) break;
+
+                    var ids = new List<ulong>(count);
+                    for (int i = 0; i < count; i++)
+                        ids.Add(r.ReadUInt64());
+
+                    if (Transport.IsHost)
+                    {
+                        byte senderSlot = GetFactionSlotForTransportId(senderId);
+                        if (senderSlot < 1 || senderSlot > 3) senderSlot = wireSlot;
+                        _incomingClientZombieKillQueue.Enqueue(new PendingClientZombieKill
+                        {
+                            Generation = gen,
+                            SenderSlot = senderSlot,
+                            ZombieIds = ids
+                        });
+
+                        var peers = Transport.ConnectedPeers;
+                        if (peers != null)
+                        {
+                            for (int pi = 0; pi < peers.Count; pi++)
+                            {
+                                var p = peers[pi];
+                                if (p == null || p.PlayerId <= 1 || p.PlayerId == senderId) continue;
+                                Transport.SendToPeer(p.PlayerId, SendChannel.ReliableOrdered, PacketType.ClientZombieKill, w =>
+                                {
+                                    WriteClientZombieKillPayload(w, gen, senderSlot, ids);
+                                });
+                            }
+                        }
+                    }
+                    else
+                    {
+                        byte localPid = CommandInterceptor.LocalPlayerId;
+                        if (wireSlot != localPid)
+                        {
+                            _incomingClientZombieKillQueue.Enqueue(new PendingClientZombieKill
+                            {
+                                Generation = gen,
+                                SenderSlot = wireSlot,
+                                ZombieIds = ids
+                            });
+                        }
                     }
                     break;
                 }
@@ -7702,17 +8390,18 @@ namespace TABCoopMod.Sync
                         var d = item.Deltas[i];
                         if (item.CollidedIds != null && item.CollidedIds.Contains(d.Id))
                             continue;
-                        if (_lastEntityPosCorrectedTick.TryGetValue(d.Id, out int prevTick))
-                        {
-                            int elapsedTicks = item.Tick - prevTick;
-                            if (elapsedTicks >= 0 && elapsedTicks < EntityPosRealignCooldownTicks)
-                                continue;
-                        }
 
                         DXEntity e = game.GetEntityByID(d.Id);
                         if (e == null || e.Disposed || e.PhysicalType != DXBodyType.Dynamic) continue;
 
                         bool isZombie = GameBridge.IsZombieType(e.GetType());
+                        if (_lastEntityPosCorrectedTick.TryGetValue(d.Id, out int prevTick))
+                        {
+                            int elapsedTicks = item.Tick - prevTick;
+                            int cooldownTicks = isZombie ? EntityPosRealignCooldownTicks : PlayerUnitPosRealignCooldownTicks;
+                            if (elapsedTicks >= 0 && elapsedTicks < cooldownTicks)
+                                continue;
+                        }
                         float dist = (float)Math.Sqrt(d.Dx * d.Dx + d.Dy * d.Dy);
                         bool idNotShifted = !item.IdCounterDrifted
                             || (e.ID & LockstepClock.SpawnerScopedGuidMask) == LockstepClock.SpawnerScopedGuidPrefix;
@@ -7725,6 +8414,21 @@ namespace TABCoopMod.Sync
                         {
                             protectedSelfOwned++;
                             continue;
+                        }
+                        if (!isZombie && IsControllerUnitPosSyncActive)
+                        {
+                            byte ctrlOwner = ResolveEffectiveControllerOwner(e, out _);
+                            if (ctrlOwner == localPid || (ctrlOwner > 1 && IsFactionSlotOnline(ctrlOwner)))
+                            {
+                                protectedSelfOwned++;
+                                continue;
+                            }
+                            if (ctrlOwner > 0
+                                && _lastFactionPosSyncedTick.TryGetValue(e.ID, out int lastFacTick)
+                                && item.Tick <= lastFacTick)
+                            {
+                                continue;
+                            }
                         }
                         if (TryGetActiveUnitOwner(e.ID, liveSimTick, e, out byte ownerId)
                             && ownerId == localPid
@@ -7795,6 +8499,7 @@ namespace TABCoopMod.Sync
                                         else if (!isBoss)
                                         {
                                             _lastEntityPosCorrectedTick[e.ID] = item.Tick;
+                                            MarkZombieKilledRemotely(e.ID);
                                             if (GameBridge.TryCorrectLife(e, 0, forceKill: true))
                                                 defenseZoneKillsApplied++;
                                             (localDefenseKilledIds ?? (localDefenseKilledIds = new HashSet<ulong>())).Add(e.ID);
@@ -7841,6 +8546,7 @@ namespace TABCoopMod.Sync
                                             else if (!isBoss && item.ApplyCorrection)
                                             {
                                                 _lastEntityPosCorrectedTick[e.ID] = item.Tick;
+                                                MarkZombieKilledRemotely(e.ID);
                                                 if (GameBridge.TryCorrectLife(e, 0, forceKill: true))
                                                     defenseZoneKillsApplied++;
                                                 (localDefenseKilledIds ?? (localDefenseKilledIds = new HashSet<ulong>())).Add(e.ID);
@@ -7873,6 +8579,7 @@ namespace TABCoopMod.Sync
                                         else if (idNotShifted && item.ApplyCorrection && !GameBridge.IsBossZombieType(e.GetType()))
                                         {
                                             _lastEntityPosCorrectedTick[e.ID] = item.Tick;
+                                            MarkZombieKilledRemotely(e.ID);
                                             if (GameBridge.TryCorrectLife(e, 0, forceKill: true))
                                                 defenseZoneKillsApplied++;
                                             (localDefenseKilledIds ?? (localDefenseKilledIds = new HashSet<ulong>())).Add(e.ID);
@@ -7885,8 +8592,7 @@ namespace TABCoopMod.Sync
                                 }
                             }
                         }
-                        else if (dist > MaxAsyncNudgeCells
-                            && !PlayerDefenseCoarseGrid.IsZombieFallbackCellWalkable(nx, ny, nCells))
+                        else if (!GameBridge.TryFindSafeAsyncPlayerSnapTarget(e, ref nx, ref ny, nCells, e.Position.X, e.Position.Y, d.Dx, d.Dy))
                         {
                             continue;
                         }
@@ -7904,6 +8610,8 @@ namespace TABCoopMod.Sync
                             body.PositionComputed = newPos;
                             body.PhysicPosition = newPos;
                         }
+                        if (!isZombie)
+                            GameBridge.ResetMovablePathAfterAsyncTeleport(e, zeroVelocity: dist >= 1.5f);
                         if (isZombie && (dist > MaxAsyncNudgeCells
                             || e.Cell != prevCell
                             || (e.SceneObject != null && (!e.SceneObject.Visible || e.SceneObject.Opacity < 0.01f))))
@@ -7911,7 +8619,7 @@ namespace TABCoopMod.Sync
                             GameBridge.RefreshEntityFogVisibility(e);
                         }
                         _lastEntityPosCorrectedTick[e.ID] = item.Tick;
-                        if (dist <= 3.5f)
+                        if (dist <= MaxAsyncNudgeCells)
                             RenderVisualInterpolationPatch.RecordVisualSnapOffset(e.ID, -actualDx, -actualDy);
                         if (item.TargetFixes != null && item.TargetFixes.TryGetValue(e.ID, out var snappedTf)
                             && (item.CollidedIds == null || !item.CollidedIds.Contains(snappedTf.TargetEntityId)))
@@ -7961,8 +8669,17 @@ namespace TABCoopMod.Sync
                         bool posDrifted = item.DriftedPosIds15 != null && item.DriftedPosIds15.Contains(kv.Key);
                         DXEntity e = game.GetEntityByID(kv.Key);
                         if (e == null || e.Disposed || e.PhysicalType != DXBodyType.Dynamic) continue;
-                        if (!GameBridge.IsZombieType(e.GetType()) && HasUnitOrderSinceTick(e.ID, item.Tick, liveSimTick))
-                            continue;
+                        if (!GameBridge.IsZombieType(e.GetType()))
+                        {
+                            if (HasUnitOrderSinceTick(e.ID, item.Tick, liveSimTick))
+                                continue;
+                            if (IsControllerUnitPosSyncActive)
+                            {
+                                byte ctrlOwner = ResolveEffectiveControllerOwner(e, out _);
+                                if (ctrlOwner == localPid || (ctrlOwner > 1 && IsFactionSlotOnline(ctrlOwner)))
+                                    continue;
+                            }
+                        }
                         if (TryGetActiveUnitOwner(e.ID, liveSimTick, e, out byte ownerId) && ownerId == localPid)
                             continue;
                         if (GameBridge.TryAlignEntityCombatAndMoveTarget(
@@ -7995,6 +8712,8 @@ namespace TABCoopMod.Sync
                         if (lf.ExpectedTeamFilter == 2 && (e.PhysicalType != DXBodyType.Dynamic || !GameBridge.IsZombieType(et))) continue;
                         if (lf.ExpectedTeamFilter == 3 && !GameBridge.IsStructureType(et)) continue;
                         if (lf.ExpectedTeamFilter == 4 && (e.PhysicalType == DXBodyType.Dynamic || GameBridge.IsStructureType(et))) continue;
+                        if (lf.Kill && GameBridge.IsZombieType(et))
+                            MarkZombieKilledRemotely(e.ID);
                         if (GameBridge.TryCorrectLife(e, lf.Delta, lf.Kill))
                         {
                             if (lf.Kill) killsApplied++;
@@ -8097,6 +8816,7 @@ namespace TABCoopMod.Sync
                     {
                         DXEntity e = game.GetEntityByID(favor.KillZombieIds[i]);
                         if (e == null || e.Disposed || !GameBridge.IsZombieType(e.GetType())) continue;
+                        MarkZombieKilledRemotely(e.ID);
                         if (GameBridge.TryCorrectLife(e, 0, forceKill: true))
                             hostFavorKills++;
                     }
@@ -8164,6 +8884,7 @@ namespace TABCoopMod.Sync
                         }
                         else if (!isBoss && dist > MaxAsyncNudgeCells && hasHostCurDist && curDistSq <= PlayerDefenseCoarseGrid.MaxSafeRadiusSq)
                         {
+                            MarkZombieKilledRemotely(e.ID);
                             if (GameBridge.TryCorrectLife(e, 0, forceKill: true))
                                 hostFavorKills++;
                         }
@@ -8174,9 +8895,12 @@ namespace TABCoopMod.Sync
                     ModLogger.Info($"[ZombieFavorAlign] Applied from P{favor.SenderPlayerId} Tick={favor.Tick}: favorKills={hostFavorKills}, favorFar={hostFavorMoves}");
             }
 
+            DrainClientZombieKillQueue(curGen);
+            DrainFactionUnitPosQueue(curGen);
+
             while (_incomingReverseAlignQueue.TryDequeue(out var rev))
             {
-                if (rev.Generation != curGen || Transport == null || !Transport.IsHost) continue;
+                if (!EnableReverseUnitAlign || rev.Generation != curGen || Transport == null || !Transport.IsHost) continue;
                 if (!EnableAsyncPosAlign || rev.Units == null || rev.Units.Count == 0) continue;
                 if (!_tickPosCache.TryGetValue(rev.Tick, out var hostSamples) || hostSamples == null || hostSamples.Count == 0)
                     continue;
@@ -8219,33 +8943,257 @@ namespace TABCoopMod.Sync
                     if (dist < ReverseAlignMinThreshold || dist > MaxAsyncTeleportCells) continue;
 
                     float damping = dist < 2.2f ? 0.65f : 1.0f;
-                    float nx = LockstepClock.QuantizeCoord(e.Position.X + dx * damping);
-                    float ny = LockstepClock.QuantizeCoord(e.Position.Y + dy * damping);
-                    if (float.IsNaN(nx) || float.IsInfinity(nx) || float.IsNaN(ny) || float.IsInfinity(ny)) continue;
-
-                    nx = Math.Max(0.5f, Math.Min(maxCoord, nx));
-                    ny = Math.Max(0.5f, Math.Min(maxCoord, ny));
-                    float actualDx = nx - e.Position.X;
-                    float actualDy = ny - e.Position.Y;
-                    var newPos = new PointF(nx, ny);
-                    e.LastPosition = newPos;
-                    e.Position = newPos;
-                    var body = e.Body;
-                    if (body != null && body.Handle != IntPtr.Zero)
-                    {
-                        body.LastPositionComputed = newPos;
-                        body.PositionComputed = newPos;
-                        body.PhysicPosition = newPos;
-                    }
+                    if (!TryApplySafePlayerUnitSnap(e, dx, dy, dist, damping, nCells, maxCoord, resetPath: true, zeroVelocity: dist >= 1.5f))
+                        continue;
                     _lastEntityPosCorrectedTick[e.ID] = curTick;
-                    if (dist <= 3.5f)
-                        RenderVisualInterpolationPatch.RecordVisualSnapOffset(e.ID, -actualDx, -actualDy);
                     applied++;
                 }
 
                 if (applied > 0)
                     ModLogger.Info($"[AsyncReverseAlign] Client({rev.SenderPlayerId}) Tick={rev.Tick} applied={applied}/{rev.Units.Count}");
             }
+        }
+
+        private static bool TryApplySafePlayerUnitSnap(
+            DXEntity e,
+            float dx,
+            float dy,
+            float dist,
+            float damping,
+            int nCells,
+            float maxCoord,
+            bool resetPath,
+            bool zeroVelocity)
+        {
+            float nx = LockstepClock.QuantizeCoord(Math.Max(0.5f, Math.Min(maxCoord, e.Position.X + dx * damping)));
+            float ny = LockstepClock.QuantizeCoord(Math.Max(0.5f, Math.Min(maxCoord, e.Position.Y + dy * damping)));
+            if (float.IsNaN(nx) || float.IsInfinity(nx) || float.IsNaN(ny) || float.IsInfinity(ny))
+                return false;
+
+            if (!GameBridge.TryFindSafeAsyncPlayerSnapTarget(e, ref nx, ref ny, nCells, e.Position.X, e.Position.Y, dx, dy))
+                return false;
+
+            float actualDx = nx - e.Position.X;
+            float actualDy = ny - e.Position.Y;
+            var newPos = new PointF(nx, ny);
+            e.LastPosition = newPos;
+            e.Position = newPos;
+            var body = e.Body;
+            if (body != null && body.Handle != IntPtr.Zero)
+            {
+                body.LastPositionComputed = newPos;
+                body.PositionComputed = newPos;
+                body.PhysicPosition = newPos;
+            }
+            if (resetPath)
+                GameBridge.ResetMovablePathAfterAsyncTeleport(e, zeroVelocity: zeroVelocity);
+            if (dist <= MaxAsyncNudgeCells)
+                RenderVisualInterpolationPatch.RecordVisualSnapOffset(e.ID, -actualDx, -actualDy);
+            return true;
+        }
+
+        private static void MarkZombieKilledRemotely(ulong id)
+        {
+            if (id == 0UL) return;
+            lock (_zombieKillSync)
+            {
+                if (_remotelyKilledZombieIdSet.Add(id))
+                {
+                    _remotelyKilledZombieIdOrder.Enqueue(id);
+                    while (_remotelyKilledZombieIdOrder.Count > MaxRemoteZombieKillMemory)
+                    {
+                        ulong oldest = _remotelyKilledZombieIdOrder.Dequeue();
+                        _remotelyKilledZombieIdSet.Remove(oldest);
+                    }
+                }
+            }
+        }
+
+        private static void DrainClientZombieKillQueue(int curGen)
+        {
+            if (!IsDirectZombieKillSyncActive)
+            {
+                while (_incomingClientZombieKillQueue.TryDequeue(out _)) { }
+                return;
+            }
+
+            var game = DXGame.Current;
+            if (game == null) return;
+
+            int totalReceived = 0;
+            int executedKills = 0;
+            byte lastSender = 0;
+
+            while (_incomingClientZombieKillQueue.TryDequeue(out var batch))
+            {
+                if (batch.Generation != curGen || batch.ZombieIds == null || batch.ZombieIds.Count == 0)
+                    continue;
+                lastSender = batch.SenderSlot;
+                for (int i = 0; i < batch.ZombieIds.Count; i++)
+                {
+                    ulong zid = batch.ZombieIds[i];
+                    totalReceived++;
+                    MarkZombieKilledRemotely(zid);
+                    DXEntity e = game.GetEntityByID(zid);
+                    if (e == null || e.Disposed || !GameBridge.IsZombieType(e.GetType()))
+                        continue;
+                    if (GameBridge.TryCorrectLife(e, 0, forceKill: true))
+                        executedKills++;
+                }
+            }
+
+            if (executedKills > 0)
+            {
+                double now = DXHelper_Environment.Ticks;
+                if (ModLogger.IsVerbose || now < _lastDirectZombieKillLogMs || (now - _lastDirectZombieKillLogMs) >= 3000.0)
+                {
+                    _lastDirectZombieKillLogMs = now;
+                    ModLogger.Info($"[ClientZombieKill] Executed immediate kill batch (from P{lastSender}): killed={executedKills}/{totalReceived}");
+                }
+            }
+        }
+
+        private static void DrainFactionUnitPosQueue(int curGen)
+        {
+            if (!IsControllerUnitPosSyncActive)
+            {
+                while (_incomingFactionUnitPosQueue.TryDequeue(out _)) { }
+                _deferredFactionUnitPosByOwner.Clear();
+                return;
+            }
+
+            var game = DXGame.Current;
+            if (game == null || Transport == null) return;
+
+            int curTick = game.IAIterationInt;
+            byte localPid = CommandInterceptor.LocalPlayerId;
+            if (localPid < 1 || localPid > 3)
+                localPid = GetFactionSlotForTransportId(Transport.LocalPlayerId);
+
+            while (_incomingFactionUnitPosQueue.TryDequeue(out var msg))
+            {
+                if (msg.Generation != curGen || msg.AuthoritativeOwner == localPid || msg.Units == null || msg.Units.Count == 0)
+                    continue;
+                if (_deferredFactionUnitPosByOwner.TryGetValue(msg.AuthoritativeOwner, out var existing)
+                    && existing.Tick > msg.Tick)
+                    continue;
+                _deferredFactionUnitPosByOwner[msg.AuthoritativeOwner] = msg;
+            }
+
+            if (_deferredFactionUnitPosByOwner.Count == 0)
+                return;
+
+            int nCells = DXWorldGrid.NCells;
+            float maxCoord = nCells > 1 ? nCells - 0.5f : 10000f;
+            List<byte> readyOwners = null;
+
+            foreach (var kv in _deferredFactionUnitPosByOwner)
+            {
+                var pkt = kv.Value;
+                if (pkt.Generation != curGen)
+                {
+                    (readyOwners ?? (readyOwners = new List<byte>(4))).Add(kv.Key);
+                    continue;
+                }
+                if (curTick < pkt.Tick || (curTick == pkt.Tick && !_factionPosHistory.ContainsKey(pkt.Tick)))
+                {
+                    if (pkt.Tick - curTick > 180)
+                        (readyOwners ?? (readyOwners = new List<byte>(4))).Add(kv.Key);
+                    continue;
+                }
+
+                (readyOwners ?? (readyOwners = new List<byte>(4))).Add(kv.Key);
+                if (curTick - pkt.Tick > 240)
+                    continue;
+
+                bool hasSameTickHist = _factionPosHistory.TryGetValue(pkt.Tick, out var localAtTick);
+                if (!hasSameTickHist && curTick - pkt.Tick > 3)
+                    continue;
+
+                int applied = 0;
+                int unitCount = pkt.Units.Count;
+                for (int i = 0; i < unitCount; i++)
+                {
+                    var u = pkt.Units[i];
+                    DXEntity e = game.GetEntityByID(u.Id);
+                    if (e == null || e.Disposed || e.PhysicalType != DXBodyType.Dynamic || GameBridge.IsZombieType(e.GetType()))
+                        continue;
+
+                    byte curOwner = ResolveEffectiveControllerOwner(e, out int lastOrderTick);
+                    if (curOwner == localPid)
+                        continue;
+                    if (pkt.Tick < lastOrderTick)
+                        continue;
+
+                    bool hostCustodian = pkt.AuthoritativeOwner == 1
+                        && curOwner != 1
+                        && curOwner != localPid
+                        && !IsFactionSlotOnline(curOwner);
+                    if (curOwner != pkt.AuthoritativeOwner && !hostCustodian)
+                        continue;
+
+                    float refX, refY;
+                    if (hasSameTickHist && localAtTick.TryGetValue(u.Id, out PointF histPt))
+                    {
+                        refX = histPt.X;
+                        refY = histPt.Y;
+                    }
+                    else if (curTick - pkt.Tick <= 3)
+                    {
+                        refX = e.Position.X;
+                        refY = e.Position.Y;
+                    }
+                    else
+                    {
+                        continue;
+                    }
+
+                    float dx = u.X - refX;
+                    float dy = u.Y - refY;
+                    float dist = (float)Math.Sqrt(dx * dx + dy * dy);
+                    if (dist < FactionUnitAlignDeadzoneCells || dist > MaxUnshiftedPlayerUnitSnapCells)
+                        continue;
+
+                    float damping = dist < FactionUnitHardPathResetCells ? 0.65f : 1.0f;
+                    bool needResetPath = dist >= FactionUnitHardPathResetCells;
+                    if (!TryApplySafePlayerUnitSnap(e, dx, dy, dist, damping, nCells, maxCoord, resetPath: needResetPath, zeroVelocity: needResetPath))
+                        continue;
+
+                    _lastFactionPosSyncedTick[e.ID] = pkt.Tick;
+                    _lastEntityPosCorrectedTick[e.ID] = curTick;
+                    applied++;
+                }
+
+                if (applied > 0)
+                {
+                    double nowLog = DXHelper_Environment.Ticks;
+                    if (ModLogger.IsVerbose || nowLog < _lastFactionUnitPosLogMs || (nowLog - _lastFactionUnitPosLogMs) >= 3000.0)
+                    {
+                        _lastFactionUnitPosLogMs = nowLog;
+                        ModLogger.Info($"[FactionUnitPosAlign] Applied P{pkt.AuthoritativeOwner}->P{localPid} Tick={pkt.Tick} (cur={curTick}, mode={(IsMultiFactionActive ? "MF" : "Archon")}): applied={applied}/{unitCount}");
+                    }
+                }
+            }
+
+            if (readyOwners != null)
+            {
+                for (int i = 0; i < readyOwners.Count; i++)
+                    _deferredFactionUnitPosByOwner.Remove(readyOwners[i]);
+            }
+        }
+
+        private static bool IsFactionSlotOnline(byte slot)
+        {
+            if (slot == 1) return true;
+            var peers = GetEffectivePeers();
+            if (peers == null) return false;
+            for (int i = 0; i < peers.Count; i++)
+            {
+                var p = peers[i];
+                if (p != null && p.EffectiveFactionSlot == slot)
+                    return true;
+            }
+            return false;
         }
 
         private static void TrySendPosDriftSync(
@@ -9299,7 +10247,7 @@ namespace TABCoopMod.Sync
                     int nearPlayerCompared = 0, nearPlayerDrifted001 = 0, nearPlayerDrifted5 = 0;
                     int lifeDiffCount = 0, missingOnHost = 0, missingOnClient = 0, missingNonZombieOnClient = 0;
                     int idTypeCollisions = 0, suspectedIdShiftCount = 0;
-                    float maxDelta = 0f;
+                    float maxDelta = 0f, nearPlayerMaxDelta = 0f;
                     ulong maxDeltaId = 0;
                     ulong hostMaxId = hostGlobalMaxId;
                     double sumSq = 0.0;
@@ -9522,6 +10470,8 @@ namespace TABCoopMod.Sync
                             maxDelta = dist;
                             maxDeltaId = hs.Id;
                         }
+                        if (isNearOrPlayer && dist > nearPlayerMaxDelta)
+                            nearPlayerMaxDelta = dist;
 
                         if (driftedPosIds15 != null && dist >= 0.15f)
                             driftedPosIds15.Add(hs.Id);
@@ -9826,7 +10776,7 @@ namespace TABCoopMod.Sync
                     float rmsDelta = drifted001 > 0 ? (float)Math.Sqrt(sumSq / drifted001) : 0f;
                     float nearPlayerRms = nearPlayerDrifted001 > 0 ? (float)Math.Sqrt(nearPlayerSumSq / nearPlayerDrifted001) : 0f;
                     bool exceededThreshold = maxDelta >= MaxAsyncTeleportCells;
-                    bool emergencyPosOverride = maxDelta >= 3.5f || rmsDelta >= 1.2f;
+                    bool emergencyPosOverride = nearPlayerMaxDelta >= 3.5f || nearPlayerRms >= 1.2f || rmsDelta >= 1.2f;
                     bool effectiveApplyPos = apply && (flagApplyPos || emergencyPosOverride);
                     // Only suppress zombie favor-kills on confirmed ID-collision / cross-type shift;
                     // never suppress them merely because an unrelated wilderness zombie exceeded 8.0 cells.

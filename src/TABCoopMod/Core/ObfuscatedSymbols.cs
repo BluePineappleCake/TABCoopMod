@@ -177,6 +177,10 @@ namespace TABCoopMod.Core
         public const string Method_CSelectable_UnselectAll     = "#=zClknEUY73pQc";
 
         public const string Field_CMovable_PendingPathRequest  = "#=ziMavkfK9ZJji";
+        public const string Field_CMovable_PathList            = "#=zzsKawqw=";
+        public const string Field_CMovable_PendingPathResult   = "#=zdzxO_Le$3wwY";
+        public const string Field_CMovable_LastEvaluatedTarget = "#=z9JIKTWpp7Yq$MVAAK977uS0=";
+        public const string Field_CMovable_DirectPathFlag      = "#=zSn7ypXwbKMSi";
 
         // ====================================================================
         // 8. ZX.ZXLevelState Members

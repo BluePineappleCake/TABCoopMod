@@ -1930,6 +1930,48 @@ namespace TABCoopMod.Patches
         }
     }
 
+    [HarmonyPatch]
+    public static class Patch_ZXMayor_Name_Custom
+    {
+        public static MethodBase TargetMethod() =>
+            GameBridge.TypeZXMayor != null ? AccessTools.PropertyGetter(GameBridge.TypeZXMayor, "Name") : null;
+
+        [HarmonyPostfix]
+        public static void Postfix(object __instance, ref string __result)
+        {
+            if (__instance != null && GameBridge.GetMayorId(__instance) == FactionContextManager.CoopMayorZeroFeeId)
+                __result = GameBridge.GetZeroFeeMayorName();
+        }
+    }
+
+    [HarmonyPatch]
+    public static class Patch_ZXMayor_Quote_Custom
+    {
+        public static MethodBase TargetMethod() =>
+            GameBridge.TypeZXMayor != null ? AccessTools.PropertyGetter(GameBridge.TypeZXMayor, "Quote") : null;
+
+        [HarmonyPostfix]
+        public static void Postfix(object __instance, ref string __result)
+        {
+            if (__instance != null && GameBridge.GetMayorId(__instance) == FactionContextManager.CoopMayorZeroFeeId)
+                __result = GameBridge.GetZeroFeeMayorQuote();
+        }
+    }
+
+    [HarmonyPatch]
+    public static class Patch_ZXMayor_Features_Custom
+    {
+        public static MethodBase TargetMethod() =>
+            GameBridge.TypeZXMayor != null ? AccessTools.PropertyGetter(GameBridge.TypeZXMayor, "Features") : null;
+
+        [HarmonyPostfix]
+        public static void Postfix(object __instance, ref string __result)
+        {
+            if (__instance != null && GameBridge.GetMayorId(__instance) == FactionContextManager.CoopMayorZeroFeeId)
+                __result = GameBridge.GetZeroFeeMayorFeatures();
+        }
+    }
+
     // ========================================================================
     // 4. Faction Minimap & Selection/Ring Color Override (ZXEntity.MinimapColor)
     // ========================================================================

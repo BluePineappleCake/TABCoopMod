@@ -57,6 +57,8 @@ namespace TABCoopMod.Networking
         StateChecksumDetailResponse = 0x35,
         ManualResyncRequest = 0x36,
         ZombieMidpointSync = 0x37,
+        FactionUnitPosSync = 0x38,
+        ClientZombieKill = 0x39,
         AllyCursorAndCamera = 0x40,
         TacticalPing = 0x41,
         RttPing = 0x42,
