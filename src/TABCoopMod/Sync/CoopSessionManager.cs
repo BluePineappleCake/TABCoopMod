@@ -63,6 +63,8 @@ namespace TABCoopMod.Sync
         public const int ChunkSizeBytes = 32768; // 32 KB per reliable packet
         private const long SnapshotTxPendingHighWaterBytes = 512 * 1024;
         private const int SnapshotChunksPerPeerPerFrame = 8;
+        private const int MaxSnapshotChunkCount = (int.MaxValue / ChunkSizeBytes) + 1;
+        private const int MaxUnheadedSnapshotChunks = 64;
         public const int SyncSeed = 20261109;
 
         public static INetworkTransport Transport { get; private set; }
@@ -6297,11 +6299,22 @@ namespace TABCoopMod.Sync
 
                 case PacketType.SnapshotBegin:
                 {
+                    if (!HasRemainingBytes(r, 8) || !HasCompleteString(r, 12))
+                    {
+                        ModLogger.Warn("[CoopSessionManager] Ignored truncated SnapshotBegin packet.");
+                        break;
+                    }
+
                     int newSaveBytes = r.ReadInt32();
                     int newExpectedChunks = r.ReadInt32();
                     string newCheckContent = r.ReadString();
                     int newRandomSeed = r.ReadInt32();
                     long newEntityIdCounter = r.ReadInt64();
+                    if (!IsValidSnapshotHeader(newSaveBytes, newExpectedChunks))
+                    {
+                        ModLogger.Warn($"[CoopSessionManager] Ignored invalid SnapshotBegin header ({newSaveBytes} bytes, {newExpectedChunks} chunks).");
+                        break;
+                    }
 
                     bool isDuplicateOfAssembled = _expectedChunks <= 0
                         && _lastAssembledChunks > 0
@@ -6338,6 +6351,7 @@ namespace TABCoopMod.Sync
                     _incomingCheckContent = newCheckContent;
                     _incomingRandomSeed = newRandomSeed;
                     _incomingEntityIdCounter = newEntityIdCounter;
+                    PruneInvalidBufferedSnapshotChunks();
                     _firstUnheadedChunkRxTicks = -1.0;
                     _clientHostLoadingPhaseSinceTicks = -1.0;
                     _lastSnapshotRxTicks = DXHelper_Environment.Ticks;
@@ -6363,26 +6377,50 @@ namespace TABCoopMod.Sync
 
                 case PacketType.SnapshotChunk:
                 {
+                    if (!HasRemainingBytes(r, 8))
+                    {
+                        ModLogger.Warn("[CoopSessionManager] Ignored truncated SnapshotChunk header.");
+                        break;
+                    }
+
                     int chunkIdx = r.ReadInt32();
                     int len = r.ReadInt32();
+                    if (chunkIdx < 0 || chunkIdx >= MaxSnapshotChunkCount
+                        || len <= 0 || len > ChunkSizeBytes
+                        || !HasRemainingBytes(r, len))
+                    {
+                        ModLogger.Warn($"[CoopSessionManager] Ignored invalid SnapshotChunk ({chunkIdx}, {len} bytes).");
+                        break;
+                    }
+
+                    if (_expectedChunks > 0
+                        ? !IsValidSnapshotChunk(chunkIdx, len, _expectedSaveBytes, _expectedChunks)
+                        : !_incomingChunks.ContainsKey(chunkIdx) && _incomingChunks.Count >= MaxUnheadedSnapshotChunks)
+                    {
+                        ModLogger.Warn($"[CoopSessionManager] Ignored out-of-range SnapshotChunk ({chunkIdx}, {len} bytes).");
+                        break;
+                    }
+
                     byte[] data = r.ReadBytes(len);
+                    if (data.Length != len)
+                    {
+                        ModLogger.Warn($"[CoopSessionManager] Ignored incomplete SnapshotChunk ({chunkIdx}, expected {len} bytes, received {data.Length}).");
+                        break;
+                    }
                     // Chunks may arrive before SnapshotBegin and out of order (ChaosTransport jitter
                     // reorders even ReliableOrdered). Buffer by index; assemble once complete.
-                    if (chunkIdx >= 0)
+                    if (_incomingChunks.TryGetValue(chunkIdx, out var prevChunk) && prevChunk != null)
+                        _clientReceivedSnapshotBytes = Math.Max(0, _clientReceivedSnapshotBytes - prevChunk.Length);
+                    _incomingChunks[chunkIdx] = data;
+                    _clientReceivedSnapshotBytes += data.Length;
+                    _lastSnapshotRxTicks = DXHelper_Environment.Ticks;
+                    _clientHostLoadingPhaseSinceTicks = -1.0;
+                    if (_expectedChunks <= 0 && _firstUnheadedChunkRxTicks < 0.0)
+                        _firstUnheadedChunkRxTicks = _lastSnapshotRxTicks;
+                    if (_clientRxLastSampleTicks < 0.0)
                     {
-                        if (_incomingChunks.TryGetValue(chunkIdx, out var prevChunk) && prevChunk != null)
-                            _clientReceivedSnapshotBytes = Math.Max(0, _clientReceivedSnapshotBytes - prevChunk.Length);
-                        _incomingChunks[chunkIdx] = data;
-                        _clientReceivedSnapshotBytes += data.Length;
-                        _lastSnapshotRxTicks = DXHelper_Environment.Ticks;
-                        _clientHostLoadingPhaseSinceTicks = -1.0;
-                        if (_expectedChunks <= 0 && _firstUnheadedChunkRxTicks < 0.0)
-                            _firstUnheadedChunkRxTicks = _lastSnapshotRxTicks;
-                        if (_clientRxLastSampleTicks < 0.0)
-                        {
-                            _clientRxLastSampleTicks = _lastSnapshotRxTicks;
-                            _clientRxLastSampleBytes = _clientReceivedSnapshotBytes;
-                        }
+                        _clientRxLastSampleTicks = _lastSnapshotRxTicks;
+                        _clientRxLastSampleBytes = _clientReceivedSnapshotBytes;
                     }
                     if (ModLogger.IsVerbose || chunkIdx == 0 || _incomingChunks.Count == _expectedChunks || (_incomingChunks.Count % 32) == 0)
                     {
@@ -9845,6 +9883,12 @@ namespace TABCoopMod.Sync
 
         private static void OnPosDriftSyncChunkReceived(BinaryReader r)
         {
+            if (!HasRemainingBytes(r, 25))
+            {
+                ModLogger.Warn("[AsyncPosAlign] Ignored truncated PosDriftSyncChunk header.");
+                return;
+            }
+
             int seq = r.ReadInt32();
             int tick = r.ReadInt32();
             bool applyCorrection = r.ReadBoolean();
@@ -9852,7 +9896,28 @@ namespace TABCoopMod.Sync
             int chunkIdx = r.ReadInt32();
             int compressedTotalLen = r.ReadInt32();
             int len = r.ReadInt32();
+            long expectedTotalChunks = compressedTotalLen > 0
+                ? ((long)compressedTotalLen + ChunkSizeBytes - 1) / ChunkSizeBytes
+                : 0;
+            long chunkOffset = (long)chunkIdx * ChunkSizeBytes;
+            int expectedChunkLen = chunkIdx >= 0 && chunkOffset < compressedTotalLen
+                ? (int)Math.Min(ChunkSizeBytes, compressedTotalLen - chunkOffset)
+                : 0;
+            if (compressedTotalLen <= 0 || totalChunks != expectedTotalChunks
+                || chunkIdx < 0 || chunkIdx >= totalChunks
+                || len <= 0 || len != expectedChunkLen
+                || !HasRemainingBytes(r, len))
+            {
+                ModLogger.Warn($"[AsyncPosAlign] Ignored invalid PosDriftSyncChunk (seq={seq}, chunk={chunkIdx}/{totalChunks}, length={len}/{compressedTotalLen}).");
+                return;
+            }
+
             byte[] part = r.ReadBytes(len);
+            if (part.Length != len)
+            {
+                ModLogger.Warn($"[AsyncPosAlign] Ignored incomplete PosDriftSyncChunk (seq={seq}, expected {len} bytes, received {part.Length}).");
+                return;
+            }
 
             if (!_posSyncIncoming.TryGetValue(seq, out var buf))
             {
@@ -9864,6 +9929,21 @@ namespace TABCoopMod.Sync
                     CompressedTotalLen = compressedTotalLen
                 };
                 _posSyncIncoming[seq] = buf;
+            }
+            else if (buf.SimTick != tick
+                || buf.ApplyCorrection != applyCorrection
+                || buf.TotalChunks != totalChunks
+                || buf.CompressedTotalLen != compressedTotalLen)
+            {
+                _posSyncIncoming.Remove(seq);
+                ModLogger.Warn($"[AsyncPosAlign] Discarded inconsistent PosDriftSyncChunk sequence {seq}.");
+                return;
+            }
+
+            if (buf.Chunks.ContainsKey(chunkIdx))
+            {
+                ModLogger.Warn($"[AsyncPosAlign] Ignored duplicate PosDriftSyncChunk (seq={seq}, chunk={chunkIdx}).");
+                return;
             }
             buf.Chunks[chunkIdx] = part;
             if (buf.Chunks.Count < buf.TotalChunks) return;
@@ -9879,6 +9959,11 @@ namespace TABCoopMod.Sync
                 if (!buf.Chunks.TryGetValue(i, out byte[] p)) return;
                 Buffer.BlockCopy(p, 0, compressed, offset, p.Length);
                 offset += p.Length;
+            }
+            if (offset != compressed.Length)
+            {
+                ModLogger.Warn($"[AsyncPosAlign] Discarded incomplete PosDriftSync sequence {seq} ({offset}/{compressed.Length} bytes).");
+                return;
             }
 
             bool hasClientPos = _tickPosCache.TryGetValue(buf.SimTick, out var clientSamples) && clientSamples != null;
@@ -11083,6 +11168,95 @@ namespace TABCoopMod.Sync
                 for (int i = 0; i < missing.Count; i++)
                     w.Write(missing[i]);
             });
+        }
+
+        private static bool HasRemainingBytes(BinaryReader reader, long count)
+        {
+            return reader != null
+                && reader.BaseStream != null
+                && reader.BaseStream.CanSeek
+                && count >= 0
+                && reader.BaseStream.Length - reader.BaseStream.Position >= count;
+        }
+
+        private static bool HasCompleteString(BinaryReader reader, long trailingBytes)
+        {
+            if (reader == null || reader.BaseStream == null || !reader.BaseStream.CanSeek)
+                return false;
+
+            Stream stream = reader.BaseStream;
+            long start = stream.Position;
+            try
+            {
+                int byteLength = 0;
+                for (int i = 0; i < 5; i++)
+                {
+                    if (!HasRemainingBytes(reader, 1))
+                        return false;
+
+                    int value = reader.ReadByte();
+                    if (i == 4 && (value & 0xF0) != 0)
+                        return false;
+
+                    byteLength |= (value & 0x7F) << (i * 7);
+                    if ((value & 0x80) == 0)
+                    {
+                        return byteLength >= 0
+                            && trailingBytes >= 0
+                            && HasRemainingBytes(reader, (long)byteLength + trailingBytes);
+                    }
+                }
+
+                return false;
+            }
+            finally
+            {
+                stream.Position = start;
+            }
+        }
+
+        private static bool IsValidSnapshotHeader(int saveBytes, int expectedChunks)
+        {
+            if (saveBytes <= 0 || expectedChunks <= 0 || expectedChunks > MaxSnapshotChunkCount)
+                return false;
+
+            long requiredChunks = ((long)saveBytes + ChunkSizeBytes - 1) / ChunkSizeBytes;
+            return expectedChunks == requiredChunks;
+        }
+
+        private static bool IsValidSnapshotChunk(int chunkIdx, int len, int saveBytes, int expectedChunks)
+        {
+            if (!IsValidSnapshotHeader(saveBytes, expectedChunks)
+                || chunkIdx < 0 || chunkIdx >= expectedChunks
+                || len <= 0 || len > ChunkSizeBytes)
+                return false;
+
+            long offset = (long)chunkIdx * ChunkSizeBytes;
+            int expectedLength = (int)Math.Min(ChunkSizeBytes, saveBytes - offset);
+            return expectedLength > 0 && len == expectedLength;
+        }
+
+        private static void PruneInvalidBufferedSnapshotChunks()
+        {
+            if (_incomingChunks.Count == 0) return;
+
+            var invalidChunkIndexes = new List<int>();
+            foreach (var entry in _incomingChunks)
+            {
+                if (entry.Value == null
+                    || !IsValidSnapshotChunk(entry.Key, entry.Value.Length, _expectedSaveBytes, _expectedChunks))
+                    invalidChunkIndexes.Add(entry.Key);
+            }
+
+            foreach (int chunkIdx in invalidChunkIndexes)
+            {
+                if (_incomingChunks.TryGetValue(chunkIdx, out var chunk) && chunk != null)
+                    _clientReceivedSnapshotBytes = Math.Max(0, _clientReceivedSnapshotBytes - chunk.Length);
+                _incomingChunks.Remove(chunkIdx);
+            }
+
+            if (invalidChunkIndexes.Count > 0)
+                _clientRxLastSampleBytes = Math.Min(_clientRxLastSampleBytes, _clientReceivedSnapshotBytes);
         }
 
         private static void TryAssembleSnapshot()
