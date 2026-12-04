@@ -1,0 +1,9 @@
+{
+  "scenarioId": "dotnet-version-upgrade",
+  "operationId": "97ed7ca9-04a7-404a-940e-c7503ace4e56",
+  "description": "Upgrade .NET projects to newer .NET versions, including guidance on current release status, support lifecycle (LTS/STS), and recommended upgrade targets.",
+  "startTime": "2026-12-04T10:15:15.1691378Z",
+  "lastUpdateTime": "2026-12-04T10:15:15.3015781Z",
+  "properties": {},
+  "folderPath": ""
+}

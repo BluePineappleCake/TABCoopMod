@@ -1,0 +1,284 @@
+{
+  "packageGovernance": {
+    "totalDistinctPackages": 4,
+    "totalVersionDriftInstances": 0,
+    "targetFramework": "net481",
+    "packages": [
+      {
+        "name": "Krafs.Publicizer",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "2.2.1",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "2.2.1",
+            "projects": [
+              "TABCoopMod"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "Lib.Harmony",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "2.3.3",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "2.3.3",
+            "projects": [
+              "TABCoopMod"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "Microsoft.NETFramework.ReferenceAssemblies",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "1.0.3",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "1.0.3",
+            "projects": [
+              "TABCoopMod"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "Microsoft.NETFramework.ReferenceAssemblies.net46",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "1.0.3",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "1.0.3",
+            "projects": [
+              "TABCoopMod"
+            ],
+            "isRecommended": true
+          }
+        ]
+      }
+    ]
+  },
+  "projects": [
+    {
+      "name": "TABCoopMod",
+      "path": "TABCoopMod.csproj",
+      "isSdk": true,
+      "currentFrameworks": [
+        "net46"
+      ],
+      "targetFramework": "net481",
+      "dependencies": {
+        "packages": [
+          {
+            "name": "Krafs.Publicizer",
+            "version": "2.2.1",
+            "isTransitive": false,
+            "isGlobal": false,
+            "isImplicit": false,
+            "definedIn": [
+              {
+                "path": "TABCoopMod.csproj"
+              }
+            ],
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": ""
+          },
+          {
+            "name": "Lib.Harmony",
+            "version": "2.3.3",
+            "isTransitive": false,
+            "isGlobal": false,
+            "isImplicit": false,
+            "definedIn": [
+              {
+                "path": "TABCoopMod.csproj"
+              }
+            ],
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": ""
+          },
+          {
+            "name": "Microsoft.NETFramework.ReferenceAssemblies",
+            "version": "1.0.3",
+            "isTransitive": false,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": ""
+          },
+          {
+            "name": "Microsoft.NETFramework.ReferenceAssemblies.net46",
+            "version": "1.0.3",
+            "isTransitive": true,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": "",
+            "transitiveChain": [
+              "Microsoft.NETFramework.ReferenceAssemblies \u003E Microsoft.NETFramework.ReferenceAssemblies.net46"
+            ]
+          }
+        ],
+        "assemblies": [
+          {
+            "name": "System.Windows.Forms",
+            "version": "",
+            "isTransitive": false,
+            "definedIn": [
+              {
+                "path": "TABCoopMod.csproj"
+              }
+            ],
+            "compatibility": "valid"
+          },
+          {
+            "name": "System.Drawing",
+            "version": "",
+            "isTransitive": false,
+            "definedIn": [
+              {
+                "path": "TABCoopMod.csproj"
+              }
+            ],
+            "compatibility": "valid"
+          },
+          {
+            "name": "System.Web.Extensions",
+            "version": "",
+            "isTransitive": false,
+            "definedIn": [
+              {
+                "path": "TABCoopMod.csproj"
+              }
+            ],
+            "compatibility": "valid"
+          },
+          {
+            "name": "DXVision",
+            "version": "",
+            "isTransitive": false,
+            "definedIn": [
+              {
+                "path": "TABCoopMod.csproj"
+              }
+            ],
+            "physicalPath": "C:\\dev\\privat\\TABCoopMod\\lib\\DXVision.dll",
+            "compatibility": "valid"
+          },
+          {
+            "name": "DXPlatform_Desktop",
+            "version": "",
+            "isTransitive": false,
+            "definedIn": [
+              {
+                "path": "TABCoopMod.csproj"
+              }
+            ],
+            "physicalPath": "C:\\dev\\privat\\TABCoopMod\\lib\\DXPlatform_Desktop.dll",
+            "compatibility": "valid"
+          },
+          {
+            "name": "Steamworks.NET",
+            "version": "",
+            "isTransitive": false,
+            "definedIn": [
+              {
+                "path": "TABCoopMod.csproj"
+              }
+            ],
+            "physicalPath": "C:\\dev\\privat\\TABCoopMod\\lib\\Steamworks.NET.dll",
+            "compatibility": "valid"
+          },
+          {
+            "name": "TheyAreBillions",
+            "version": "",
+            "isTransitive": false,
+            "definedIn": [
+              {
+                "path": "TABCoopMod.csproj"
+              }
+            ],
+            "physicalPath": "C:\\dev\\privat\\TABCoopMod\\lib\\TheyAreBillions.exe",
+            "compatibility": "valid"
+          },
+          {
+            "name": "System.ValueTuple",
+            "version": "",
+            "isTransitive": false,
+            "definedIn": [
+              {
+                "path": "TABCoopMod.csproj"
+              }
+            ],
+            "physicalPath": "C:\\dev\\privat\\TABCoopMod\\lib\\System.ValueTuple.dll",
+            "compatibility": "valid"
+          },
+          {
+            "name": "SlimDX",
+            "version": "",
+            "isTransitive": false,
+            "definedIn": [
+              {
+                "path": "TABCoopMod.csproj"
+              }
+            ],
+            "physicalPath": "C:\\dev\\privat\\TABCoopMod\\lib\\SlimDX.dll",
+            "compatibility": "valid"
+          },
+          {
+            "name": "System",
+            "version": "",
+            "isTransitive": true,
+            "compatibility": "valid"
+          },
+          {
+            "name": "System.Runtime",
+            "version": "",
+            "isTransitive": true,
+            "compatibility": "valid"
+          },
+          {
+            "name": "System.Xml",
+            "version": "",
+            "isTransitive": true,
+            "compatibility": "valid"
+          },
+          {
+            "name": "System.IO.Compression",
+            "version": "",
+            "isTransitive": true,
+            "compatibility": "valid"
+          },
+          {
+            "name": "mscorlib",
+            "version": "",
+            "isTransitive": true,
+            "compatibility": "valid"
+          }
+        ],
+        "projectReferences": [],
+        "frameworkReferences": []
+      }
+    }
+  ]
+}

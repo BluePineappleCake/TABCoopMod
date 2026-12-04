@@ -1,0 +1,107 @@
+{
+  "settings": {
+    "components": {
+      "code": true,
+      "binaries": false
+    },
+    "targetId": "net481",
+    "targetDisplayName": ".NETFramework,Version=v4.8.1"
+  },
+  "analysisStartTime": "2026-12-04T10:17:17.0745591Z",
+  "analysisEndTime": "2026-12-04T10:17:22.7706886Z",
+  "privacyModeHelpUrl": "https://go.microsoft.com/fwlink/?linkid=2270980",
+  "stats": {
+    "summary": {
+      "projects": 1,
+      "issues": 1,
+      "incidents": 1,
+      "effort": 1
+    },
+    "charts": {
+      "severity": {
+        "Mandatory": 1,
+        "Optional": 0,
+        "Potential": 0,
+        "Information": 0
+      },
+      "category": {
+        "Project": 1
+      }
+    }
+  },
+  "projects": [
+    {
+      "path": "TABCoopMod.csproj",
+      "startingProject": true,
+      "issues": 1,
+      "storyPoints": 1,
+      "properties": {
+        "appName": "TABCoopMod",
+        "projectKind": "WinForms",
+        "frameworks": [
+          "net46"
+        ],
+        "languages": [
+          "C#"
+        ],
+        "tools": [
+          "MSBuild"
+        ],
+        "isSdkStyle": true,
+        "isTestProject": false,
+        "numberOfFiles": 58,
+        "numberOfCodeFiles": 58,
+        "linesTotal": 74755,
+        "linesOfCode": 74755,
+        "totalApiScanned": 76577,
+        "minLinesOfCodeToChange": 0,
+        "maxLinesOfCodeToChange": 0
+      },
+      "ruleInstances": [
+        {
+          "incidentId": "203bcd68-2615-4fef-8748-a13fdfff71d7",
+          "ruleId": "Project.0002",
+          "projectPath": "TABCoopMod.csproj",
+          "state": "Active",
+          "location": {
+            "snippetModel": {
+              "unrestricted": "Aktuelles Zielframework: net46\nEmpfohlenes Zielframework: net481-windows",
+              "protected": "Aktuelles Zielframework: net46\nEmpfohlenes Zielframework: net481-windows"
+            },
+            "kind": "File",
+            "path": "TABCoopMod.csproj",
+            "snippet": "Aktuelles Zielframework: net46\nEmpfohlenes Zielframework: net481-windows",
+            "protectedSnippet": "Aktuelles Zielframework: net46\nEmpfohlenes Zielframework: net481-windows",
+            "properties": {
+              "CurrentTargetFramework": "net46",
+              "RecommendedTargetFramework": "net481-windows"
+            }
+          }
+        }
+      ],
+      "features": []
+    }
+  ],
+  "rules": {
+    "Project.0002": {
+      "id": "Project.0002",
+      "isFeature": false,
+      "description": "Die Zielframeworks des Projekts m\u00FCssen in das neue Zielframework ge\u00E4ndert werden, das Sie f\u00FCr dieses Upgrade ausgew\u00E4hlt haben.\n\nW\u00E4hrend des Upgrades wird das Zielframework an die entsprechende Plattform angepasst, falls zutreffend. In einigen F\u00E4llen, f\u00FChrte das Upgrade des Projekts zu mehreren Zielframeworks, wenn es Features verwendete, die jetzt \u00FCber eigene Plattformen in modernen .NET-Frameworks (Windows, iOS, Android usw.) verf\u00FCgen.",
+      "label": "Die Zielframeworks des Projekts m\u00FCssen ge\u00E4ndert werden",
+      "severity": "Mandatory",
+      "effort": 1,
+      "links": [
+        {
+          "title": "\u00DCbersicht \u00FCber das Portieren von .NET\u00A0Framework zu .NET",
+          "url": "https://go.microsoft.com/fwlink/?linkid=2265227",
+          "isCustom": false
+        },
+        {
+          "title": ".NET-Projekt-SDKs",
+          "url": "https://go.microsoft.com/fwlink/?linkid=2265226",
+          "isCustom": false
+        }
+      ]
+    }
+  }
+}
