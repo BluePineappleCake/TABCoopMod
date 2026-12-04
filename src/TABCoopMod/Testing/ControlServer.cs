@@ -940,7 +940,7 @@ namespace TABCoopMod.Testing
                     CoopLobbyWindow.ForceHideWithoutStopping();
                     DXVision.GUI.DXModalScreen.CloseAll();
                     Sync.CoopSessionManager.SetHostLaunchIntent(Sync.HostLaunchKind.LoadSave);
-                    Sync.CoopSessionManager.SetHostRoomPhase(Sync.LobbyRoomPhase.HostLoadingLevel, "房主正在加载存档...");
+                    Sync.CoopSessionManager.SetHostRoomPhase(Sync.LobbyRoomPhase.HostLoadingLevel, (L.Zh ? "房主正在加载存档..." : "Host is loading the save..."));
                     GameBridge.PrepareForProgrammaticLoad();
                     GameBridge.LoadSaveFileAndEnter(save);
                     Sync.CoopSessionManager.NotifyExternalLoadStarted();

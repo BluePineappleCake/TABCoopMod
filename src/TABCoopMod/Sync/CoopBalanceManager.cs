@@ -157,22 +157,22 @@ namespace TABCoopMod.Sync
                 switch (preset)
                 {
                     case CoopBalancePreset.Vanilla:
-                        return "原版纯净 (100%原版尺寸与尸潮·零改动)";
+                        return (L.Zh ? "原版纯净 (100%原版尺寸与尸潮·零改动)" : "Vanilla (100% original size & waves, unchanged)");
                     case CoopBalancePreset.BalancedPlus:
-                        return "联机均衡+ (单基地同规模·后期特感与Boss升格)";
+                        return (L.Zh ? "联机均衡+ (单基地同规模·后期特感与Boss升格)" : "Co-op Balanced+ (same size per base, stronger late elites & bosses)");
                     default:
-                        return "联机均衡 (默认·适度扩图与原版配比尸潮)";
+                        return (L.Zh ? "联机均衡 (默认·适度扩图与原版配比尸潮)" : "Co-op Balanced (default, moderately larger map, vanilla wave mix)");
                 }
             }
 
             switch (preset)
             {
                 case CoopBalancePreset.Vanilla:
-                    return "原版纯净 (多基地原版配比·零升格)";
+                    return (L.Zh ? "原版纯净 (多基地原版配比·零升格)" : "Vanilla (multi-base, vanilla mix, no upscaling)");
                 case CoopBalancePreset.BalancedPlus:
-                    return "联机均衡+ (高压尸潮·极限特感与Boss挑战)";
+                    return (L.Zh ? "联机均衡+ (高压尸潮·极限特感与Boss挑战)" : "Co-op Balanced+ (heavy hordes, extreme elites & boss challenge)");
                 default:
-                    return "联机均衡 (默认·适度扩图与标准升格)";
+                    return (L.Zh ? "联机均衡 (默认·适度扩图与标准升格)" : "Co-op Balanced (default, moderately larger map, standard upscaling)");
             }
         }
 

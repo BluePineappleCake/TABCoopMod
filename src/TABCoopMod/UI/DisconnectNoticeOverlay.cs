@@ -120,7 +120,7 @@ namespace TABCoopMod.UI
                         x + 10f * u, by, 152f * u, bh,
                         9f * u,
                         Color.FromArgb(235, 32, 72, 112), Color.DeepSkyBlue, Color.White,
-                        "⏸ 暂停等待重连", ZBase + 2,
+                        (L.Zh ? "⏸ 暂停等待重连" : "⏸ Pause & wait for reconnect"), ZBase + 2,
                         () => CoopSessionManager.TogglePauseForDisconnectWait());
                     grid.AddObject(_btnPause);
 
@@ -128,7 +128,7 @@ namespace TABCoopMod.UI
                         x + 170f * u, by, 138f * u, bh,
                         9f * u,
                         Color.FromArgb(235, 112, 42, 32), Color.Coral, Color.White,
-                        "保存并退出", ZBase + 2,
+                        (L.Zh ? "保存并退出" : "Save & Quit"), ZBase + 2,
                         () => CoopSessionManager.HostSaveAndExitFromAlert());
                     grid.AddObject(_btnSaveExit);
 
@@ -136,7 +136,7 @@ namespace TABCoopMod.UI
                         x + 316f * u, by, 142f * u, bh,
                         9f * u,
                         Color.FromArgb(225, 42, 46, 54), Color.Gray, Color.LightGray,
-                        "隐藏提示 (保留位置)", ZBase + 2,
+                        (L.Zh ? "隐藏提示 (保留位置)" : "Hide notice (keep slot)"), ZBase + 2,
                         () =>
                         {
                             CoopSessionManager.DismissDisconnectAlert();
@@ -150,7 +150,7 @@ namespace TABCoopMod.UI
                         x + w - 134f * u, y + 44f * u, 124f * u, 24f * u,
                         8.5f * u,
                         Color.FromArgb(225, 42, 46, 54), Color.Gray, Color.LightGray,
-                        "隐藏提示", ZBase + 2,
+                        (L.Zh ? "隐藏提示" : "Hide notice"), ZBase + 2,
                         () =>
                         {
                             CoopSessionManager.DismissDisconnectAlert();
@@ -183,14 +183,14 @@ namespace TABCoopMod.UI
 
                 if (isHost)
                 {
-                    string msg = $"⚠ {name} (P{slot}·{colorTag}) 已断线（基地/部队保持原样）\n可暂停等待其通过 Steam「加入游戏」重连，或保存并退出：";
+                    string msg = (L.Zh ? $"⚠ {name} (P{slot}·{colorTag}) 已断线（基地/部队保持原样）\n可暂停等待其通过 Steam「加入游戏」重连，或保存并退出：" : $"⚠ {name} (P{slot}·{colorTag}) disconnected (base/units kept as is)\nYou can pause and wait for them to rejoin via Steam 'Join Game', or save and quit:");
                     if (!string.Equals(_lblMessage.Text, msg, StringComparison.Ordinal))
                         _lblMessage.Text = msg;
 
                     if (_btnPause != null)
                     {
                         bool paused = LockstepClock.PausedBySession || (DXGame.Current != null && DXGame.Current.Paused);
-                        string pauseLabel = paused ? "▶ 继续游戏" : "⏸ 暂停等待重连";
+                        string pauseLabel = paused ? (L.Zh ? "▶ 继续游戏" : "▶ Continue") : (L.Zh ? "⏸ 暂停等待重连" : "⏸ Pause & wait for reconnect");
                         Color border = paused ? Color.SpringGreen : Color.DeepSkyBlue;
                         Color bg = paused ? Color.FromArgb(235, 32, 92, 62) : Color.FromArgb(235, 32, 72, 112);
                         UpdateButtonVisual(_btnPause, pauseLabel, Color.White, bg, border);
@@ -198,7 +198,7 @@ namespace TABCoopMod.UI
                 }
                 else
                 {
-                    string msg = $"⚠ {name} (P{slot}·{colorTag}) 已断线（基地已保留）\n等待房主暂停等待其 Steam 重连或保存退出。";
+                    string msg = (L.Zh ? $"⚠ {name} (P{slot}·{colorTag}) 已断线（基地已保留）\n等待房主暂停等待其 Steam 重连或保存退出。" : $"⚠ {name} (P{slot}·{colorTag}) disconnected (base kept)\nWaiting for the host to pause for a Steam reconnect or save and quit.");
                     if (!string.Equals(_lblMessage.Text, msg, StringComparison.Ordinal))
                         _lblMessage.Text = msg;
                 }
@@ -213,10 +213,10 @@ namespace TABCoopMod.UI
         {
             switch (slot)
             {
-                case 1: return "蓝";
-                case 2: return "绿";
-                case 3: return "橙";
-                default: return "合作";
+                case 1: return (L.Zh ? "蓝" : "Blue");
+                case 2: return (L.Zh ? "绿" : "Green");
+                case 3: return (L.Zh ? "橙" : "Orange");
+                default: return (L.Zh ? "合作" : "Co-op");
             }
         }
 

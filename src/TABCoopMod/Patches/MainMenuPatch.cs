@@ -50,7 +50,7 @@ namespace TABCoopMod.Patches
                     typeof(ZXButtonLink),
                     BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
                     null,
-                    new object[] { "多人合作模式", new DXKeys[] { DXKeys.K } },
+                    new object[] { (L.Zh ? "多人合作模式" : "CO-OP MULTIPLAYER"), new DXKeys[] { DXKeys.K } },
                     null);
 
                 coopButton.Activated += _ =>

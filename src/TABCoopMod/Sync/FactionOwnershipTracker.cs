@@ -1026,21 +1026,21 @@ namespace TABCoopMod.Sync
                 GameBridge.UnselectAllEntities();
                 GameBridge.SetLevelSysCurrentCommandCenter(targetAllyCc);
                 GameBridge.NotifyLocalPlayerBannerAndSound(
-                    $"你的指挥中心已沦陷！剩余 {transferred} 个单位/建筑已移交 P{targetAllyId}（进入观战状态）",
+                    (L.Zh ? $"你的指挥中心已沦陷！剩余 {transferred} 个单位/建筑已移交 P{targetAllyId}（进入观战状态）" : $"Your command center has fallen! {transferred} remaining units/buildings handed to P{targetAllyId} (now spectating)"),
                     Color.OrangeRed,
                     5000);
             }
             else if (targetAllyId == CommandInterceptor.LocalPlayerId)
             {
                 GameBridge.NotifyLocalPlayerBannerAndSound(
-                    $"盟友 P{deadOwner} 指挥中心沦陷！你接管了其剩余 {transferred} 个单位/建筑",
+                    (L.Zh ? $"盟友 P{deadOwner} 指挥中心沦陷！你接管了其剩余 {transferred} 个单位/建筑" : $"Ally P{deadOwner}'s command center has fallen! You took over their {transferred} remaining units/buildings"),
                     Color.Gold,
                     5000);
             }
             else
             {
                 GameBridge.NotifyLocalPlayerBannerAndSound(
-                    $"盟友 P{deadOwner} 指挥中心沦陷！其剩余部队已移交 P{targetAllyId}",
+                    (L.Zh ? $"盟友 P{deadOwner} 指挥中心沦陷！其剩余部队已移交 P{targetAllyId}" : $"Ally P{deadOwner}'s command center has fallen! Their remaining forces were handed to P{targetAllyId}"),
                     Color.Orange,
                     4500);
             }

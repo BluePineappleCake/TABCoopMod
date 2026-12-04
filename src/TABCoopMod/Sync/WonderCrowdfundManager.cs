@@ -208,10 +208,10 @@ namespace TABCoopMod.Sync
         {
             switch (kind)
             {
-                case FunctionalWonderType.Telescope: return "木材工坊";
-                case FunctionalWonderType.Academy: return "石材工坊";
-                case FunctionalWonderType.Spire: return "铸造厂";
-                default: return "工坊";
+                case FunctionalWonderType.Telescope: return (L.Zh ? "木材工坊" : "Wood Workshop");
+                case FunctionalWonderType.Academy: return (L.Zh ? "石材工坊" : "Stone Workshop");
+                case FunctionalWonderType.Spire: return (L.Zh ? "铸造厂" : "Foundry");
+                default: return (L.Zh ? "工坊" : "Workshop");
             }
         }
 

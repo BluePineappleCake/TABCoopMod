@@ -107,7 +107,7 @@ namespace TABCoopMod.UI
                         ModLogger.Warn($"[ManualSyncButton] Click failed: {ex.Message}");
                     }
                 };
-                _button.Text = "手动同步 (F9)";
+                _button.Text = (L.Zh ? "手动同步 (F9)" : "Manual Sync (F9)");
                 UpdateArea();
                 grid.AddObject(_button);
             }

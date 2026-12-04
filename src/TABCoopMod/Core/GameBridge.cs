@@ -10586,14 +10586,14 @@ namespace TABCoopMod.Core
                     if (owner == Patches.CommandInterceptor.LocalPlayerId)
                     {
                         Commands.CommandExecutor.ShowBannerOutsideDet(
-                            "你的指挥中心已被感染！基地经济结算已中断，请清理周围僵尸并点击基地修复",
+                            (L.Zh ? "你的指挥中心已被感染！基地经济结算已中断，请清理周围僵尸并点击基地修复" : "Your command center is infected! Base economy halted; clear nearby zombies and click the base to repair"),
                             Color.OrangeRed,
                             5000);
                     }
                     else if (owner != 0)
                     {
                         Commands.CommandExecutor.ShowBannerOutsideDet(
-                            $"盟友 P{owner} 的指挥中心已被感染！请协助清理周围僵尸以修复基地",
+                            (L.Zh ? $"盟友 P{owner} 的指挥中心已被感染！请协助清理周围僵尸以修复基地" : $"Ally P{owner}'s command center is infected! Help clear nearby zombies so it can be repaired"),
                             Color.Orange,
                             4500);
                     }
@@ -10632,14 +10632,14 @@ namespace TABCoopMod.Core
                     if (owner == Patches.CommandInterceptor.LocalPlayerId)
                     {
                         Commands.CommandExecutor.ShowBannerOutsideDet(
-                            "指挥中心修复完成！基地经济结算已恢复",
+                            (L.Zh ? "指挥中心修复完成！基地经济结算已恢复" : "Command center repaired! Base economy restored"),
                             Color.LightGreen,
                             4000);
                     }
                     else if (owner != 0)
                     {
                         Commands.CommandExecutor.ShowBannerOutsideDet(
-                            $"盟友 P{owner} 已成功修复指挥中心！",
+                            (L.Zh ? $"盟友 P{owner} 已成功修复指挥中心！" : $"Ally P{owner} repaired their command center!"),
                             Color.LightSkyBlue,
                             3500);
                     }

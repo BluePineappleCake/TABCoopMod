@@ -870,7 +870,7 @@ namespace TABCoopMod.Networking
                             if (_peers.Count >= _maxPlayers || assignedId == 0)
                             {
                                 byte[] reject = BuildFrame(1, PacketType.JoinRejected,
-                                    w => w.Write("房间已满（最多 3 人）"));
+                                    w => w.Write((L.Zh ? "房间已满（最多 3 人）" : "Room is full (max 3 players)")));
                                 TryWriteFrame(pending.Stream, reject);
                                 ModLogger.Info($"[LocalTcpLoopbackTransport] Rejected client: room full ({_peers.Count}/{_maxPlayers}).");
                                 ClosePending(i);
@@ -1025,7 +1025,7 @@ namespace TABCoopMod.Networking
             }
             catch (Exception ex)
             {
-                throw new InvalidOperationException($"解析 {host} 失败。", ex);
+                throw new InvalidOperationException((L.Zh ? $"解析 {host} 失败。" : $"Failed to resolve {host}."), ex);
             }
 
             const int maxWaitHandles = 64;
@@ -1051,7 +1051,7 @@ namespace TABCoopMod.Networking
             }
 
             if (pending.Count == 0)
-                throw new TimeoutException($"连接 {host}:{port} 失败：没有可用地址。");
+                throw new TimeoutException((L.Zh ? $"连接 {host}:{port} 失败：没有可用地址。" : $"Connecting to {host}:{port} failed: no usable address."));
 
             var started = System.Diagnostics.Stopwatch.StartNew();
             TcpClient winner = null;
@@ -1098,7 +1098,7 @@ namespace TABCoopMod.Networking
             }
 
             if (winner == null)
-                throw new TimeoutException($"连接 {host}:{port} 超时（{timeoutMs}ms）。");
+                throw new TimeoutException((L.Zh ? $"连接 {host}:{port} 超时（{timeoutMs}ms）。" : $"Connecting to {host}:{port} timed out ({timeoutMs}ms)."));
             return winner;
         }
 

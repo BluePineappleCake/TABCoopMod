@@ -110,12 +110,12 @@ namespace TABCoopMod.UI
                 Color pingColor;
                 if (!CoopSessionManager.IsSessionActive || CoopSessionManager.Transport == null)
                 {
-                    pingStr = "主机延迟: 单机";
+                    pingStr = (L.Zh ? "主机延迟: 单机" : "Host ping: solo");
                     pingColor = Color.LightSteelBlue;
                 }
                 else if (CoopSessionManager.Transport.IsHost)
                 {
-                    pingStr = "主机延迟: 0ms(房主)";
+                    pingStr = (L.Zh ? "主机延迟: 0ms(房主)" : "Host ping: 0ms (host)");
                     pingColor = Color.LightGreen;
                 }
                 else
@@ -123,14 +123,14 @@ namespace TABCoopMod.UI
                     double rttMs = CoopSessionManager.GetLocalEffectiveRttToHostMs();
                     if (rttMs >= 0.0)
                     {
-                        pingStr = $"主机延迟: {rttMs:F0}ms";
+                        pingStr = (L.Zh ? $"主机延迟: {rttMs:F0}ms" : $"Host ping: {rttMs:F0}ms");
                         pingColor = rttMs <= 60.0
                             ? Color.LightGreen
                             : (rttMs <= 120.0 ? Color.Gold : Color.OrangeRed);
                     }
                     else
                     {
-                        pingStr = "主机延迟: --";
+                        pingStr = (L.Zh ? "主机延迟: --" : "Host ping: --");
                         pingColor = Color.Silver;
                     }
                 }
@@ -138,8 +138,8 @@ namespace TABCoopMod.UI
                 int speedPct = (int)Math.Round((tps / 30.0) * 100.0);
                 string msptStr = $"MSPT: {mspt:F1}ms";
                 string tpsStr = paused && tps < 0.05
-                    ? "速度:暂停(0.0TPS)"
-                    : $"速度:{speedPct}%({tps:F1}TPS)";
+                    ? (L.Zh ? "速度:暂停(0.0TPS)" : "Speed: paused (0.0 TPS)")
+                    : (L.Zh ? $"速度:{speedPct}%({tps:F1}TPS)" : $"Speed: {speedPct}% ({tps:F1} TPS)");
                 string bottleneck = paused
                     ? string.Empty
                     : CoopSessionManager.ClassifyTpsBottleneck(
@@ -160,9 +160,9 @@ namespace TABCoopMod.UI
                     _bottleneckText.Visible = hasBottleneck;
                     if (hasBottleneck)
                     {
-                        Color bColor = bottleneck.StartsWith("本机", StringComparison.Ordinal)
+                        Color bColor = bottleneck.StartsWith((L.Zh ? "本机" : "Local"), StringComparison.Ordinal)
                             ? Color.OrangeRed
-                            : (bottleneck.IndexOf("网络", StringComparison.Ordinal) >= 0 ? Color.Orange : Color.Gold);
+                            : (bottleneck.IndexOf((L.Zh ? "网络" : "Network"), StringComparison.Ordinal) >= 0 ? Color.Orange : Color.Gold);
                         SetDynamicText(_bottleneckText, $"[{bottleneck}]", bColor);
                     }
                 }
