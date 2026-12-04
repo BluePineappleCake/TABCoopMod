@@ -3,10 +3,9 @@ using TABCoopMod.Core;
 namespace TABCoopMod
 {
     /// <summary>
-    /// Minimal UI localization switch. Chinese (CHS/CHT) game language keeps the original
-    /// Chinese texts; every other game language gets English.
-    /// Usage at call sites: (L.Zh ? "中文" : "English") so only one string is built.
-    /// Override for testing with env var TABCOOP_LANG=zh|en.
+    /// Minimal UI localization switch. Chinese and German game languages use their localized
+    /// texts; other languages fall back to English.
+    /// Override with TABCOOP_LANG=zh|de|en.
     /// </summary>
     internal static class L
     {
@@ -21,6 +20,21 @@ namespace TABCoopMod
             }
         }
 
+        public static bool De
+        {
+            get
+            {
+                if (Forced != 0) return Forced == 2;
+                return GameBridge.IsGameLanguageGerman();
+            }
+        }
+
+        public static string T(string zh, string en, string de)
+        {
+            if (De) return de;
+            return Zh ? zh : en;
+        }
+
         private static int ReadOverride()
         {
             try
@@ -29,6 +43,7 @@ namespace TABCoopMod
                 if (string.IsNullOrEmpty(v)) return 0;
                 v = v.Trim().ToLowerInvariant();
                 if (v.StartsWith("zh") || v == "chs" || v == "cht") return 1;
+                if (v.StartsWith("de") || v == "ger") return 2;
                 if (v.StartsWith("en")) return -1;
             }
             catch { }

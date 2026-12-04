@@ -21,7 +21,7 @@ using TABCoopMod.UI;
 namespace TABCoopMod.Testing
 {
     /// <summary>
-    /// In-process JSON control channel for automated testing (MCP server connects over loopback TCP).
+    /// In-process JSON control channel for trusted local automated testing (MCP server connects over loopback TCP).
     /// Requests are queued from the socket thread and executed on the game's main/render thread from
     /// StartFrame, because issuing a command mutates live game state and is not thread-safe.
     ///

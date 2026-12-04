@@ -26,7 +26,7 @@ namespace TABCoopMod.Testing
         public static string ChaosSpec { get; private set; }
         public static bool PosDump { get; private set; }
 
-        /// <summary>When > 0, the in-process MCP control server listens on 127.0.0.1:ControlPort.</summary>
+        /// <summary>When > 0, an unauthenticated test-control server listens on loopback; enable only for trusted local tooling.</summary>
         public static int ControlPort { get; private set; }
 
         /// <summary>Auto-save a PNG after every mutating control tool (default on; TABCOOP_AUTO_SHOT=0 disables).</summary>

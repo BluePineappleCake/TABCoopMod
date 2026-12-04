@@ -163,8 +163,10 @@ namespace TABCoopMod.UI
                         }
                     }
                     string badgeText = anyReady
-                        ? (L.Zh ? "[F7] 盟友/奇观 (就绪!)" : "[F7] Allies/Wonders (ready!)")
-                        : (anyResearching ? (L.Zh ? $"[F7] 奇观研究中 ({bestResearchPct}%)" : $"[F7] Wonder research ({bestResearchPct}%)") : (L.Zh ? "[F7] 盟友贸易 & 奇观" : "[F7] Ally Trade & Wonders"));
+                        ? L.T("[F7] 盟友/奇观 (就绪!)", "[F7] Allies/Wonders (ready!)", "[F7] Verbündete/Wunder (bereit!)")
+                        : (anyResearching
+                            ? L.T($"[F7] 奇观研究中 ({bestResearchPct}%)", $"[F7] Wonder research ({bestResearchPct}%)", $"[F7] Wunderforschung ({bestResearchPct}%)")
+                            : L.T("[F7] 盟友贸易 & 奇观", "[F7] Ally Trade & Wonders", "[F7] Handel mit Verbündeten & Wunder"));
                     NativeHudButton.SetText(_badgeBtn, badgeText);
                     NativeHudButton.SetHue(_badgeBtn, anyReady || anyResearching ? -30 : 0);
                 }
@@ -181,15 +183,15 @@ namespace TABCoopMod.UI
                 byte localPid = CommandInterceptor.LocalPlayerId;
                 Color myColor = FactionOwnershipTracker.GetPlayerColor(localPid);
                 string energyTag = FactionContextManager.SharedEnergyGridActive
-                    ? (L.Zh ? $" | 共享电网 {FactionContextManager.SharedEnergyNeeded}/{FactionContextManager.SharedEnergySupply}" : $" | Shared grid {FactionContextManager.SharedEnergyNeeded}/{FactionContextManager.SharedEnergySupply}")
+                    ? L.T($" | 共享电网 {FactionContextManager.SharedEnergyNeeded}/{FactionContextManager.SharedEnergySupply}", $" | Shared grid {FactionContextManager.SharedEnergyNeeded}/{FactionContextManager.SharedEnergySupply}", $" | Gemeinsames Stromnetz {FactionContextManager.SharedEnergyNeeded}/{FactionContextManager.SharedEnergySupply}")
                     : "";
                 SetDynamicText(_headerText,
-                    (L.Zh ? $"分基地合作面板 (你: P{localPid}{energyTag})" : $"Separate Bases Co-op Panel (you: P{localPid}{energyTag})"),
+                    L.T($"分基地合作面板 (你: P{localPid}{energyTag})", $"Separate Bases Co-op Panel (you: P{localPid}{energyTag})", $"Kooperationsmenü für getrennte Basen (du: P{localPid}{energyTag})"),
                     myColor, null, null);
 
-                NativeHudButton.SetText(_btnTabMarket, L.Zh ? "1. 盟友资源传输" : "1. Ally Resource Transfer");
+                NativeHudButton.SetText(_btnTabMarket, L.T("1. 盟友资源传输", "1. Ally Resource Transfer", "1. Ressourcen an Verbündete senden"));
                 NativeHudButton.SetHue(_btnTabMarket, ActiveTab == 0 ? -30 : 0);
-                NativeHudButton.SetText(_btnTabWonder, L.Zh ? "2. 奇观众筹" : "2. Wonder Crowdfunding");
+                NativeHudButton.SetText(_btnTabWonder, L.T("2. 奇观众筹", "2. Wonder Crowdfunding", "2. Wunder gemeinsam finanzieren"));
                 NativeHudButton.SetHue(_btnTabWonder, ActiveTab == 1 ? -30 : 0);
 
                 if (ActiveTab == 0) RefreshMarketTab(localPid);
@@ -211,10 +213,8 @@ namespace TABCoopMod.UI
             int feePct = FactionContextManager.ZeroTransferFeeActive ? 0 : 20;
             SetDynamicText(_marketStatusLabel,
                 unlocked
-                    ? (L.Zh
-                        ? $"市场已连通 · 税率 {feePct}% · 按钮显示扣除额→到账额"
-                        : $"Market connected · {feePct}% fee · buttons show sent → received")
-                    : (L.Zh ? "市场未解锁：队伍任一玩家建成【市场】后解锁盟友资源传输" : "Market locked: unlocks once any teammate builds a [Market]"),
+                    ? L.T($"市场已连通 · 税率 {feePct}% · 按钮显示扣除额→到账额", $"Market connected · {feePct}% fee · buttons show sent → received", $"Markt verfügbar · {feePct}% Gebühr · Schaltflächen zeigen gesendeten → erhaltenen Betrag")
+                    : L.T("市场未解锁：队伍任一玩家建成【市场】后解锁盟友资源传输", "Market locked: unlocks once any teammate builds a [Market]", "Markt gesperrt: Ein Teammitglied muss einen Markt bauen, um den Ressourcentransfer freizuschalten"),
                 unlocked ? (feePct == 0 ? Color.LightGreen : Color.Gold) : Color.OrangeRed,
                 BorderDim, BgRow);
 
@@ -238,7 +238,9 @@ namespace TABCoopMod.UI
                 bool exiled = FactionOwnershipTracker.IsExiled(pid);
                 bool sel = SelectedRecipientPlayer == pid;
                 NativeHudButton.SetText(btn,
-                    exiled ? (L.Zh ? $"P{pid}(沦陷)" : $"P{pid} (fallen)") : (L.Zh ? $"发送至 P{pid}" : $"Send to P{pid}"));
+                    exiled
+                        ? L.T($"P{pid}(沦陷)", $"P{pid} (fallen)", $"P{pid} (gefallen)")
+                        : L.T($"发送至 P{pid}", $"Send to P{pid}", $"An P{pid} senden"));
                 NativeHudButton.SetHue(btn, exiled ? 140 : (sel ? -30 : 0));
             }
 
@@ -249,13 +251,20 @@ namespace TABCoopMod.UI
                 ResourceTransferKind.Gold, ResourceTransferKind.Wood, ResourceTransferKind.Stone,
                 ResourceTransferKind.Iron, ResourceTransferKind.Oil
             };
-            string[] names = { (L.Zh ? "金币 Gold" : "Gold"), (L.Zh ? "木材 Wood" : "Wood"), (L.Zh ? "石头 Stone" : "Stone"), (L.Zh ? "铁矿 Iron" : "Iron"), (L.Zh ? "石油 Oil" : "Oil") };
+            string[] names =
+            {
+                L.T("金币 Gold", "Gold", "Gold"),
+                L.T("木材 Wood", "Wood", "Holz"),
+                L.T("石头 Stone", "Stone", "Stein"),
+                L.T("铁矿 Iron", "Iron", "Eisen"),
+                L.T("石油 Oil", "Oil", "Öl")
+            };
             for (int i = 0; i < 5; i++)
             {
                 if (_resRowLabels[i] == null) continue;
                 int mine = myLedger != null ? FactionContextManager.GetStockByResourceType(in myLedger.Economy, (int)kinds[i]) : 0;
                 int theirs = dstLedger != null ? FactionContextManager.GetStockByResourceType(in dstLedger.Economy, (int)kinds[i]) : 0;
-                SetDynamicText(_resRowLabels[i], (L.Zh ? $"{names[i]}:  你 {mine}  ->  P{SelectedRecipientPlayer} {theirs}" : $"{names[i]}:  you {mine}  ->  P{SelectedRecipientPlayer} {theirs}"),
+                SetDynamicText(_resRowLabels[i], L.T($"{names[i]}:  你 {mine}  ->  P{SelectedRecipientPlayer} {theirs}", $"{names[i]}:  you {mine}  ->  P{SelectedRecipientPlayer} {theirs}", $"{names[i]}:  du {mine}  →  P{SelectedRecipientPlayer} {theirs}"),
                     Color.WhiteSmoke, BorderDim, BgRow);
             }
         }
@@ -266,14 +275,18 @@ namespace TABCoopMod.UI
             {
                 var k = (FunctionalWonderType)i;
                 var ws = WonderCrowdfundManager.GetState(k);
-                string shortName = i == 0 ? (L.Zh ? "1.观星者望远镜" : "1. Great Telescope") : (i == 1 ? (L.Zh ? "2.不朽者学院" : "2. Academy of Immortals") : (L.Zh ? "3.闪电尖塔" : "3. Lightning Spire"));
+                string shortName = i == 0
+                    ? L.T("1.观星者望远镜", "1. Great Telescope", "1. Großes Teleskop")
+                    : (i == 1
+                        ? L.T("2.不朽者学院", "2. Academy of Immortals", "2. Akademie der Unsterblichen")
+                        : L.T("3.闪电尖塔", "3. Lightning Spire", "3. Blitzspitze"));
                 string tag = "";
                 if (ws != null)
                 {
-                    if (ws.Phase == WonderPhase.ResearchFunding && !WonderCrowdfundManager.HasRequiredWorkshopBuilt(k)) tag = (L.Zh ? " [锁]" : " [locked]");
-                    else if (ws.Phase == WonderPhase.Researching) tag = (L.Zh ? " [研究中]" : " [researching]");
-                    else if (ws.Phase == WonderPhase.ReadyVoucher) tag = (L.Zh ? " [就绪]" : " [ready]");
-                    else if (ws.Phase == WonderPhase.Completed) tag = (L.Zh ? " [完成]" : " [done]");
+                    if (ws.Phase == WonderPhase.ResearchFunding && !WonderCrowdfundManager.HasRequiredWorkshopBuilt(k)) tag = L.T(" [锁]", " [locked]", " [gesperrt]");
+                    else if (ws.Phase == WonderPhase.Researching) tag = L.T(" [研究中]", " [researching]", " [in Forschung]");
+                    else if (ws.Phase == WonderPhase.ReadyVoucher) tag = L.T(" [就绪]", " [ready]", " [bereit]");
+                    else if (ws.Phase == WonderPhase.Completed) tag = L.T(" [完成]", " [done]", " [fertig]");
                 }
                 NativeHudButton.SetText(_wonderSubTabs[i], shortName + tag);
                 NativeHudButton.SetHue(_wonderSubTabs[i], SelectedWonder == k ? -30 : 0);
@@ -292,40 +305,40 @@ namespace TABCoopMod.UI
                 case WonderPhase.ResearchFunding:
                     if (!hasReqWorkshop)
                     {
-                        phaseTxt = (L.Zh ? $"未解锁：需队伍任一玩家建成【{reqWsName}】方可开启研究众筹" : $"Locked: any teammate must build a [{reqWsName}] to start research crowdfunding");
+                        phaseTxt = L.T($"未解锁：需队伍任一玩家建成【{reqWsName}】方可开启研究众筹", $"Locked: any teammate must build a [{reqWsName}] to start research crowdfunding", $"Gesperrt: Ein Teammitglied muss eine {reqWsName} bauen, bevor die gemeinsame Forschung finanziert werden kann.");
                         phaseColor = Color.OrangeRed;
                     }
                     else
                     {
-                        phaseTxt = (L.Zh ? $"阶段 1/2：联合研究众筹 (已满足【{reqWsName}】，倍率 {(2 + WonderCrowdfundManager.PlayerCount - 1) * 0.5:0.0}x)" : $"Stage 1/2: joint research crowdfunding ([{reqWsName}] built, multiplier {(2 + WonderCrowdfundManager.PlayerCount - 1) * 0.5:0.0}x)");
+                        phaseTxt = L.T($"阶段 1/2：联合研究众筹 (已满足【{reqWsName}】，倍率 {(2 + WonderCrowdfundManager.PlayerCount - 1) * 0.5:0.0}x)", $"Stage 1/2: joint research crowdfunding ([{reqWsName}] built, multiplier {(2 + WonderCrowdfundManager.PlayerCount - 1) * 0.5:0.0}x)", $"Phase 1/2: Gemeinsame Forschungsfinanzierung ({reqWsName} gebaut, Multiplikator {(2 + WonderCrowdfundManager.PlayerCount - 1) * 0.5:0.0}x)");
                     }
                     break;
                 case WonderPhase.Researching:
                     if (!hasReqWorkshop)
                     {
-                        phaseTxt = (L.Zh ? $"研究暂停：队伍缺少【{reqWsName}】，重建后继续 ({(int)(st.ResearchProgress01 * 100f)}%)" : $"Research paused: team is missing a [{reqWsName}], continues after rebuilding ({(int)(st.ResearchProgress01 * 100f)}%)");
+                        phaseTxt = L.T($"研究暂停：队伍缺少【{reqWsName}】，重建后继续 ({(int)(st.ResearchProgress01 * 100f)}%)", $"Research paused: team is missing a [{reqWsName}], continues after rebuilding ({(int)(st.ResearchProgress01 * 100f)}%)", $"Forschung pausiert: Dem Team fehlt {reqWsName}. Nach dem Wiederaufbau geht es weiter ({(int)(st.ResearchProgress01 * 100f)}%).");
                         phaseColor = Color.OrangeRed;
                     }
                     else
                     {
-                        phaseTxt = (L.Zh ? $"阶段 1/2：联合研究中... {(int)(st.ResearchProgress01 * 100f)}% (剩余 {st.ResearchRemainingSeconds}s，完成后全队解锁)" : $"Stage 1/2: joint research... {(int)(st.ResearchProgress01 * 100f)}% ({st.ResearchRemainingSeconds}s left, unlocks for the whole team)");
+                        phaseTxt = L.T($"阶段 1/2：联合研究中... {(int)(st.ResearchProgress01 * 100f)}% (剩余 {st.ResearchRemainingSeconds}s，完成后全队解锁)", $"Stage 1/2: joint research... {(int)(st.ResearchProgress01 * 100f)}% ({st.ResearchRemainingSeconds}s left, unlocks for the whole team)", $"Phase 1/2: Gemeinsame Forschung ... {(int)(st.ResearchProgress01 * 100f)}% (noch {st.ResearchRemainingSeconds} s, schaltet für das ganze Team frei)");
                         phaseColor = Color.DeepSkyBlue;
                     }
                     break;
                 case WonderPhase.BuildFunding:
                     phaseTxt = SelectedWonder == FunctionalWonderType.Spire
-                        ? (L.Zh ? $"阶段 2/2：建造众筹 (供电 {WonderCrowdfundManager.GetScaledSpireEnergy(800)} + 全局共享电网)" : $"Stage 2/2: construction crowdfunding (power {WonderCrowdfundManager.GetScaledSpireEnergy(800)} + shared global grid)")
-                        : (L.Zh ? "阶段 2/2：建造众筹 (集齐前可全额撤回个人出资)" : "Stage 2/2: construction crowdfunding (full refund of your share until funded)");
+                        ? L.T($"阶段 2/2：建造众筹 (供电 {WonderCrowdfundManager.GetScaledSpireEnergy(800)} + 全局共享电网)", $"Stage 2/2: construction crowdfunding (power {WonderCrowdfundManager.GetScaledSpireEnergy(800)} + shared global grid)", $"Phase 2/2: Gemeinsame Baufinanzierung (Energie {WonderCrowdfundManager.GetScaledSpireEnergy(800)} + gemeinsames Stromnetz)")
+                        : L.T("阶段 2/2：建造众筹 (集齐前可全额撤回个人出资)", "Stage 2/2: construction crowdfunding (full refund of your share until funded)", "Phase 2/2: Gemeinsame Baufinanzierung (dein Beitrag kann bis zur vollständigen Finanzierung zurückgezogen werden)");
                     break;
                 case WonderPhase.ReadyVoucher:
-                    phaseTxt = (L.Zh ? "已集齐建造款！任一玩家放置该奇观即可免资源动工 (0成本凭证)" : "Construction funded! Any player can place this wonder for free (0-cost voucher)");
+                    phaseTxt = L.T("已集齐建造款！任一玩家放置该奇观即可免资源动工 (0成本凭证)", "Construction funded! Any player can place this wonder for free (0-cost voucher)", "Baukosten vollständig finanziert! Jedes Teammitglied kann das Wunder kostenlos platzieren.");
                     phaseColor = Color.LimeGreen;
                     break;
                 case WonderPhase.Building:
-                    phaseTxt = (L.Zh ? $"施工中 (由 P{st.BuilderPlayerId} 承建，取消按出资比例退回)" : $"Under construction (by P{st.BuilderPlayerId}; cancel refunds by share)");
+                    phaseTxt = L.T($"施工中 (由 P{st.BuilderPlayerId} 承建，取消按出资比例退回)", $"Under construction (by P{st.BuilderPlayerId}; cancel refunds by share)", $"Im Bau (P{st.BuilderPlayerId} baut; bei Abbruch erfolgt die Erstattung anteilig)");
                     break;
                 default:
-                    phaseTxt = (L.Zh ? "全局已完成！全队共享该奇观加成" : "Completed! The whole team shares this wonder's bonus");
+                    phaseTxt = L.T("全局已完成！全队共享该奇观加成", "Completed! The whole team shares this wonder's bonus", "Abgeschlossen! Das gesamte Team profitiert von diesem Wunder.");
                     phaseColor = Color.LightGreen;
                     break;
             }
@@ -336,7 +349,14 @@ namespace TABCoopMod.UI
                 ResourceTransferKind.Gold, ResourceTransferKind.Wood, ResourceTransferKind.Stone,
                 ResourceTransferKind.Iron, ResourceTransferKind.Oil
             };
-            string[] names = { (L.Zh ? "金币 Gold" : "Gold"), (L.Zh ? "木材 Wood" : "Wood"), (L.Zh ? "石头 Stone" : "Stone"), (L.Zh ? "铁矿 Iron" : "Iron"), (L.Zh ? "石油 Oil" : "Oil") };
+            string[] names =
+            {
+                L.T("金币 Gold", "Gold", "Gold"),
+                L.T("木材 Wood", "Wood", "Holz"),
+                L.T("石头 Stone", "Stone", "Stein"),
+                L.T("铁矿 Iron", "Iron", "Eisen"),
+                L.T("石油 Oil", "Oil", "Öl")
+            };
             var target = st.CurrentTarget;
             var contrib = st.CurrentContributed;
             var mine = st.CurrentPlayerContrib[localPid];
@@ -346,8 +366,8 @@ namespace TABCoopMod.UI
                 int cVal = contrib.Get(kinds[i]);
                 int mVal = mine.Get(kinds[i]);
                 string txt = tVal > 0
-                    ? (L.Zh ? $"{names[i]}: {cVal} / {tVal}   (你已投: {mVal})" : $"{names[i]}: {cVal} / {tVal}   (you: {mVal})")
-                    : (L.Zh ? $"{names[i]}: 无需投入 (0)" : $"{names[i]}: not needed (0)");
+                    ? L.T($"{names[i]}: {cVal} / {tVal}   (你已投: {mVal})", $"{names[i]}: {cVal} / {tVal}   (you: {mVal})", $"{names[i]}: {cVal} / {tVal}   (dein Beitrag: {mVal})")
+                    : L.T($"{names[i]}: 无需投入 (0)", $"{names[i]}: not needed (0)", $"{names[i]}: nicht benötigt (0)");
                 Color fg = (tVal > 0 && cVal >= tVal) ? Color.LightGreen : Color.WhiteSmoke;
                 SetDynamicText(_wonderResLabels[i], txt, fg, BorderDim, BgRow);
             }
@@ -359,7 +379,9 @@ namespace TABCoopMod.UI
                 if (canW)
                 {
                     NativeHudButton.SetText(_btnWithdrawAll,
-                        st.Phase == WonderPhase.ResearchFunding ? (L.Zh ? "撤回我当前阶段研究出资" : "Withdraw my research contribution") : (L.Zh ? "撤回我当前阶段建造出资" : "Withdraw my construction contribution"));
+                        st.Phase == WonderPhase.ResearchFunding
+                            ? L.T("撤回我当前阶段研究出资", "Withdraw my research contribution", "Meinen Forschungsbeitrag zurückziehen")
+                            : L.T("撤回我当前阶段建造出资", "Withdraw my construction contribution", "Meinen Baubeitrag zurückziehen"));
                     NativeHudButton.SetHue(_btnWithdrawAll, -120);
                 }
             }
@@ -384,8 +406,8 @@ namespace TABCoopMod.UI
                     }
                     int pctInt = (int)(pct01 * 100f);
                     string progLabel = hasReqWorkshop
-                        ? (L.Zh ? $"联合研究进度：{pctInt}%   (剩余 {st.ResearchRemainingSeconds} 秒)" : $"Joint research: {pctInt}%   ({st.ResearchRemainingSeconds} s left)")
-                        : (L.Zh ? $"联合研究已暂停（需重建【{reqWsName}】）：{pctInt}%" : $"Joint research paused (rebuild [{reqWsName}]): {pctInt}%");
+                        ? L.T($"联合研究进度：{pctInt}%   (剩余 {st.ResearchRemainingSeconds} 秒)", $"Joint research: {pctInt}%   ({st.ResearchRemainingSeconds} s left)", $"Gemeinsame Forschung: {pctInt}%   (noch {st.ResearchRemainingSeconds} s)")
+                        : L.T($"联合研究已暂停（需重建【{reqWsName}】）：{pctInt}%", $"Joint research paused (rebuild [{reqWsName}]): {pctInt}%", $"Forschung pausiert (baue {reqWsName} wieder auf): {pctInt}%");
                     SetDynamicText(_wonderProgText, progLabel, hasReqWorkshop ? Color.White : Color.Orange, null, null);
                 }
                 else
@@ -403,7 +425,7 @@ namespace TABCoopMod.UI
 
             float bx = (sw - 208f * u) * 0.5f;
             _badgeBtn = MakeClickableBox(bx, 10f * u, 208f * u, 28f * u,
-                (L.Zh ? "[F7] 盟友贸易 & 奇观" : "[F7] Ally Trade & Wonders"), () => Toggle(), ZBase);
+                L.T("[F7] 盟友贸易 & 奇观", "[F7] Ally Trade & Wonders", "[F7] Handel mit Verbündeten & Wunder"), () => Toggle(), ZBase);
             grid.AddObject(_badgeBtn);
 
             float pw = 548f * u;
@@ -422,10 +444,10 @@ namespace TABCoopMod.UI
                 "X", () => SetOpen(false), ZBase + 10));
 
             _btnTabMarket = AddPanelWidget(grid, _allPanelWidgets, MakeClickableBox(px + 12f * u, py + 38f * u, 256f * u, 28f * u,
-                (L.Zh ? "1. 盟友贸易传输 (Market)" : "1. Ally Resource Transfer (Market)"), () => { ActiveTab = 0; RefreshNow(); }, ZBase + 10));
+                L.T("1. 盟友贸易传输 (Market)", "1. Ally Resource Transfer (Market)", "1. Ressourcen an Verbündete senden (Markt)"), () => { ActiveTab = 0; RefreshNow(); }, ZBase + 10));
 
             _btnTabWonder = AddPanelWidget(grid, _allPanelWidgets, MakeClickableBox(px + 280f * u, py + 38f * u, 256f * u, 28f * u,
-                (L.Zh ? "2. 功能奇观众筹 (Wonders)" : "2. Wonder Crowdfunding (Wonders)"), () => { ActiveTab = 1; RefreshNow(); }, ZBase + 10));
+                L.T("2. 功能奇观众筹 (Wonders)", "2. Wonder Crowdfunding (Wonders)", "2. Wunder gemeinsam finanzieren"), () => { ActiveTab = 1; RefreshNow(); }, ZBase + 10));
 
             // Tab 0 widgets
             float ty = py + 72f * u;
@@ -437,7 +459,7 @@ namespace TABCoopMod.UI
                 byte pid = (byte)(i + 1);
                 _recipientButtons[i] = AddPanelWidget(grid, _marketWidgets, MakeClickableBox(
                     px + 12f * u + i * 118f * u, ty + 34f * u, 110f * u, 26f * u,
-                    (L.Zh ? $"发送至 P{pid}" : $"Send to P{pid}"), () => { SelectedRecipientPlayer = pid; RefreshNow(); }, ZBase + 20));
+                    L.T($"发送至 P{pid}", $"Send to P{pid}", $"An P{pid} senden"), () => { SelectedRecipientPlayer = pid; RefreshNow(); }, ZBase + 20));
             }
 
             ResourceTransferKind[] rKinds =
@@ -479,9 +501,10 @@ namespace TABCoopMod.UI
             _wonderHelpLabel = AddPanelWidget(grid, _wonderWidgets, MakeTextBox(
                 px + 12f * u, ty + 64f * u, pw - 24f * u, 18f * u, 8.5f * u, FontStyle.Regular, Color.LightSteelBlue,
                 ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f, ZBase + 15));
-            _wonderHelpLabel.Text = L.Zh
-                ? "定额按钮投入所示数量；“补足”受剩余需求和你当前库存限制。"
-                : "Fixed buttons add that amount; Max is capped by the remaining target and your stock.";
+            _wonderHelpLabel.Text = L.T(
+                "定额按钮投入所示数量；“补足”受剩余需求和你当前库存限制。",
+                "Fixed buttons add that amount; Max is capped by the remaining target and your stock.",
+                "Die festen Schaltflächen zahlen den angegebenen Betrag ein. „Maximum“ ist durch den Restbedarf und deinen Vorrat begrenzt.");
 
             int[] goldAmounts = { 50, 200, 500 };
             int[] resourceAmounts = { 10, 50, 100 };
@@ -500,17 +523,17 @@ namespace TABCoopMod.UI
                     float btnW = 64f * u;
                     AddPanelWidget(grid, _wonderWidgets, MakeClickableBox(
                         btnX, ry + 3f * u, btnW, 28f * u,
-                        (L.Zh ? $"投+{amt}" : $"Add +{amt}"), () => DispatchWonderContribute(rKind, amt), ZBase + 20));
+                        L.T($"投+{amt}", $"Add +{amt}", $"+{amt} einzahlen"), () => DispatchWonderContribute(rKind, amt), ZBase + 20));
                     btnX += btnW + 5f * u;
                 }
                 AddPanelWidget(grid, _wonderWidgets, MakeClickableBox(
                     btnX, ry + 3f * u, pw - (btnX - px) - 12f * u, 28f * u,
-                    (L.Zh ? "补足" : "Max"), () => DispatchWonderContribute(rKind, 100000), ZBase + 20));
+                    L.T("补足", "Max", "Maximum"), () => DispatchWonderContribute(rKind, 100000), ZBase + 20));
             }
 
             _btnWithdrawAll = AddPanelWidget(grid, _wonderWidgets, MakeClickableBox(
                 px + 12f * u, ty + 286f * u, pw - 24f * u, 30f * u,
-                (L.Zh ? "撤回我当前阶段出资" : "Withdraw my contribution"), DispatchWonderWithdrawAll, ZBase + 20));
+                L.T("撤回我当前阶段出资", "Withdraw my contribution", "Meinen Beitrag zurückziehen"), DispatchWonderWithdrawAll, ZBase + 20));
 
             float progX = px + 12f * u;
             float progW = pw - 24f * u;
@@ -522,7 +545,7 @@ namespace TABCoopMod.UI
             _wonderProgText = AddPanelWidget(grid, _wonderWidgets, MakeTextBox(
                 progX, textY, progW, textH, 9.5f * u, FontStyle.Bold, Color.White,
                 ContentAlignment.MiddleCenter, BgRow, BorderDim, 1f, ZBase + 20));
-            _wonderProgText.Text = (L.Zh ? "联合研究进度：0%   (剩余 45 秒)" : "Joint research: 0%   (45 s left)");
+            _wonderProgText.Text = L.T("联合研究进度：0%   (剩余 45 秒)", "Joint research: 0%   (45 s left)", "Gemeinsame Forschung: 0%   (noch 45 s)");
 
             _wonderProgBg = AddPanelWidget(grid, _wonderWidgets, MakeTextBox(
                 progX, barY, progW, barH, 8f, FontStyle.Regular, Color.Transparent,
@@ -618,7 +641,7 @@ namespace TABCoopMod.UI
             if (st != null && st.Phase == WonderPhase.ResearchFunding && !WonderCrowdfundManager.HasRequiredWorkshopBuilt(SelectedWonder))
             {
                 string wsName = WonderCrowdfundManager.GetRequiredWorkshopDisplayNameZh(SelectedWonder);
-                CommandExecutor.ShowBannerOutsideDet((L.Zh ? $"需队伍任一玩家建成【{wsName}】后，方可投入该奇观研究" : $"A teammate must build a [{wsName}] before funding this wonder's research"), Color.OrangeRed, 2600);
+                CommandExecutor.ShowBannerOutsideDet(L.T($"需队伍任一玩家建成【{wsName}】后，方可投入该奇观研究", $"A teammate must build a [{wsName}] before funding this wonder's research", $"Ein Teammitglied muss zuerst {wsName} bauen, bevor die Forschung für dieses Wunder finanziert werden kann."), Color.OrangeRed, 2600);
                 return;
             }
             CommandInterceptor.Dispatch(new NetCommand

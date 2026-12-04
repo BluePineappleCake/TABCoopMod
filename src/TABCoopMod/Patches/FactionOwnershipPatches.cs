@@ -675,7 +675,7 @@ namespace TABCoopMod.Patches
 
                 string displayName = GameBridge.GetEntityTemplateDisplayName(ent.GetType());
                 CommandExecutor.ShowBannerOutsideDet(
-                    (L.Zh ? $"P{__state} 占领了野外建筑: {displayName}" : $"P{__state} captured neutral building: {displayName}"),
+                    L.T($"P{__state} 占领了野外建筑: {displayName}", $"P{__state} captured neutral building: {displayName}", $"P{__state} hat ein neutrales Gebäude eingenommen: {displayName}"),
                     FactionOwnershipTracker.GetPlayerColor(__state),
                     3200);
                 ModLogger.Info($"[FactionOwnership] Neutral entity {ent.GetType().Name} (ID={ent.ID}) claimed by closest touching unit -> P{__state}.");

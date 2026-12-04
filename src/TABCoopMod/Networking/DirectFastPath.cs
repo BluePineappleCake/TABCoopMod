@@ -1254,8 +1254,16 @@ namespace TABCoopMod.Networking
                     }
                 }
                 if (string.IsNullOrEmpty(location)) return false;
+                if (!(remote is IPEndPoint responder) || !IsPrivateLanIPv4(responder.Address))
+                    return false;
 
-                var locUri = new Uri(location);
+                if (!Uri.TryCreate(location, UriKind.Absolute, out Uri locUri)
+                    || locUri.Scheme != Uri.UriSchemeHttp
+                    || !string.IsNullOrEmpty(locUri.UserInfo)
+                    || !IPAddress.TryParse(locUri.Host, out IPAddress locationAddress)
+                    || !locationAddress.Equals(responder.Address))
+                    return false;
+
                 string descXml = HttpGetString(locUri, 500);
                 if (string.IsNullOrEmpty(descXml)) return false;
 
@@ -1279,6 +1287,7 @@ namespace TABCoopMod.Networking
 
                 string controlPath = descXml.Substring(ctrlStart, ctrlEnd - ctrlStart).Trim();
                 var controlUri = new Uri(locUri, controlPath);
+                if (!IsSameHttpOrigin(controlUri, locUri)) return false;
 
                 string addBody =
                     "<?xml version=\"1.0\"?>" +
@@ -1330,6 +1339,30 @@ namespace TABCoopMod.Networking
             }
         }
 
+        private static bool IsPrivateLanIPv4(IPAddress address)
+        {
+            if (address == null || address.AddressFamily != AddressFamily.InterNetwork)
+                return false;
+
+            byte[] bytes = address.GetAddressBytes();
+            return bytes[0] == 10
+                || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
+                || (bytes[0] == 192 && bytes[1] == 168)
+                || (bytes[0] == 169 && bytes[1] == 254);
+        }
+
+        private static bool IsSameHttpOrigin(Uri uri, Uri expected)
+        {
+            return uri != null
+                && expected != null
+                && uri.IsAbsoluteUri
+                && uri.Scheme == Uri.UriSchemeHttp
+                && expected.Scheme == Uri.UriSchemeHttp
+                && string.IsNullOrEmpty(uri.UserInfo)
+                && string.Equals(uri.Host, expected.Host, StringComparison.OrdinalIgnoreCase)
+                && uri.Port == expected.Port;
+        }
+
         private IPAddress GetPrimaryLanIPv4()
         {
             lock (_stateLock)
@@ -1347,6 +1380,7 @@ namespace TABCoopMod.Networking
         {
             var req = (HttpWebRequest)WebRequest.Create(uri);
             req.Method = "GET";
+            req.AllowAutoRedirect = false;
             req.Timeout = timeoutMs;
             req.ReadWriteTimeout = timeoutMs;
             req.Proxy = null;
@@ -1362,6 +1396,7 @@ namespace TABCoopMod.Networking
             {
                 var req = (HttpWebRequest)WebRequest.Create(uri);
                 req.Method = "POST";
+                req.AllowAutoRedirect = false;
                 req.ContentType = "text/xml; charset=\"utf-8\"";
                 req.Headers["SOAPACTION"] = "\"" + soapAction + "\"";
                 req.Timeout = timeoutMs;

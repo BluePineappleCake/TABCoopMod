@@ -589,7 +589,7 @@ namespace TABCoopMod.UI
             float width = Math.Max(1f, Math.Min(154f * u, inner.Width - 8f * u));
             float rowHeight = 17f * u;
             _legendHeader.State.Area = new RectangleF(x, y, width, rowHeight);
-            string headerText = L.Zh ? "Alt+点击：队友标记" : "Alt+Click: Tactical ping";
+            string headerText = L.T("Alt+点击：队友标记", "Alt+Click: Tactical ping", "Alt+Klick: Taktisches Signal");
             if (!string.Equals(_legendHeader.Text, headerText, StringComparison.Ordinal))
                 _legendHeader.Text = headerText;
 

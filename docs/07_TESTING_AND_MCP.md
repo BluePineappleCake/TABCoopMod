@@ -53,7 +53,7 @@ powershell -ExecutionPolicy Bypass -File scripts/run_game_with_control.ps1 -NoAu
 powershell -ExecutionPolicy Bypass -File scripts/control_smoke.ps1 -Port 27901
 ```
 
-> 控制通道通过 `TABCOOP_CONTROL_PORT=27901` 开启，默认不触发回放验证器；关闭自动截图可传 `-AutoShotOff`（`TABCOOP_AUTO_SHOT=0`）。
+> 控制通道通过 `TABCOOP_CONTROL_PORT=27901` 开启，默认不触发回放验证器；关闭自动截图可传 `-AutoShotOff`（`TABCOOP_AUTO_SHOT=0`）。该测试通道没有身份验证，虽只绑定本机回环地址，但连接它的本机进程可控制当前游戏；仅在信任本机进程时启用，不要通过端口转发或代理对外暴露。
 
 ---
 

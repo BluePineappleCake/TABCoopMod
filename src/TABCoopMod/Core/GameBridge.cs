@@ -9422,15 +9422,15 @@ namespace TABCoopMod.Core
         }
 
         public static string GetZeroFeeMayorName() =>
-            IsGameLanguageChinese() ? "贸易行会特使" : "Trade Guild Envoy";
+            L.T("贸易行会特使", "Trade Guild Envoy", "Gesandter der Handelsgilde");
 
         public static string GetZeroFeeMayorQuote() =>
-            IsGameLanguageChinese() ? "自由贸易将我们的殖民地紧密相连。" : "Free trade binds our colonies together.";
+            L.T("自由贸易将我们的殖民地紧密相连。", "Free trade binds our colonies together.", "Der freie Handel verbindet unsere Kolonien eng miteinander.");
 
         public static string GetZeroFeeMayorFeatures() =>
-            IsGameLanguageChinese()
-                ? "\u2022 市场盟友转账税率：降至 0%\n\u2022 全队生效（原为 20%）"
-                : "\u2022 Market ally transfer fee: 0%\n\u2022 Team-wide (was 20%)";
+            L.T("\u2022 市场盟友转账税率：降至 0%\n\u2022 全队生效（原为 20%）",
+                "\u2022 Market ally transfer fee: 0%\n\u2022 Team-wide (was 20%)",
+                "\u2022 Marktgebühr für Ressourcentransfers an Verbündete: 0 %\n\u2022 Gilt für das ganze Team (zuvor 20 %)");
 
         public static bool IsMayorActive(object mayorObj)
         {
@@ -10806,14 +10806,14 @@ namespace TABCoopMod.Core
                     if (owner == Patches.CommandInterceptor.LocalPlayerId)
                     {
                         Commands.CommandExecutor.ShowBannerOutsideDet(
-                            (L.Zh ? "你的指挥中心已被感染！基地经济结算已中断，请清理周围僵尸并点击基地修复" : "Your command center is infected! Base economy halted; clear nearby zombies and click the base to repair"),
+                            L.T("你的指挥中心已被感染！基地经济结算已中断，请清理周围僵尸并点击基地修复", "Your command center is infected! Base economy halted; clear nearby zombies and click the base to repair", "Dein Kommandozentrum ist infiziert! Die Wirtschaftsabrechnung der Basis ist ausgesetzt. Beseitige die Zombies in der Nähe und klicke auf das Kommandozentrum, um es zu reparieren."),
                             Color.OrangeRed,
                             5000);
                     }
                     else if (owner != 0)
                     {
                         Commands.CommandExecutor.ShowBannerOutsideDet(
-                            (L.Zh ? $"盟友 P{owner} 的指挥中心已被感染！请协助清理周围僵尸以修复基地" : $"Ally P{owner}'s command center is infected! Help clear nearby zombies so it can be repaired"),
+                            L.T($"盟友 P{owner} 的指挥中心已被感染！请协助清理周围僵尸以修复基地", $"Ally P{owner}'s command center is infected! Help clear nearby zombies so it can be repaired", $"Das Kommandozentrum von P{owner} ist infiziert! Hilf dabei, die Zombies in der Nähe zu beseitigen und die Basis zu reparieren."),
                             Color.Orange,
                             4500);
                     }
@@ -10852,14 +10852,14 @@ namespace TABCoopMod.Core
                     if (owner == Patches.CommandInterceptor.LocalPlayerId)
                     {
                         Commands.CommandExecutor.ShowBannerOutsideDet(
-                            (L.Zh ? "指挥中心修复完成！基地经济结算已恢复" : "Command center repaired! Base economy restored"),
+                            L.T("指挥中心修复完成！基地经济结算已恢复", "Command center repaired! Base economy restored", "Kommandozentrum repariert! Die Wirtschaftsabrechnung der Basis ist wiederhergestellt."),
                             Color.LightGreen,
                             4000);
                     }
                     else if (owner != 0)
                     {
                         Commands.CommandExecutor.ShowBannerOutsideDet(
-                            (L.Zh ? $"盟友 P{owner} 已成功修复指挥中心！" : $"Ally P{owner} repaired their command center!"),
+                            L.T($"盟友 P{owner} 已成功修复指挥中心！", $"Ally P{owner} repaired their command center!", $"P{owner} hat das Kommandozentrum erfolgreich repariert!"),
                             Color.LightSkyBlue,
                             3500);
                     }
@@ -11516,6 +11516,25 @@ namespace TABCoopMod.Core
                 if (val == null) return false;
                 string s = val.ToString();
                 return s == "CHS" || s == "CHT";
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool IsGameLanguageGerman()
+        {
+            try
+            {
+                object val = _fZXGameLanguage?.GetValue(null);
+                if (val == null) return false;
+                string s = val.ToString();
+                return string.Equals(s, "DEU", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(s, "GER", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(s, "DE", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(s, "German", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(s, "Deutsch", StringComparison.OrdinalIgnoreCase);
             }
             catch
             {
