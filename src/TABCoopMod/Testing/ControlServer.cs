@@ -932,6 +932,9 @@ namespace TABCoopMod.Testing
                 case "trigger_mayor_popup":
                     bool popOk = GameBridge.TriggerMayorPopup();
                     return new Dictionary<string, object> { ["ok"] = popOk, ["inModal"] = DXVision.GUI.DXModalScreen.IsInModal };
+                case "show_selected_mayors":
+                    bool smOk = GameBridge.TriggerSelectedMayorsWindow();
+                    return new Dictionary<string, object> { ["ok"] = smOk, ["inModal"] = DXVision.GUI.DXModalScreen.IsInModal };
                 case "load_save":
                     if (!Sync.CoopSessionManager.CanHostStartGame)
                         return new Dictionary<string, object> { ["ok"] = false, ["error"] = "cannot start before clients are ready" };

@@ -4505,7 +4505,7 @@ namespace TABCoopMod.Determinism
 
         private const double VisualSnapExpireMs = 600.0;
         private const double VisualSnapTauMs = 180.0;
-        private const float MaxVisualSnapOffsetCells = 3.5f;
+        private const float MaxVisualSnapOffsetCells = 8.0f;
 
         private static readonly double _swToMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
         private static long _lastStartFrameWallTs;
@@ -7395,8 +7395,9 @@ namespace TABCoopMod.Determinism
             Action wrapped = orig;
             bool hasScope = LockstepClock.TryCaptureCurrentRngScopeForCallback(out ulong capturedScopeId);
             ulong capturedSpawnerBucket = LockstepClock.CurrentSpawnerGuidBucket;
-            byte capturedSpawnOwner = Sync.CoopSessionManager.IsMultiFactionActive ? Patches.FactionSpawnContext.ActiveSpawningOwner : (byte)0;
-            byte capturedCmdPlayer = Sync.CoopSessionManager.IsMultiFactionActive ? Commands.CommandExecutor.ActiveCommandPlayerId : (byte)0;
+            bool trackSpawnOwner = Sync.CoopSessionManager.IsMultiFactionActive || Sync.CoopSessionManager.IsArchonStickyOwnerSyncActive;
+            byte capturedSpawnOwner = trackSpawnOwner ? Patches.FactionSpawnContext.ActiveSpawningOwner : (byte)0;
+            byte capturedCmdPlayer = trackSpawnOwner ? Commands.CommandExecutor.ActiveCommandPlayerId : (byte)0;
             if (hasScope || capturedSpawnerBucket != 0UL || capturedSpawnOwner != 0 || capturedCmdPlayer != 0)
             {
                 wrapped = () =>
@@ -11454,6 +11455,7 @@ namespace TABCoopMod.Determinism
         {
             if (PrecomputedPerceptionManager.InWatchWindow)
                 PrecomputedPerceptionManager.NotifyEntityGridOrMaskMutated(__0);
+            Sync.CoopSessionManager.OnSyncedEntityDied(__0);
         }
     }
 

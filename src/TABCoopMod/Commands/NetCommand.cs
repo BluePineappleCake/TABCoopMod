@@ -562,7 +562,10 @@ namespace TABCoopMod.Commands
                         if (!string.IsNullOrEmpty(netCmd.MayorId) && GameBridge.ApplyMayor(netCmd.MayorId))
                         {
                             if (netCmd.MayorId == TABCoopMod.Sync.FactionContextManager.CoopMayorZeroFeeId && TABCoopMod.Sync.FactionContextManager.IsInitialized)
+                            {
                                 TABCoopMod.Sync.FactionContextManager.ZeroTransferFeeActive = true;
+                                GameBridge.SetZeroFeeMayorActive(false);
+                            }
 
                             if (TABCoopMod.Sync.CoopSessionManager.IsMultiFactionActive && TABCoopMod.Sync.FactionContextManager.IsInitialized)
                                 GameBridge.GrantMayorRewardsToOtherFactions(netCmd.MayorId, netCmd.PlayerId);

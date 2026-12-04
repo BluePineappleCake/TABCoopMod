@@ -39,6 +39,8 @@ namespace TABCoopMod.Sync
         public int ResearchSeconds;
         public int Order;
         public int PreferredPanelPosition;
+        public int AssignedPanelPosition;
+        public bool HasResolvedPanelPosition;
         public Func<Type> GetAvailableForType;
         public Func<Type> GetBuildingRequisiteType;
         public Func<Type> GetCommandRequisiteType;
@@ -121,7 +123,10 @@ namespace TABCoopMod.Sync
                 BuildingTimeFactor = 50f / 70f,
                 ResearchSeconds = 50,
                 Order = 920,
-                PreferredPanelPosition = 11,
+                // Slot 5 (top-right, col 4 row 0) is strictly mutually exclusive with UndoBuilding
+                // (UndoBuilding only shows while IsBeingBuilt && BuildingFactor==0; custom techs hide while building),
+                // avoiding Foundry's slot 11 (TechAdvancedUnitCenter / TechMutant) and slot 10 (Repair).
+                PreferredPanelPosition = 5,
                 GetAvailableForType = () => GameBridge.TypeFoundry,
                 GetBuildingRequisiteType = () => null,
                 GetCommandRequisiteType = () => GameBridge.TypeTechShockingTower,
@@ -227,6 +232,8 @@ namespace TABCoopMod.Sync
                 return preset == CoopBalancePreset.BalancedPlus;
             }
         }
+
+        public static bool AreCommandsRegistered => _commandsRegistered;
 
         public static CoopTechSpec[] AllSpecs => _specs;
 
@@ -358,12 +365,15 @@ namespace TABCoopMod.Sync
         public static void ApplyParamsForSpec(CoopTechSpec spec)
         {
             if (spec?.CommandInstance == null) return;
+            int effectivePanelPos = spec.HasResolvedPanelPosition
+                ? spec.AssignedPanelPosition
+                : spec.PreferredPanelPosition;
             GameBridge.PopulateCoopTechDefaultParams(
                 spec.CommandInstance,
                 spec.GoldCost,
                 spec.BuildingTimeFactor,
                 spec.Order,
-                spec.PreferredPanelPosition,
+                effectivePanelPos,
                 spec.GetAvailableForType?.Invoke(),
                 spec.GetBuildingRequisiteType?.Invoke(),
                 GetLocalizedDescription(spec));

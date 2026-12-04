@@ -87,7 +87,8 @@ namespace TABCoopMod.Patches
             if (__0 == null || !(__result is IList list)) return;
 
             Type entType = __0.GetType();
-            CoopTechManager.EnsureCommandsRegistered();
+            if (!CoopTechManager.AreCommandsRegistered)
+                CoopTechManager.EnsureCommandsRegistered();
 
             CoopTechSpec matchingSpec = null;
             var allSpecs = CoopTechManager.AllSpecs;
@@ -123,6 +124,8 @@ namespace TABCoopMod.Patches
                 }
                 if (reqPos >= 0 && reqPos <= 13)
                 {
+                    matchingSpec.AssignedPanelPosition = reqPos;
+                    matchingSpec.HasResolvedPanelPosition = true;
                     GameBridge.SetCommandPanelPosition(matchingSpec.CommandInstance, reqPos);
                     ModLogger.Info($"[CoopTech] Assigned {matchingSpec.Kind} on {entType.Name} -> inherited {reqCmdType.Name} PanelPosition={reqPos}.");
                     return;
@@ -134,6 +137,10 @@ namespace TABCoopMod.Patches
             {
                 object cmd = list[i];
                 if (cmd == null || ReferenceEquals(cmd, matchingSpec.CommandInstance))
+                    continue;
+                // UndoBuilding (slot 5) is strictly mutually exclusive with completed-building custom techs
+                // (UndoBuilding shows only while IsBeingBuilt && BuildingFactor==0; CoopTech hides while IsBeingBuilt).
+                if (string.Equals(cmd.GetType().Name, "UndoBuilding", StringComparison.Ordinal))
                     continue;
                 int pos = GameBridge.GetCommandPanelPosition(cmd);
                 if (pos >= 1 && pos <= 15)
@@ -158,6 +165,8 @@ namespace TABCoopMod.Patches
                 }
             }
 
+            matchingSpec.AssignedPanelPosition = chosen;
+            matchingSpec.HasResolvedPanelPosition = true;
             GameBridge.SetCommandPanelPosition(matchingSpec.CommandInstance, chosen);
             ModLogger.Info($"[CoopTech] Assigned {matchingSpec.Kind} on {entType.Name} -> PanelPosition={chosen} (occupied=[{string.Join(",", usedPositions)}]).");
         }
