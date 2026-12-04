@@ -61,6 +61,8 @@ namespace TABCoopMod.Sync
     public static class CoopSessionManager
     {
         public const int ChunkSizeBytes = 32768; // 32 KB per reliable packet
+        private const long SnapshotTxPendingHighWaterBytes = 512 * 1024;
+        private const int SnapshotChunksPerPeerPerFrame = 8;
         public const int SyncSeed = 20261109;
 
         public static INetworkTransport Transport { get; private set; }
@@ -575,6 +577,7 @@ namespace TABCoopMod.Sync
         private static string _activeSnapshotCheckContent = string.Empty;
         private static int _activeSnapshotSeed;
         private static long _activeSnapshotIdCounter;
+        private static readonly Dictionary<byte, int> _nextSnapshotChunkByPeer = new Dictionary<byte, int>();
 
         // Ally Cursor & Camera State
         public sealed class AllyVisualState
@@ -2964,6 +2967,7 @@ namespace TABCoopMod.Sync
             _activeSnapshotSeed = 0;
             _activeSnapshotIdCounter = 0;
             _snapshotTxTotalBytes = 0;
+            _nextSnapshotChunkByPeer.Clear();
             _hostPeerLastPendingBytes.Clear();
             _hostPeerTxRateBps.Clear();
             _hostPeerLastRateSampleTicks.Clear();
@@ -2984,9 +2988,16 @@ namespace TABCoopMod.Sync
             _hostPeerLastRateSampleTicks.Clear();
             _clientSnapshotAckReceived = false;
             _clientSnapshotAckPeers.Clear();
+            _nextSnapshotChunkByPeer.Clear();
             _awaitingClientSnapshotAck = true;
             double startTicks = DXHelper_Environment.Ticks;
             _awaitingClientAckStartTicks = startTicks;
+            foreach (var p in GetEffectivePeers())
+            {
+                if (p.PlayerId != 1)
+                    _nextSnapshotChunkByPeer[p.PlayerId] = 0;
+            }
+
             ModLogger.InfoImmediate($"[CoopSessionManager] Broadcasting Snapshot ({savBytes.Length:N0} bytes in {totalChunks} chunks, seed={syncSeed}, idCounter={idCounter})...");
             GameBridge.ShowTopBanner("Waiting for Client to finish loading...", Color.Cyan, 4000);
             Transport.Broadcast(SendChannel.ReliableOrdered, PacketType.SnapshotBegin, w =>
@@ -2997,18 +3008,6 @@ namespace TABCoopMod.Sync
                 w.Write(syncSeed);
                 w.Write(idCounter);
             });
-            for (int i = 0; i < totalChunks; i++)
-            {
-                int offset = i * ChunkSizeBytes;
-                int len = Math.Min(ChunkSizeBytes, savBytes.Length - offset);
-                int chunkIndex = i;
-                Transport.Broadcast(SendChannel.ReliableOrdered, PacketType.SnapshotChunk, w =>
-                {
-                    w.Write(chunkIndex);
-                    w.Write(len);
-                    w.Write(savBytes, offset, len);
-                });
-            }
 
             double postEnqueueTicks = DXHelper_Environment.Ticks;
             if (Transport is ITransportDiagnostics diag)
@@ -3022,6 +3021,59 @@ namespace TABCoopMod.Sync
                         _hostPeerLastRateSampleTicks[p.PlayerId] = postEnqueueTicks;
                     }
                 }
+            }
+        }
+
+        private static void PumpHostSnapshotChunkQueue()
+        {
+            if (Transport == null || !Transport.IsHost || !_awaitingClientSnapshotAck
+                || _activeSnapshotSavBytes == null || _activeSnapshotTotalChunks <= 0)
+                return;
+
+            var diagnostics = Transport as ITransportDiagnostics;
+            foreach (var peer in GetEffectivePeers())
+            {
+                byte peerId = peer.PlayerId;
+                if (peerId == 1 || _clientSnapshotAckPeers.Contains(peerId))
+                    continue;
+
+                if (!_nextSnapshotChunkByPeer.TryGetValue(peerId, out int nextChunk))
+                    nextChunk = 0;
+                if (nextChunk >= _activeSnapshotTotalChunks)
+                    continue;
+
+                long pendingBytes = 0;
+                bool hasPendingBytes = diagnostics != null
+                    && diagnostics.TryGetPeerOutboundBulkPendingBytes(peerId, out pendingBytes);
+                pendingBytes = hasPendingBytes ? Math.Max(0L, pendingBytes) : 0L;
+                int maxChunksThisFrame = hasPendingBytes ? SnapshotChunksPerPeerPerFrame : 1;
+                int queuedThisFrame = 0;
+
+                while (nextChunk < _activeSnapshotTotalChunks && queuedThisFrame < maxChunksThisFrame)
+                {
+                    int offset = nextChunk * ChunkSizeBytes;
+                    int length = Math.Min(ChunkSizeBytes, _activeSnapshotSavBytes.Length - offset);
+                    if (length <= 0)
+                        break;
+                    if (hasPendingBytes && pendingBytes > 0
+                        && pendingBytes + length > SnapshotTxPendingHighWaterBytes)
+                        break;
+
+                    int chunkIndex = nextChunk;
+                    byte[] snapshot = _activeSnapshotSavBytes;
+                    Transport.SendToPeer(peerId, SendChannel.ReliableOrdered, PacketType.SnapshotChunk, w =>
+                    {
+                        w.Write(chunkIndex);
+                        w.Write(length);
+                        w.Write(snapshot, offset, length);
+                    });
+
+                    nextChunk++;
+                    queuedThisFrame++;
+                    pendingBytes += length;
+                }
+
+                _nextSnapshotChunkByPeer[peerId] = nextChunk;
             }
         }
 
@@ -3145,11 +3197,16 @@ namespace TABCoopMod.Sync
                         }
                     }
 
-                    if (totalBytes > 0 && pending > 0)
+                    int queuedChunks = _nextSnapshotChunkByPeer.TryGetValue(p.PlayerId, out int nextChunk)
+                        ? nextChunk
+                        : 0;
+                    long queuedBytes = Math.Min((long)totalBytes, (long)queuedChunks * ChunkSizeBytes);
+                    long sentBytes = Math.Max(0L, queuedBytes - Math.Min(queuedBytes, pending));
+                    bool stillQueueing = queuedChunks < _activeSnapshotTotalChunks;
+                    if (totalBytes > 0 && (pending > 0 || stillQueueing))
                     {
                         anySending = true;
-                        long sent = Math.Max(0L, totalBytes - Math.Min((long)totalBytes, pending));
-                        double frac = Math.Max(0.0, Math.Min(0.99, (double)sent / totalBytes));
+                        double frac = Math.Max(0.0, Math.Min(0.99, (double)sentBytes / totalBytes));
                         sumProgress += frac;
                         double rate = _hostPeerTxRateBps.TryGetValue(p.PlayerId, out double bps) ? bps : 0.0;
                         peerParts.Add((L.Zh ? $"P{slot} {shortName}{bulkRouteTag}: 发送 {(int)(frac * 100.0)}% ({FormatTransferRate(rate)})" : $"P{slot} {shortName}{bulkRouteTag}: sending {(int)(frac * 100.0)}% ({FormatTransferRate(rate)})"));
@@ -4501,6 +4558,7 @@ namespace TABCoopMod.Sync
                 LockstepClock.SetSessionPause(true);
                 if (DXGame.Current != null && DXGame.Current.InputEnabled) DXGame.Current.InputEnabled = false;
                 double nowBarrier = DXHelper_Environment.Ticks;
+                PumpHostSnapshotChunkQueue();
                 UpdateHostSnapshotBarrierProgress(nowBarrier);
                 if (!_hostWaitingOwnReload && _awaitingClientAckStartTicks > 0.0
                     && nowBarrier - _awaitingClientAckStartTicks > SnapshotAckPostTransferTimeoutMs)
@@ -6364,12 +6422,27 @@ namespace TABCoopMod.Sync
                             w.Write(idc);
                         });
                     }
+
+                    int initiallyQueuedChunks = _nextSnapshotChunkByPeer.TryGetValue(senderId, out int nextChunk)
+                        ? nextChunk
+                        : 0;
+                    long pendingBytes = 0;
+                    bool hasPendingBytes = Transport is ITransportDiagnostics diagnostics
+                        && diagnostics.TryGetPeerOutboundBulkPendingBytes(senderId, out pendingBytes);
+                    pendingBytes = hasPendingBytes ? Math.Max(0L, pendingBytes) : 0L;
+                    int maxRetransmits = hasPendingBytes ? requested.Count : Math.Min(requested.Count, 4);
+                    int retransmitted = 0;
                     for (int i = 0; i < requested.Count; i++)
                     {
                         int idx = requested[i];
+                        if (idx >= initiallyQueuedChunks || retransmitted >= maxRetransmits)
+                            continue;
                         int off = idx * ChunkSizeBytes;
                         int len = Math.Min(ChunkSizeBytes, _activeSnapshotSavBytes.Length - off);
                         if (len <= 0) continue;
+                        if (hasPendingBytes && pendingBytes > 0
+                            && pendingBytes + len > SnapshotTxPendingHighWaterBytes)
+                            break;
                         byte[] savRef = _activeSnapshotSavBytes;
                         Transport.SendToPeer(senderId, SendChannel.ReliableOrdered, PacketType.SnapshotChunk, w =>
                         {
@@ -6377,8 +6450,10 @@ namespace TABCoopMod.Sync
                             w.Write(len);
                             w.Write(savRef, off, len);
                         });
+                        pendingBytes += len;
+                        retransmitted++;
                     }
-                    ModLogger.Info($"[CoopSessionManager] Retransmitted {requested.Count} missing snapshot chunk(s) to Client({senderId}) (needBegin={needBegin}).");
+                    ModLogger.Info($"[CoopSessionManager] Retransmitted {retransmitted}/{requested.Count} requested snapshot chunk(s) to Client({senderId}) (needBegin={needBegin}).");
                     break;
                 }
 
