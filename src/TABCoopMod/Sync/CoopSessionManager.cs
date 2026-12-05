@@ -3767,6 +3767,27 @@ namespace TABCoopMod.Sync
             }
         }
 
+        public static void FillArchonOwnersForEntities(List<DXEntity> entities, byte[] outOwners, int count)
+        {
+            if (entities == null || outOwners == null || count <= 0) return;
+            if (IsMultiFactionActive || !EnableArchonStickyOwnerSync)
+            {
+                Array.Clear(outOwners, 0, Math.Min(count, outOwners.Length));
+                return;
+            }
+            int n = Math.Min(count, Math.Min(entities.Count, outOwners.Length));
+            lock (_unitOwnershipSync)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    var e = entities[i];
+                    outOwners[i] = (e != null && _unitOwnership.TryGetValue(e.ID, out var entry) && entry.PlayerId >= 1 && entry.PlayerId <= 3)
+                        ? entry.PlayerId
+                        : (byte)0;
+                }
+            }
+        }
+
         private static byte ResolveEffectiveControllerOwner(DXEntity entity, out int lastOrderTick)
         {
             lastOrderTick = -1;
@@ -4070,6 +4091,7 @@ namespace TABCoopMod.Sync
                         FactionOwnershipTracker.EnsureUnownedPlayerEntitiesAssigned();
                         FactionContextManager.EnsureInitializedAfterRestore();
                         LockstepClock.NormalizeMovablesAndPhysicsState();
+                        FactionOwnershipTracker.RefreshFallenCommandCentersAfterLoad();
                     }
                     CoopTechManager.RefreshSceneStateAfterLoad();
                     if (!string.IsNullOrWhiteSpace(HostOriginalSaveName)
@@ -4136,6 +4158,7 @@ namespace TABCoopMod.Sync
                         FactionOwnershipTracker.EnsureUnownedPlayerEntitiesAssigned();
                         FactionContextManager.EnsureInitializedAfterRestore();
                         LockstepClock.NormalizeMovablesAndPhysicsState();
+                        FactionOwnershipTracker.RefreshFallenCommandCentersAfterLoad();
                         BroadcastLobbyRoster();
                     }
                     else if (FactionOwnershipTracker.TryLoadOriginMetaFromScriptVariables(out _, out var savedArchonPreset))
@@ -4174,6 +4197,7 @@ namespace TABCoopMod.Sync
                 FactionOwnershipTracker.EnsureUnownedPlayerEntitiesAssigned();
                 FactionContextManager.EnsureInitializedAfterRestore();
                 LockstepClock.NormalizeMovablesAndPhysicsState();
+                FactionOwnershipTracker.RefreshFallenCommandCentersAfterLoad();
             }
             CoopTechManager.RefreshSceneStateAfterLoad();
             RestoreLocalControlGroupsAfterMidGameReload();
@@ -4405,7 +4429,8 @@ namespace TABCoopMod.Sync
             UI.MultiFactionPanel.Tick();
             UI.ManualSyncButton.Tick();
             UI.DisconnectNoticeOverlay.Tick();
-            UI.AllyOverlayRenderer.UpdateUnitFactionRings();
+            if (UI.AllyOverlayRenderer.RingMode != UI.UnitRingUpdateMode.Option1)
+                UI.AllyOverlayRenderer.UpdateUnitFactionRings();
             UI.PerfOverlayRenderer.Tick();
             UI.SnapshotProgressOverlay.Tick();
 
