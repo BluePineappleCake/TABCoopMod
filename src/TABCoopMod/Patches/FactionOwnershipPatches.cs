@@ -528,6 +528,15 @@ namespace TABCoopMod.Patches
                 FactionOwnershipTracker.SetOwner(__instance.ID, owner);
                 GameBridge.RefreshEntityFactionColor(__instance, FactionOwnershipTracker.GetPlayerColor(owner));
             }
+            else if (LockstepClock.IsSimulationThreadActive || CommandExecutor.IsReplayingCommand)
+            {
+                // Deferred creation paths (OnStartFrame callbacks etc.) can reach AddToScene with no command /
+                // spawn context. Fall back to builder-instance / nearest-CC ownership instead of leaving the
+                // new structure permanently ownerless (nobody could repair, demolish, train or claim it).
+                byte healed = FactionOwnershipTracker.TryHealUnownedEntity(__instance);
+                if (healed != 0)
+                    ModLogger.Warn($"[FactionOwnership] AddToScene without context: assigned {__instance.GetType().Name} (ID={__instance.ID}) -> P{healed}.");
+            }
         }
     }
 
@@ -686,15 +695,36 @@ namespace TABCoopMod.Patches
     [HarmonyPatch(typeof(DXEntity), "Dispose", new Type[0])]
     public static class Patch_DXEntity_Dispose_CleanupOwner
     {
+        /// <summary>
+        /// True on the CLR finalizer thread: not the render/main thread, not the captured logic/physics
+        /// worker, and not a thread-pool thread (parallel loops). Game-logic disposal never runs there.
+        /// </summary>
+        internal static bool IsFinalizerLikeThread()
+        {
+            var t = System.Threading.Thread.CurrentThread;
+            int id = t.ManagedThreadId;
+            if (id == LockstepClock.MainThreadId || id == LockstepClock.LogicThreadId || id == LockstepClock.PhysicsThreadId)
+                return false;
+            return t.IsBackground && !t.IsThreadPoolThread;
+        }
+
         [HarmonyPrefix]
         public static void Prefix(DXEntity __instance)
         {
             if (__instance == null || __instance.Disposed || LockstepClock.LoadingLevel)
                 return;
 
-            // DXEntity.~DXEntity() invokes Dispose() without GC.SuppressFinalize or checking Disposed.
-            // After a snapshot reload, stale pre-reload DXEntity instances share identical IDs with the
-            // live entities; never erase ownership or debuff state when a different live instance owns this ID.
+            // DXEntity.~DXEntity() invokes Dispose() from the GC finalizer thread without
+            // GC.SuppressFinalize or checking Disposed. A live entity is always strongly referenced by
+            // DXGame, so a finalizer-origin Dispose can only target a stale/orphan instance (typically a
+            // pre-reload copy sharing the ID of a live entity). Worse, DXGame.GetEntityByID is an unlocked
+            // Dictionary.TryGetValue racing with main-thread entity add/remove, so it can spuriously miss and
+            // let us erase the owner of a still-live building (ownerless Ballista / Barracks). Never touch
+            // ownership or debuff state from the finalizer thread.
+            if (IsFinalizerLikeThread())
+                return;
+
+            // Never erase ownership or debuff state when a different live instance owns this ID.
             var game = DXGame.Current;
             if (game != null)
             {
