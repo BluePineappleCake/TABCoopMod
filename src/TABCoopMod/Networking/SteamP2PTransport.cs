@@ -314,6 +314,8 @@ namespace TABCoopMod.Networking
         private const byte SnapshotRouteLanTcp = 0;
         private const byte SnapshotRouteDirectUdp = 1;
         private const byte SnapshotRouteSteamP2P = 2;
+        private const double LanTcpCutoverHoldTimeoutMs = 500.0;
+        private const double DirectCutoverHoldTimeoutMs = 600.0;
 
         private LanTcpUpgradeManager _lanTcp;
         private DirectFastPathManager _direct;
@@ -322,7 +324,10 @@ namespace TABCoopMod.Networking
         private readonly Dictionary<byte, List<HeldCommand>> _lanTcpCutoverHoldQueue = new Dictionary<byte, List<HeldCommand>>();
         private readonly Dictionary<byte, long> _cutoverPendingTs = new Dictionary<byte, long>();
         private readonly Dictionary<byte, List<HeldCommand>> _cutoverHoldQueue = new Dictionary<byte, List<HeldCommand>>();
-        private readonly Dictionary<ulong, Queue<PendingReliableFrame>> _reliableSendQueues = new Dictionary<ulong, Queue<PendingReliableFrame>>();
+        // Isolate ReliableCommand queue from ReliableOrdered bulk queue so small unit/turn commands
+        // never wait in FIFO head-of-line queue behind large PosDrift / Snapshot transfers.
+        private readonly Dictionary<ulong, Queue<PendingReliableFrame>> _reliableCmdSendQueues = new Dictionary<ulong, Queue<PendingReliableFrame>>();
+        private readonly Dictionary<ulong, Queue<PendingReliableFrame>> _reliableBulkSendQueues = new Dictionary<ulong, Queue<PendingReliableFrame>>();
         private readonly Dictionary<ulong, long> _lastSendFailWarnTs = new Dictionary<ulong, long>();
         private readonly Dictionary<byte, SteamPeerBwState> _peerLanTcpBw = new Dictionary<byte, SteamPeerBwState>();
         private readonly Dictionary<byte, SteamPeerBwState> _peerSteamBw = new Dictionary<byte, SteamPeerBwState>();
@@ -543,7 +548,7 @@ namespace TABCoopMod.Networking
             {
                 found = true;
                 long queuedOrderedFramesBytes = 0;
-                if (_reliableSendQueues.TryGetValue(steamId.m_SteamID, out var q) && q != null && q.Count > 0)
+                if (_reliableBulkSendQueues.TryGetValue(steamId.m_SteamID, out var q) && q != null && q.Count > 0)
                 {
                     foreach (var item in q)
                     {
@@ -1035,7 +1040,7 @@ namespace TABCoopMod.Networking
             if (!isSignaling && channel == SendChannel.ReliableCommand && _lanTcpCutoverPendingTs.TryGetValue(targetPlayerId, out long lanSentTs))
             {
                 double lanWaitMs = (Stopwatch.GetTimestamp() - lanSentTs) * 1000.0 / Stopwatch.Frequency;
-                if (lanWaitMs < 1200.0)
+                if (lanWaitMs < LanTcpCutoverHoldTimeoutMs)
                 {
                     if (!_lanTcpCutoverHoldQueue.TryGetValue(targetPlayerId, out var lq))
                     {
@@ -1056,7 +1061,7 @@ namespace TABCoopMod.Networking
             if (!isSignaling && channel == SendChannel.ReliableCommand && _cutoverPendingTs.TryGetValue(targetPlayerId, out long sentTs))
             {
                 double waitMs = (Stopwatch.GetTimestamp() - sentTs) * 1000.0 / Stopwatch.Frequency;
-                if (waitMs < 1500.0)
+                if (waitMs < DirectCutoverHoldTimeoutMs)
                 {
                     if (!_cutoverHoldQueue.TryGetValue(targetPlayerId, out var q))
                     {
@@ -1092,7 +1097,7 @@ namespace TABCoopMod.Networking
                 return SteamNetworking.SendP2PPacket(targetSteamId, frame, (uint)frame.Length, sendType, (int)channel);
             }
 
-            if (HasQueuedReliableFrames(targetSteamId.m_SteamID) || ShouldBackpressureSteamSend(targetSteamId, frame.Length))
+            if (HasQueuedReliableFrames(targetSteamId.m_SteamID, channel) || ShouldBackpressureSteamSend(targetSteamId, channel, frame.Length))
             {
                 EnqueueReliableFrame(targetSteamId, channel, type, frame);
                 TryWarmSteamP2PSession(targetSteamId);
@@ -1123,14 +1128,15 @@ namespace TABCoopMod.Networking
                 if (shouldWarn)
                 {
                     _lastSendFailWarnTs[key] = nowTs;
-                    int queuedCount = _reliableSendQueues.TryGetValue(key, out var q) ? q.Count : 0;
-                    ModLogger.Warn($"[SteamP2PTransport] SendP2PPacket deferred to retry queue: target={targetSteamId}, type={type}, ch={channel}, bytes={frame.Length}, q={queuedCount}");
+                    int cmdQueued = _reliableCmdSendQueues.TryGetValue(key, out var cq) ? cq.Count : 0;
+                    int bulkQueued = _reliableBulkSendQueues.TryGetValue(key, out var bq) ? bq.Count : 0;
+                    ModLogger.Warn($"[SteamP2PTransport] SendP2PPacket deferred to retry queue: target={targetSteamId}, type={type}, ch={channel}, bytes={frame.Length}, qCmd={cmdQueued}, qBulk={bulkQueued}");
                 }
             }
             return ok;
         }
 
-        private static bool ShouldBackpressureSteamSend(CSteamID targetSteamId, int nextFrameBytes)
+        private static bool ShouldBackpressureSteamSend(CSteamID targetSteamId, SendChannel channel, int nextFrameBytes)
         {
             try
             {
@@ -1138,7 +1144,7 @@ namespace TABCoopMod.Networking
                 {
                     if (st.m_nBytesQueuedForSend >= SteamReliableQueueHardLimitBytes)
                         return true;
-                    if (nextFrameBytes > 4096 && st.m_nBytesQueuedForSend >= SteamReliableBackpressureBytes)
+                    if (channel != SendChannel.ReliableCommand && nextFrameBytes > 4096 && st.m_nBytesQueuedForSend >= SteamReliableBackpressureBytes)
                         return true;
                 }
             }
@@ -1160,17 +1166,24 @@ namespace TABCoopMod.Networking
             catch { }
         }
 
-        private bool HasQueuedReliableFrames(ulong steamId64)
+        private Dictionary<ulong, Queue<PendingReliableFrame>> GetReliableQueueMap(SendChannel channel)
         {
-            return _reliableSendQueues.TryGetValue(steamId64, out var q) && q.Count > 0;
+            return channel == SendChannel.ReliableCommand ? _reliableCmdSendQueues : _reliableBulkSendQueues;
+        }
+
+        private bool HasQueuedReliableFrames(ulong steamId64, SendChannel channel)
+        {
+            var map = GetReliableQueueMap(channel);
+            return map.TryGetValue(steamId64, out var q) && q.Count > 0;
         }
 
         private void EnqueueReliableFrame(CSteamID targetSteamId, SendChannel channel, PacketType type, byte[] frame)
         {
-            if (!_reliableSendQueues.TryGetValue(targetSteamId.m_SteamID, out var q))
+            var map = GetReliableQueueMap(channel);
+            if (!map.TryGetValue(targetSteamId.m_SteamID, out var q))
             {
                 q = new Queue<PendingReliableFrame>(32);
-                _reliableSendQueues[targetSteamId.m_SteamID] = q;
+                map[targetSteamId.m_SteamID] = q;
             }
             q.Enqueue(new PendingReliableFrame
             {
@@ -1183,22 +1196,32 @@ namespace TABCoopMod.Networking
 
         private void ClearReliableQueue(ulong steamId64)
         {
-            _reliableSendQueues.Remove(steamId64);
+            _reliableCmdSendQueues.Remove(steamId64);
+            _reliableBulkSendQueues.Remove(steamId64);
             _lastSendFailWarnTs.Remove(steamId64);
         }
 
         private void ClearAllReliableQueues()
         {
-            _reliableSendQueues.Clear();
+            _reliableCmdSendQueues.Clear();
+            _reliableBulkSendQueues.Clear();
             _lastSendFailWarnTs.Clear();
         }
 
         private void PumpReliableSendQueues()
         {
-            if (_disposed || !IsActive || _reliableSendQueues.Count == 0) return;
+            if (_disposed || !IsActive) return;
+            // Always flush ReliableCommand ahead of ReliableOrdered bulk queues.
+            if (_reliableCmdSendQueues.Count > 0)
+                PumpReliableQueueMap(_reliableCmdSendQueues);
+            if (_reliableBulkSendQueues.Count > 0)
+                PumpReliableQueueMap(_reliableBulkSendQueues);
+        }
 
+        private void PumpReliableQueueMap(Dictionary<ulong, Queue<PendingReliableFrame>> map)
+        {
             List<ulong> completedKeys = null;
-            foreach (var kv in _reliableSendQueues)
+            foreach (var kv in map)
             {
                 var q = kv.Value;
                 if (q == null || q.Count == 0)
@@ -1215,7 +1238,7 @@ namespace TABCoopMod.Networking
                 while (q.Count > 0 && budget > 0)
                 {
                     var head = q.Peek();
-                    if (ShouldBackpressureSteamSend(head.TargetSteamId, head.Frame.Length))
+                    if (ShouldBackpressureSteamSend(head.TargetSteamId, head.Channel, head.Frame.Length))
                         break;
                     if (!TrySendSteamFrameRaw(head.TargetSteamId, head.Channel, head.Type, head.Frame, allowWarn: false))
                         break;
@@ -1233,7 +1256,7 @@ namespace TABCoopMod.Networking
             if (completedKeys != null)
             {
                 for (int i = 0; i < completedKeys.Count; i++)
-                    _reliableSendQueues.Remove(completedKeys[i]);
+                    map.Remove(completedKeys[i]);
             }
         }
 
@@ -1668,7 +1691,7 @@ namespace TABCoopMod.Networking
 
         private void PumpSteamBandwidthProbes()
         {
-            if (!IsActive || !IsHost || _reliableSendQueues.Count > 0) return;
+            if (!IsActive || !IsHost || _reliableBulkSendQueues.Count > 0) return;
             long nowTs = Stopwatch.GetTimestamp();
             double swToMs = 1000.0 / Stopwatch.Frequency;
 
@@ -2280,7 +2303,7 @@ namespace TABCoopMod.Networking
             foreach (var kv in _lanTcpCutoverPendingTs)
             {
                 double waitMs = (now - kv.Value) * 1000.0 / Stopwatch.Frequency;
-                if (waitMs >= 1200.0)
+                if (waitMs >= LanTcpCutoverHoldTimeoutMs)
                 {
                     if (expired == null) expired = new List<byte>();
                     expired.Add(kv.Key);
@@ -2610,7 +2633,7 @@ namespace TABCoopMod.Networking
             foreach (var kv in _cutoverPendingTs)
             {
                 double waitMs = (now - kv.Value) * 1000.0 / Stopwatch.Frequency;
-                if (waitMs >= 1500.0)
+                if (waitMs >= DirectCutoverHoldTimeoutMs)
                 {
                     if (expired == null) expired = new List<byte>();
                     expired.Add(kv.Key);

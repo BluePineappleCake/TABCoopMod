@@ -199,6 +199,7 @@ namespace TABCoopMod.Testing
                 case "set_paused": return SetPaused(args);
                 case "set_game_speed": return SetGameSpeed(args);
                 case "request_pause": return RequestPauseTool(args);
+                case "set_resume_countdown": return SetResumeCountdownTool(args);
                 case "list_mayors": return ListMayors(args);
                 case "mayor_select": return SelectMayor(args);
                 case "issue_command": return IssueRawCommand(args);
@@ -339,6 +340,8 @@ namespace TABCoopMod.Testing
                 ["cursorLocked"] = game?.CursorLocked ?? false,
                 ["gameSpeed"] = game?.GameSpeed ?? 0,
                 ["countdownActive"] = PauseSyncController.CountdownActive,
+                ["countdownSecondsRemaining"] = PauseSyncController.SecondsRemaining,
+                ["resumeCountdownEnabled"] = Sync.CoopSessionManager.ResumeCountdownEnabled,
                 ["mayorCount"] = GameBridge.GetLevelCollectionCount("MayorStates"),
                 ["levelLoaded"] = ls != null,
                 ["endStatus"] = GameBridge.GetLevelEndStatus(),
@@ -675,7 +678,21 @@ namespace TABCoopMod.Testing
                 ["requested"] = paused,
                 ["countdownActive"] = PauseSyncController.CountdownActive,
                 ["secondsRemaining"] = PauseSyncController.SecondsRemaining,
+                ["resumeCountdownEnabled"] = Sync.CoopSessionManager.ResumeCountdownEnabled,
                 ["paused"] = DXGame.Current?.Paused ?? false
+            };
+        }
+
+        private static object SetResumeCountdownTool(Dictionary<string, object> args)
+        {
+            if (args != null && args.ContainsKey("enabled"))
+                Sync.CoopSessionManager.SetResumeCountdownEnabled(GetBool(args, "enabled", true));
+            else
+                Sync.CoopSessionManager.ToggleResumeCountdown();
+            return new Dictionary<string, object>
+            {
+                ["resumeCountdownEnabled"] = Sync.CoopSessionManager.ResumeCountdownEnabled,
+                ["countdownActive"] = PauseSyncController.CountdownActive
             };
         }
 

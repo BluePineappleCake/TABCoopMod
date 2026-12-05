@@ -173,6 +173,13 @@ namespace TABCoopMod.Core
         private static FieldInfo _fieldMovableDirectPathFlag;
         private static PropertyInfo _propMovableMinDist;
         private static PropertyInfo _propMovableNTries;
+        private static PropertyInfo _propMovableTimeTargetPos;
+        private static FieldInfo _fieldMovableStuckTs5s;
+        private static FieldInfo _fieldMovableStuckTs2s;
+        private static FieldInfo _fieldMovableStuckTs1s;
+        private static FieldInfo _fieldMovableStuckPos5s;
+        private static FieldInfo _fieldMovableStuckPos2s;
+        private static FieldInfo _fieldMovableStuckPos1s;
         private static readonly List<DXEntity> _asyncSnapOverlapScratch = new List<DXEntity>(16);
         private static PropertyInfo _propRandomParamsNCells;
         private static PropertyInfo _propRandomParamsFactorDuration;
@@ -823,6 +830,13 @@ namespace TABCoopMod.Core
                     _fieldMovableTargetPos = TypeCMovable.GetField(ObfuscatedSymbols.Field_CMovable_TargetPosition, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
                     _propMovableMinDist = TypeCMovable.GetProperty("MinDistanceWithTarget", BindingFlags.Public | BindingFlags.Instance);
                     _propMovableNTries = TypeCMovable.GetProperty("NTriesToImproveMinDistanceWithTarget", BindingFlags.Public | BindingFlags.Instance);
+                    _propMovableTimeTargetPos = TypeCMovable.GetProperty("TimeTargetPositionChanged", BindingFlags.Public | BindingFlags.Instance);
+                    _fieldMovableStuckTs5s = TypeCMovable.GetField(ObfuscatedSymbols.Field_CMovable_StuckTimestamp5s, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    _fieldMovableStuckTs2s = TypeCMovable.GetField(ObfuscatedSymbols.Field_CMovable_StuckTimestamp2s, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    _fieldMovableStuckTs1s = TypeCMovable.GetField(ObfuscatedSymbols.Field_CMovable_StuckTimestamp1s, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    _fieldMovableStuckPos5s = TypeCMovable.GetField(ObfuscatedSymbols.Field_CMovable_StuckPos5s, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    _fieldMovableStuckPos2s = TypeCMovable.GetField(ObfuscatedSymbols.Field_CMovable_StuckPos2s, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    _fieldMovableStuckPos1s = TypeCMovable.GetField(ObfuscatedSymbols.Field_CMovable_StuckPos1s, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
                 }
 
                 if (_typeZXRandomLevelParams != null)
@@ -1359,6 +1373,13 @@ namespace TABCoopMod.Core
                 Check(_fieldMovableTargetPos, "CMovable.TargetPosition field");
                 Check(_propMovableMinDist, "CMovable.MinDistanceWithTarget");
                 Check(_propMovableNTries, "CMovable.NTriesToImproveMinDistanceWithTarget");
+                Check(_propMovableTimeTargetPos, "CMovable.TimeTargetPositionChanged");
+                Check(_fieldMovableStuckTs5s, "CMovable.StuckTimestamp5s");
+                Check(_fieldMovableStuckTs2s, "CMovable.StuckTimestamp2s");
+                Check(_fieldMovableStuckTs1s, "CMovable.StuckTimestamp1s");
+                Check(_fieldMovableStuckPos5s, "CMovable.StuckPos5s");
+                Check(_fieldMovableStuckPos2s, "CMovable.StuckPos2s");
+                Check(_fieldMovableStuckPos1s, "CMovable.StuckPos1s");
                 Check(_typeZXSystemMapLayers, "Type ZXSystemMapLayers");
                 Check(_fieldMapLayersCurrent, "ZXSystemMapLayers.Current");
                 Check(_fieldMapLayersEnergyGrid, "ZXSystemMapLayers.EnergyGrid");
@@ -5381,11 +5402,13 @@ namespace TABCoopMod.Core
             if (entity == null || entity.Disposed) return;
             try
             {
+                bool hasActiveTarget = false;
                 if (_mGetEntityMovable != null && _mGetEntityMovable.DeclaringType.IsInstanceOfType(entity))
                 {
                     object movable = _mGetEntityMovable.Invoke(entity, null);
                     if (movable != null)
                     {
+                        hasActiveTarget = _fieldMovableTargetPos != null && ((PointF?)_fieldMovableTargetPos.GetValue(movable)).HasValue;
                         (_propMovablePath?.GetValue(movable) as IList)?.Clear();
                         _fieldMovablePendingPathResult?.SetValue(movable, null);
                         _fieldMovablePendingPath?.SetValue(movable, null);
@@ -5393,10 +5416,27 @@ namespace TABCoopMod.Core
                         _fieldMovableLastEvaluatedTarget?.SetValue(movable, new PointF(float.NaN, float.NaN));
                         _propMovableMinDist?.SetValue(movable, float.MaxValue, null);
                         _propMovableNTries?.SetValue(movable, 10, null);
+
+                        if (hasActiveTarget)
+                        {
+                            // Refresh CMovable's 1s/2s/5s stuck-abort baseline at the post-snap position so
+                            // clearing Path or snapping sideways never falsely trips Travel -> Stop.
+                            int nowGameTime = DXGame.Current?.GameTimeInt ?? 0;
+                            PointF curPos = entity.Position;
+                            _propMovableTimeTargetPos?.SetValue(movable, nowGameTime, null);
+                            _fieldMovableStuckTs5s?.SetValue(movable, nowGameTime);
+                            _fieldMovableStuckTs2s?.SetValue(movable, nowGameTime);
+                            _fieldMovableStuckTs1s?.SetValue(movable, nowGameTime);
+                            _fieldMovableStuckPos5s?.SetValue(movable, curPos);
+                            _fieldMovableStuckPos2s?.SetValue(movable, curPos);
+                            _fieldMovableStuckPos1s?.SetValue(movable, curPos);
+                        }
                     }
                 }
 
-                if (zeroVelocity)
+                // Never wipe physics velocity on an actively moving unit; doing so stalls its stride
+                // right before CMovable evaluates displacement progress.
+                if (zeroVelocity && !hasActiveTarget)
                 {
                     var body = entity.Body;
                     if (body != null && body.Handle != IntPtr.Zero)

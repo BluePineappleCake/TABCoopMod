@@ -67,7 +67,7 @@ namespace TABCoopMod.Networking
         private const double KeepaliveHeartbeatMs = 1000.0;
         private const double DiscoveryProbeIntervalMs = 120.0;
         private static double DirectTimeoutMs => 5500.0 * Testing.TestHarnessConfig.TimeoutScale;
-        private static double DirectDataStallFallbackMs => 3000.0 * Testing.TestHarnessConfig.TimeoutScale;
+        private static double DirectCmdStallFallbackMs => 1500.0 * Testing.TestHarnessConfig.TimeoutScale;
         private static double DirectBulkStallFallbackMs => 6000.0 * Testing.TestHarnessConfig.TimeoutScale;
         private const int SIO_UDP_CONNRESET = -1744830452;
 
@@ -2113,12 +2113,17 @@ namespace TABCoopMod.Networking
                             double bulkStallMs = (peer.BulkTx.InFlight.Count > 0 && peer.BulkTx.LastAckAdvanceTs > 0)
                                 ? (nowTs - peer.BulkTx.LastAckAdvanceTs) * swToMs
                                 : 0.0;
+                            double activeRttMs = (peer.ActiveCandidate != null && peer.ActiveCandidate.SmoothedRttMs > 0.0)
+                                ? peer.ActiveCandidate.SmoothedRttMs
+                                : 40.0;
+                            double cmdRtoEstimateMs = Math.Max(45.0, Math.Min(450.0, activeRttMs * 1.6 + 15.0));
+                            double cmdFallbackLimitMs = Math.Max(DirectCmdStallFallbackMs, cmdRtoEstimateMs * 4.0 * Testing.TestHarnessConfig.TimeoutScale);
 
-                            if (silentMs >= DirectTimeoutMs || cmdStallMs >= DirectDataStallFallbackMs || bulkStallMs >= DirectBulkStallFallbackMs)
+                            if (silentMs >= DirectTimeoutMs || cmdStallMs >= cmdFallbackLimitMs || bulkStallMs >= DirectBulkStallFallbackMs)
                             {
                                 bool isolatedSecondaryBulkStall =
                                     silentMs < DirectTimeoutMs
-                                    && cmdStallMs < DirectDataStallFallbackMs
+                                    && cmdStallMs < cmdFallbackLimitMs
                                     && bulkStallMs >= DirectBulkStallFallbackMs
                                     && peer.ActiveCandidate != null
                                     && peer.BulkCandidate != null
@@ -2137,7 +2142,7 @@ namespace TABCoopMod.Networking
                                 {
                                     string reason = silentMs >= DirectTimeoutMs
                                         ? $"path timeout ({silentMs:F0}ms silent)"
-                                        : (cmdStallMs >= DirectDataStallFallbackMs
+                                        : (cmdStallMs >= cmdFallbackLimitMs
                                             ? $"cmd channel stalled ({cmdStallMs:F0}ms unacked, cmdFly={peer.CmdTx.InFlight.Count}, bulkFly={peer.BulkTx.InFlight.Count})"
                                             : $"bulk channel stalled ({bulkStallMs:F0}ms unacked, cmdFly={peer.CmdTx.InFlight.Count}, bulkFly={peer.BulkTx.InFlight.Count})");
                                     if (bulkStallMs >= DirectBulkStallFallbackMs && peer.BulkCandidate != null)

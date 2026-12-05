@@ -51,6 +51,14 @@ namespace TABCoopMod.Sync
         ReturnToLobby = 2
     }
 
+    internal enum PauseSyncControlOp : byte
+    {
+        SetCountdownEnabledRequest = 1,
+        CountdownEnabledSync = 2,
+        ResumeCountdownRequest = 3,
+        CountdownStateSync = 4
+    }
+
     /// <summary>
     /// Orchestrates the Archon Mode Co-op Session:
     /// 1. Initial & Resync Save-Stream Transfer (.zxsav + .zxcheck chunked over Reliable channel)
@@ -78,6 +86,7 @@ namespace TABCoopMod.Sync
         public static CoopGameMode GameMode { get; private set; } = CoopGameMode.Archon;
         public static MultiFactionDefeatRule DefeatRule { get; private set; } = MultiFactionDefeatRule.AllBasesLost;
         public static MultiFactionSpawnMode SpawnMode { get; private set; } = MultiFactionSpawnMode.Separated;
+        public static bool ResumeCountdownEnabled { get; private set; } = true;
         public static bool IsMultiFactionActive => IsSessionActive && GameMode == CoopGameMode.MultiFaction;
         public static HostLaunchKind HostLaunchIntent { get; private set; } = HostLaunchKind.None;
         public static string HostActionHint { get; private set; } = string.Empty;
@@ -235,7 +244,8 @@ namespace TABCoopMod.Sync
 
         // Per-owner differential alignment (docs/11 Section 1)
         public static bool EnableReverseUnitAlign = false;        // Single Host authority eliminates Client->Host->Client3 ping-pong & unvalidated Host jumps
-        public const int OwnershipLeaseTicks = 300;               // 10s max lease
+        public const int OwnershipLeaseTicks = 300;               // 10s base lease
+        public const int ActiveMoveOwnershipCapTicks = 1800;    // 60s lease cap while unit is still marching/executing an order
         public const int OwnershipIdleGraceTicks = 90;            // 3s idle grace after last order
         public const float SelfOwnedHostOverrideThreshold = 1.50f; // Converge smoothly before units run away >= 3.5 cells
         public const float ReverseAlignMinThreshold = 0.25f;      // Keep Host/Client owned squad within ~0.2-0.3 cells
@@ -1020,6 +1030,7 @@ namespace TABCoopMod.Sync
         private const byte SessionStartProtoFlag_ZombieDormancy = 1 << 3;
         private const byte SessionStartProtoFlag_BehaviourLod = 1 << 4;
         private const byte SessionStartProtoFlag_Phys1Bypass = 1 << 5;
+        private const byte SessionStartProtoFlag_DisableResumeCountdown = 1 << 6;
         private static bool _useCompactWireProtocol;
         public static bool SyncedAdaptivePhysicsIterations { get; private set; }
         public static bool SyncedZombieDormancy { get; private set; } = true;
@@ -1466,6 +1477,118 @@ namespace TABCoopMod.Sync
             SpawnMode = mode;
         }
 
+        public static bool ToggleResumeCountdown()
+        {
+            return SetResumeCountdownEnabled(!ResumeCountdownEnabled);
+        }
+
+        public static bool SetResumeCountdownEnabled(bool enabled)
+        {
+            if (LockstepClock.LoadingLevel || GameBridge.IsGameLoading() || GameBridge.IsLevelEnded() || IsGameplayInputLocked)
+                return ResumeCountdownEnabled;
+
+            if (!IsSessionActive || Transport == null)
+            {
+                bool changed = ResumeCountdownEnabled != enabled;
+                ResumeCountdownEnabled = enabled;
+                if (!enabled)
+                    PauseSyncController.CancelCountdown();
+                if (changed && GameBridge.CurrentLevelState != null)
+                    ShowPauseCountdownSettingBanner(enabled, CommandInterceptor.LocalPlayerId);
+                return ResumeCountdownEnabled;
+            }
+
+            if (Transport.IsHost)
+            {
+                byte hostSlot = GetFactionSlotForTransportId(1);
+                ApplyHostResumeCountdownSetting(enabled, hostSlot);
+                return ResumeCountdownEnabled;
+            }
+
+            Transport.SendToPeer(1, SendChannel.ReliableCommand, PacketType.PauseSyncControl, w =>
+            {
+                w.Write((byte)PauseSyncControlOp.SetCountdownEnabledRequest);
+                w.Write(enabled);
+            });
+            return ResumeCountdownEnabled;
+        }
+
+        private static void ApplyHostResumeCountdownSetting(bool enabled, byte initiatorSlot)
+        {
+            bool changed = ResumeCountdownEnabled != enabled;
+            ResumeCountdownEnabled = enabled;
+            if (!enabled && PauseSyncController.CountdownActive)
+                PauseSyncController.CancelCountdown(broadcastToPeers: true);
+
+            if (changed)
+            {
+                ModLogger.Info($"[CoopSessionManager] ResumeCountdownEnabled changed to {enabled} by P{initiatorSlot}.");
+                Transport.Broadcast(SendChannel.ReliableCommand, PacketType.PauseSyncControl, w =>
+                {
+                    w.Write((byte)PauseSyncControlOp.CountdownEnabledSync);
+                    w.Write(enabled);
+                    w.Write(initiatorSlot);
+                });
+                if (!IsInSyncedLevel)
+                {
+                    BroadcastLobbyRoster();
+                    LobbyStateChanged?.Invoke();
+                }
+                else if (GameBridge.CurrentLevelState != null)
+                {
+                    ShowPauseCountdownSettingBanner(enabled, initiatorSlot);
+                }
+            }
+        }
+
+        private static void ApplySyncedResumeCountdownEnabled(bool enabled, bool showBanner, byte initiatorSlot)
+        {
+            bool changed = ResumeCountdownEnabled != enabled;
+            ResumeCountdownEnabled = enabled;
+            if (!enabled)
+                PauseSyncController.CancelCountdown(broadcastToPeers: false);
+            if (changed)
+            {
+                ModLogger.Info($"[CoopSessionManager] Synced ResumeCountdownEnabled={enabled} (by P{initiatorSlot}).");
+                if (showBanner && IsInSyncedLevel && GameBridge.CurrentLevelState != null)
+                    ShowPauseCountdownSettingBanner(enabled, initiatorSlot);
+            }
+        }
+
+        private static void ShowPauseCountdownSettingBanner(bool enabled, byte initiatorSlot)
+        {
+            bool paused = LockstepClock.PausedBySession || (DXGame.Current != null && DXGame.Current.Paused);
+            int durationMs = paused ? 0 : 2200;
+            string who = initiatorSlot >= 1 && initiatorSlot <= 3 ? $"P{initiatorSlot}" : "Player";
+            string msg = enabled
+                ? $"{who} 已开启解除暂停倒计时 (3s)"
+                : $"{who} 已关闭解除暂停倒计时 (瞬时恢复)";
+            GameBridge.ShowTopBanner(msg, enabled ? Color.LightGreen : Color.Gold, durationMs);
+        }
+
+        internal static void SendClientResumeRequest()
+        {
+            if (!IsSessionActive || !IsInSyncedLevel || Transport == null || Transport.IsHost)
+                return;
+            Transport.SendToPeer(1, SendChannel.ReliableCommand, PacketType.PauseSyncControl, w =>
+            {
+                w.Write((byte)PauseSyncControlOp.ResumeCountdownRequest);
+            });
+        }
+
+        internal static void BroadcastPauseCountdownState(bool active, byte secondsRemaining, byte initiatorSlot)
+        {
+            if (!IsSessionActive || Transport == null || !Transport.IsHost)
+                return;
+            Transport.Broadcast(SendChannel.ReliableCommand, PacketType.PauseSyncControl, w =>
+            {
+                w.Write((byte)PauseSyncControlOp.CountdownStateSync);
+                w.Write(active);
+                w.Write(secondsRemaining);
+                w.Write(initiatorSlot);
+            });
+        }
+
         private static ChaosConfig BuildLocalChaosConfig()
         {
             return new ChaosConfig
@@ -1553,6 +1676,7 @@ namespace TABCoopMod.Sync
                 w.Write((byte)_lobbyRoster.Count);
                 foreach (var p in _lobbyRoster)
                     w.Write(p.EffectiveFactionSlot);
+                w.Write(ResumeCountdownEnabled);
             });
             SyncLocalFactionSlotFromRoster();
         }
@@ -1905,6 +2029,7 @@ namespace TABCoopMod.Sync
             GameMode = CoopGameMode.Archon;
             DefeatRule = MultiFactionDefeatRule.AllBasesLost;
             SpawnMode = MultiFactionSpawnMode.Separated;
+            ResumeCountdownEnabled = true;
             FactionOwnershipTracker.Reset();
             HostActionHint = string.Empty;
 
@@ -1935,6 +2060,7 @@ namespace TABCoopMod.Sync
             GameMode = CoopGameMode.Archon;
             DefeatRule = MultiFactionDefeatRule.AllBasesLost;
             SpawnMode = MultiFactionSpawnMode.Separated;
+            ResumeCountdownEnabled = true;
             FactionOwnershipTracker.Reset();
             HostActionHint = string.Empty;
             CommandInterceptor.OnLocalCommandCaptured = OnLocalCommandCaptured;
@@ -1957,6 +2083,7 @@ namespace TABCoopMod.Sync
             GameMode = CoopGameMode.Archon;
             DefeatRule = MultiFactionDefeatRule.AllBasesLost;
             SpawnMode = MultiFactionSpawnMode.Separated;
+            ResumeCountdownEnabled = true;
             FactionOwnershipTracker.Reset();
             HostActionHint = string.Empty;
             HasVersionMismatch = false;
@@ -1979,6 +2106,7 @@ namespace TABCoopMod.Sync
             _pendingTurnCommands.Clear();
             UI.MultiFactionPanel.Reset();
             UI.ManualSyncButton.Reset();
+            UI.ResumeCountdownToggleButton.Reset();
             UI.PerfOverlayRenderer.Reset();
             UI.SnapshotProgressOverlay.Reset();
             ClearDisconnectAlertAndReservations();
@@ -2107,6 +2235,7 @@ namespace TABCoopMod.Sync
             _pendingTurnCommands.Clear();
             UI.MultiFactionPanel.Reset();
             UI.ManualSyncButton.Reset();
+            UI.ResumeCountdownToggleButton.Reset();
             UI.PerfOverlayRenderer.Reset();
             UI.SnapshotProgressOverlay.Reset();
             ClearDisconnectAlertAndReservations();
@@ -3295,7 +3424,8 @@ namespace TABCoopMod.Sync
                 | (startPaused ? SessionStartProtoFlag_StartPaused : 0)
                 | (SyncedZombieDormancy ? SessionStartProtoFlag_ZombieDormancy : 0)
                 | (SyncedBehaviourLod ? SessionStartProtoFlag_BehaviourLod : 0)
-                | (SyncedPhys1Bypass ? SessionStartProtoFlag_Phys1Bypass : 0));
+                | (SyncedPhys1Bypass ? SessionStartProtoFlag_Phys1Bypass : 0)
+                | (!ResumeCountdownEnabled ? SessionStartProtoFlag_DisableResumeCountdown : 0));
             Transport.Broadcast(SendChannel.ReliableCommand, PacketType.SessionStart, w =>
             {
                 w.Write(startTick);
@@ -3319,6 +3449,10 @@ namespace TABCoopMod.Sync
             SyncedZombieDormancy = (protoFlags & SessionStartProtoFlag_ZombieDormancy) != 0;
             SyncedBehaviourLod = (protoFlags & SessionStartProtoFlag_BehaviourLod) != 0;
             SyncedPhys1Bypass = (protoFlags & SessionStartProtoFlag_Phys1Bypass) != 0;
+            ApplySyncedResumeCountdownEnabled(
+                (protoFlags & SessionStartProtoFlag_DisableResumeCountdown) == 0,
+                showBanner: false,
+                initiatorSlot: 1);
             SyncedPhysicsPosQuantScale = posQuant;
             SyncedPhysicsVelQuantScale = velQuant;
             bool startPaused = (protoFlags & SessionStartProtoFlag_StartPaused) != 0;
@@ -3450,6 +3584,7 @@ namespace TABCoopMod.Sync
 
             _pendingTurnCommands.Clear();
             _hostSymmetricQueue.Clear();
+            PauseSyncController.CancelCountdown();
             CommandInterceptor.ClearPendingLocalBuilds();
             _hostLastBroadcastSimTick = -1;
             _hostLastBroadcastTargetTick = -1;
@@ -3828,7 +3963,7 @@ namespace TABCoopMod.Sync
             }
 
             int age = curTick - entry.LastOrderTick;
-            if (age < 0 || age > OwnershipLeaseTicks)
+            if (age < 0 || age > ActiveMoveOwnershipCapTicks)
             {
                 lock (_unitOwnershipSync) _unitOwnership.Remove(entityId);
                 return false;
@@ -3890,7 +4025,7 @@ namespace TABCoopMod.Sync
                 foreach (var kv in _unitOwnership)
                 {
                     int age = curTick - kv.Value.LastOrderTick;
-                    if (age < 0 || age > OwnershipLeaseTicks)
+                    if (age < 0 || age > ActiveMoveOwnershipCapTicks)
                     {
                         if (expired == null) expired = new List<ulong>();
                         expired.Add(kv.Key);
@@ -3961,7 +4096,7 @@ namespace TABCoopMod.Sync
                 if (now - _gateLastWarnTicks >= 1500.0)
                 {
                     _gateLastWarnTicks = now;
-                    if (_clientHostInModalPause)
+                    if (_clientHostInModalPause && !PauseSyncController.CountdownActive)
                         GameBridge.ShowTopBanner("Host paused (dialog/pause open)...", Color.LightSkyBlue, 900);
                 }
                 return;
@@ -4245,6 +4380,8 @@ namespace TABCoopMod.Sync
             CommandExecutor.IsReplayingCommand = false;
             PauseSyncController.CancelCountdown();
             LockstepClock.SetSessionPause(false);
+            UI.ManualSyncButton.Reset();
+            UI.ResumeCountdownToggleButton.Reset();
             RenderVisualInterpolationPatch.ExitVisualSceneUpdate(DXGame.Current);
             RenderVisualInterpolationPatch.Reset();
             ResetSyncTrackingState();
@@ -4428,6 +4565,7 @@ namespace TABCoopMod.Sync
             CoopLobbyWindow.Tick();
             UI.MultiFactionPanel.Tick();
             UI.ManualSyncButton.Tick();
+            UI.ResumeCountdownToggleButton.Tick();
             UI.DisconnectNoticeOverlay.Tick();
             if (UI.AllyOverlayRenderer.RingMode != UI.UnitRingUpdateMode.Option1)
                 UI.AllyOverlayRenderer.UpdateUnitFactionRings();
@@ -6141,6 +6279,10 @@ namespace TABCoopMod.Sync
                                 _lobbyRoster[i].FactionSlot = slot;
                         }
                     }
+                    if (r.BaseStream.Position < r.BaseStream.Length)
+                    {
+                        ApplySyncedResumeCountdownEnabled(r.ReadBoolean(), showBanner: false, initiatorSlot: 1);
+                    }
                     Transport.SyncPeers(_lobbyRoster);
                     SyncLocalFactionSlotFromRoster();
                     LobbyStateChanged?.Invoke();
@@ -6550,6 +6692,50 @@ namespace TABCoopMod.Sync
                     bool won = r.ReadBoolean();
                     int endTick = r.ReadInt32();
                     OnClientLevelEndedReceived(won, endTick);
+                    break;
+                }
+
+                case PacketType.PauseSyncControl:
+                {
+                    var op = (PauseSyncControlOp)r.ReadByte();
+                    switch (op)
+                    {
+                        case PauseSyncControlOp.SetCountdownEnabledRequest:
+                        {
+                            if (!Transport.IsHost) break;
+                            bool desired = r.ReadBoolean();
+                            byte initiatorSlot = GetFactionSlotForTransportId(senderId);
+                            ApplyHostResumeCountdownSetting(desired, initiatorSlot);
+                            break;
+                        }
+                        case PauseSyncControlOp.CountdownEnabledSync:
+                        {
+                            if (Transport.IsHost) break;
+                            bool enabled = r.ReadBoolean();
+                            byte initiatorSlot = r.BaseStream.Position < r.BaseStream.Length ? r.ReadByte() : (byte)1;
+                            ApplySyncedResumeCountdownEnabled(enabled, showBanner: true, initiatorSlot: initiatorSlot);
+                            break;
+                        }
+                        case PauseSyncControlOp.ResumeCountdownRequest:
+                        {
+                            if (!Transport.IsHost) break;
+                            if (!IsInSyncedLevel || LockstepClock.LoadingLevel || GameBridge.IsGameLoading()
+                                || GameBridge.IsLevelEnded() || IsGameplayInputLocked)
+                                break;
+                            byte initiatorSlot = GetFactionSlotForTransportId(senderId);
+                            PauseSyncController.OnHostReceivedClientResumeRequest(initiatorSlot);
+                            break;
+                        }
+                        case PauseSyncControlOp.CountdownStateSync:
+                        {
+                            if (Transport.IsHost) break;
+                            bool active = r.ReadBoolean();
+                            byte secs = r.ReadByte();
+                            byte initiatorSlot = r.ReadByte();
+                            PauseSyncController.ApplySyncedCountdownStateFromHost(active, secs, initiatorSlot);
+                            break;
+                        }
+                    }
                     break;
                 }
 

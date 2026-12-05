@@ -21,34 +21,12 @@ namespace TABCoopMod.UI
     {
         private sealed class PlayerSlotRow
         {
-            public DXTextObject Background;
-            public DXTextObject Swatch;
+            public DXObject Background;
+            public DXObject Swatch;
+            public DXObject StatusIcon;
             public DXTextObject NameLabel;
             public DXTextObject RoleBadge;
-            public CompactLobbyButton SwapButton;
-        }
-
-        private sealed class CompactLobbyButton : DXButton
-        {
-            public DXTextObject Label;
-            public Color BaseBg;
-            public Color HoverBg;
-            public Color BaseBorder;
-            public Color HoverBorder;
-            public Color TextColor;
-            private bool _wasIluminated;
-
-            protected override void OnSetStyle()
-            {
-                base.OnSetStyle();
-                if (Label == null) return;
-                bool hover = Enabled && Iluminated;
-                if (hover != _wasIluminated)
-                {
-                    _wasIluminated = hover;
-                    SetDynamicText(Label, Label.Text, TextColor, hover ? HoverBorder : BaseBorder, hover ? HoverBg : BaseBg);
-                }
-            }
+            public NativeUiToolkit.NativeActionButton SwapButton;
         }
 
         private sealed class ChaosPresetDef
@@ -108,6 +86,7 @@ namespace TABCoopMod.UI
         // Entry View widgets
         private static DXButton _btnCreateSteam;
         private static DXButton _btnCreateLoopback;
+        private static DXObject _probeCardBg;
         private static DXTextObject _probeCardText;
         private static DXButton _btnCreateLan;
         private static DXButton _btnJoinLan;
@@ -120,12 +99,13 @@ namespace TABCoopMod.UI
         // Room View widgets
         private static DXTextObject _rosterHeaderText;
         private static readonly PlayerSlotRow[] _slots = new PlayerSlotRow[3];
+        private static DXObject _roomStatusBannerBg;
         private static DXTextObject _roomStatusBanner;
         private static DXButton _btnInviteSteam;
         private static DXButton _btnHostLoadSave;
         private static DXButton _btnHostNewSurvival;
         private static DXButton _btnHostCustomMap;
-        private static DXTextObject _roomSettingsPanelBg;
+        private static DXObject _roomSettingsPanelBg;
         private static DXTextObject _lblGameMode;
         private static DXTextObject _lblBalancePreset;
         private static DXTextObject _lblSpawnMode;
@@ -139,20 +119,22 @@ namespace TABCoopMod.UI
         private static System.Reflection.FieldInfo _comboTextField;
         private static DXButton _btnDisbandRoom;
         private static DXButton _btnClientReady;
+        private static DXObject _clientHintBg;
         private static DXTextObject _clientHintText;
         private static DXButton _btnLeaveRoom;
 
         // Local loopback network chaos simulator panel (inside Room View)
         private static DXObject _chaosPanel;
-        private static DXTextObject _chaosPanelBg;
+        private static DXObject _chaosPanelBg;
         private static DXTextObject _chaosTitleText;
-        private static CompactLobbyButton _btnChaosToggle;
-        private static CompactLobbyButton _btnChaosPreset;
+        private static NativeUiToolkit.NativeActionButton _btnChaosToggle;
+        private static NativeUiToolkit.NativeActionButton _btnChaosPreset;
         private static DXTextObject _chaosLatencyText;
         private static DXTextObject _chaosJitterText;
         private static DXTextObject _chaosLossText;
+        private static DXObject _chaosClientNoteBg;
         private static DXTextObject _chaosClientNoteText;
-        private static readonly List<CompactLobbyButton> _chaosAdjustButtons = new List<CompactLobbyButton>();
+        private static readonly List<NativeUiToolkit.NativeActionButton> _chaosAdjustButtons = new List<NativeUiToolkit.NativeActionButton>();
 
         // LAN room recommendation notice (shown inside Room View when IsLanSession is active)
         private static DXObject _lanTipPanel;
@@ -498,8 +480,15 @@ namespace TABCoopMod.UI
                 ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
             content.AddObject(_connLine2);
 
-            var divider = CreateSolidBox(0f, 60f * u, cw, Math.Max(1f, 2f * u), BorderGoldColor, Color.Transparent, 0f);
+            var divider = CreateSolidBox(0f, 60f * u, cw, Math.Max(1f, 1.5f * u), NativeUiToolkit.BrassBorder, Color.Transparent, 0f);
             content.AddObject(divider);
+
+            float ornW = Math.Min(cw * 0.36f, 220f * u);
+            var orn = NativeUiToolkit.CreateSprite(
+                (cw - ornW) * 0.5f, 54f * u, ornW, 12f * u,
+                "Interface", "OrnamentVictorianA", 5, areaInPixels: false,
+                colorHue: NativeUiToolkit.GoldText);
+            content.AddObject(orn);
 
             float bodyY = 66f * u;
             float bodyH = ch - bodyY;
@@ -608,11 +597,16 @@ namespace TABCoopMod.UI
             rightTitle.Text = "加入已有房间（客机）";
             _entryView.AddObject(rightTitle);
 
-            _probeCardText = CreateTextBox(rightX, 40f * u, rightW, 96f * u, 10.5f * u, FontStyle.Regular, Color.WhiteSmoke,
-                ContentAlignment.MiddleLeft, PanelBgColor, BorderDimColor, 1.5f);
+            _probeCardBg = NativeUiToolkit.CreateCrystalBackdrop(
+                rightX, 40f * u, rightW, 96f * u, 0, areaInPixels: false,
+                tint: NativeUiToolkit.CrystalRowTint, borderColor: NativeUiToolkit.BrassBorder, borderPx: 1);
+            _entryView.AddObject(_probeCardBg);
+
+            _probeCardText = NativeUiToolkit.CreateTransparentLabel(rightX + 8f * u, 40f * u, rightW - 16f * u, 96f * u, 10.5f * u, FontStyle.Regular, NativeUiToolkit.IvoryText,
+                ContentAlignment.MiddleLeft, 2, areaInPixels: false);
             _entryView.AddObject(_probeCardText);
 
-            float joinBtnY = _probeCardText.Y + _probeCardText.Height + 14f * u;
+            float joinBtnY = _probeCardBg.Y + _probeCardBg.Height + 14f * u;
             _btnJoinLoopback = CreateNativeButton("加入本地房间", rightX, joinBtnY, -30, JoinLocalRoomClicked);
             _entryView.AddObject(_btnJoinLoopback);
 
@@ -626,9 +620,14 @@ namespace TABCoopMod.UI
             _entryView.AddObject(_btnRefreshProbe);
 
             float tipY = refreshBtnY + _btnRefreshProbe.Height + 14f * u;
-            var joinTip = CreateTextBox(rightX, tipY, rightW, 46f * u, 10f * u, FontStyle.Regular, Color.LightSteelBlue,
-                ContentAlignment.MiddleLeft, PanelBgColor, BorderDimColor, 1f);
-            joinTip.Text = "  Steam 好友联机：\n  接受邀请后自动进入等候房间。";
+            var joinTipBg = NativeUiToolkit.CreateCrystalBackdrop(
+                rightX, tipY, rightW, 46f * u, 0, areaInPixels: false,
+                tint: NativeUiToolkit.CrystalPanelTint, borderColor: NativeUiToolkit.DimBrassBorder, borderPx: 1);
+            _entryView.AddObject(joinTipBg);
+
+            var joinTip = NativeUiToolkit.CreateTransparentLabel(rightX + 8f * u, tipY, rightW - 16f * u, 46f * u, 10f * u, FontStyle.Regular, Color.LightSteelBlue,
+                ContentAlignment.MiddleLeft, 2, areaInPixels: false,
+                initialText: "Steam 好友联机：\n接受邀请后自动进入等候房间。");
             _entryView.AddObject(joinTip);
 
             _entryMessageText = CreateTextBox(0f, bodyH - 32f * u, rightX + rightW, 28f * u,
@@ -649,39 +648,47 @@ namespace TABCoopMod.UI
             for (int i = 0; i < 3; i++)
             {
                 float y = slotY + i * (slotH + slotGap);
-                var bg = CreateSolidBox(0f, y, leftW, slotH, SlotBgEmptyColor, BorderDimColor, 1.5f);
+                var bg = NativeUiToolkit.CreateCrystalBackdrop(
+                    0f, y, leftW, slotH, 0, areaInPixels: false,
+                    tint: NativeUiToolkit.CrystalRowTint, borderColor: NativeUiToolkit.DimBrassBorder, borderPx: 1);
+                bg.MouseClickInteractionEnabled = false;
                 _roomView.AddObject(bg);
 
                 // Child coordinates are relative to bg so swatches/labels render in front of slot card bg.
-                var swatch = CreateSolidBox(2f * u, 2f * u, 8f * u, slotH - 4f * u, SlotColors[i], Color.Transparent, 0f);
+                var swatch = NativeUiToolkit.CreateSprite(
+                    2f * u, 3f * u, 8f * u, slotH - 6f * u,
+                    null, null, 2, areaInPixels: false,
+                    fallbackBg: SlotColors[i], fallbackBorder: null, fallbackBorderPx: 0);
                 bg.AddObject(swatch);
 
-                var nameLbl = CreateTextBox(18f * u, 0f, leftW - 196f * u, slotH, 11.5f * u, FontStyle.Bold, Color.WhiteSmoke,
-                    ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
+                var statusIcon = NativeUiToolkit.CreateSprite(
+                    leftW - 196f * u, (slotH - 18f * u) * 0.5f, 18f * u, 18f * u,
+                    "Interface", "StarGold", 3, areaInPixels: false);
+                statusIcon.Visible = false;
+                bg.AddObject(statusIcon);
+
+                var nameLbl = NativeUiToolkit.CreateTransparentLabel(18f * u, 0f, leftW - 216f * u, slotH, 11.5f * u, FontStyle.Bold, NativeUiToolkit.IvoryText,
+                    ContentAlignment.MiddleLeft, 3, areaInPixels: false);
                 bg.AddObject(nameLbl);
 
-                var badgeLbl = CreateTextBox(leftW - 174f * u, 0f, 92f * u, slotH, 10.5f * u, FontStyle.Bold, Color.Gray,
-                    ContentAlignment.MiddleRight, Color.Transparent, Color.Transparent, 0f);
+                var badgeLbl = NativeUiToolkit.CreateTransparentLabel(leftW - 174f * u, 0f, 92f * u, slotH, 10.5f * u, FontStyle.Bold, Color.Gray,
+                    ContentAlignment.MiddleRight, 3, areaInPixels: false);
                 bg.AddObject(badgeLbl);
 
                 byte targetSlot = (byte)(i + 1);
-                var swapBtn = CreateCompactButton(
-                    "移至此",
-                    leftW - 76f * u,
-                    6f * u,
-                    68f * u,
-                    slotH - 12f * u,
-                    9.5f * u,
-                    Color.FromArgb(225, 28, 42, 58),
-                    BorderDimColor,
-                    Color.WhiteSmoke,
-                    () => CoopSessionManager.RequestSeatSwap(targetSlot));
+                var swapBtn = NativeUiToolkit.CreateButton(
+                    NativeButtonStyle.BarSmall,
+                    leftW - 76f * u, 8f * u, 68f * u, slotH - 16f * u,
+                    Math.Max(8f, 9.2f * u), "移至此", NativeUiToolkit.IvoryText,
+                    () => CoopSessionManager.RequestSeatSwap(targetSlot),
+                    z: 4, areaInPixels: false);
                 bg.AddObject(swapBtn);
 
                 _slots[i] = new PlayerSlotRow
                 {
                     Background = bg,
                     Swatch = swatch,
+                    StatusIcon = statusIcon,
                     NameLabel = nameLbl,
                     RoleBadge = badgeLbl,
                     SwapButton = swapBtn
@@ -690,8 +697,14 @@ namespace TABCoopMod.UI
 
             float bannerY = slotY + 3f * slotH + 2f * slotGap + 8f * u;
             float bannerH = 52f * u;
-            _roomStatusBanner = CreateTextBox(0f, bannerY, leftW, bannerH,
-                10.5f * u, FontStyle.Bold, Color.Gold, ContentAlignment.MiddleCenter, PanelBgColor, BorderGoldColor, 1.5f);
+            _roomStatusBannerBg = NativeUiToolkit.CreateCrystalBackdrop(
+                0f, bannerY, leftW, bannerH, 0, areaInPixels: false,
+                tint: NativeUiToolkit.CrystalPanelTint, borderColor: NativeUiToolkit.GoldBorder, borderPx: 1);
+            _roomView.AddObject(_roomStatusBannerBg);
+
+            _roomStatusBanner = NativeUiToolkit.CreateTransparentLabel(8f * u, bannerY, leftW - 16f * u, bannerH,
+                10.5f * u, FontStyle.Bold, NativeUiToolkit.GoldText, ContentAlignment.MiddleCenter,
+                3, areaInPixels: false);
             _roomView.AddObject(_roomStatusBanner);
 
             float bottomPanelY = bannerY + bannerH + 8f * u;
@@ -748,8 +761,9 @@ namespace TABCoopMod.UI
             float row2CmbY = row2LblY + lblH + 2f * u;
             float settingsH = (row2CmbY + cmbH + 6f * u) - settingsTop;
 
-            _roomSettingsPanelBg = CreateSolidBox(rightX, settingsTop, rightW, settingsH, PanelBgColor, BorderGoldColor, 1f);
-            _roomSettingsPanelBg.Z = -10;
+            _roomSettingsPanelBg = NativeUiToolkit.CreateCrystalBackdrop(
+                rightX, settingsTop, rightW, settingsH, -10, areaInPixels: false,
+                tint: NativeUiToolkit.CrystalPanelTint, borderColor: NativeUiToolkit.GoldBorder, borderPx: 1);
             _roomView.AddObject(_roomSettingsPanelBg);
 
             _lblGameMode = CreateTextBox(col1X, row1LblY, colW, lblH, 9f * u, FontStyle.Bold, Color.Khaki,
@@ -828,8 +842,13 @@ namespace TABCoopMod.UI
             _roomView.AddObject(_btnClientReady);
 
             float hintY = 40f * u + _btnClientReady.Height + 16f * u;
-            _clientHintText = CreateTextBox(rightX, hintY, rightW, 170f * u, 10.5f * u, FontStyle.Regular, Color.LightGray,
-                ContentAlignment.MiddleLeft, PanelBgColor, BorderDimColor, 1f);
+            _clientHintBg = NativeUiToolkit.CreateCrystalBackdrop(
+                rightX, hintY, rightW, 170f * u, -5, areaInPixels: false,
+                tint: NativeUiToolkit.CrystalPanelTint, borderColor: NativeUiToolkit.BrassBorder, borderPx: 1);
+            _roomView.AddObject(_clientHintBg);
+
+            _clientHintText = NativeUiToolkit.CreateTransparentLabel(rightX + 8f * u, hintY, rightW - 16f * u, 170f * u, 10.5f * u, FontStyle.Regular, NativeUiToolkit.IvoryText,
+                ContentAlignment.MiddleLeft, 2, areaInPixels: false);
             _roomView.AddObject(_clientHintText);
 
             _btnLeaveRoom = CreateNativeButton("退出房间", rightX, leaveY, -120, LeaveOrDisbandClicked);
@@ -849,26 +868,29 @@ namespace TABCoopMod.UI
             };
             _roomView.AddObject(_chaosPanel);
 
-            _chaosPanelBg = CreateSolidBox(0f, 0f, leftW, chaosH, PanelBgColor, BorderDimColor, 1.5f);
+            _chaosPanelBg = NativeUiToolkit.CreateCrystalBackdrop(
+                0f, 0f, leftW, chaosH, 0, areaInPixels: false,
+                tint: NativeUiToolkit.CrystalPanelTint, borderColor: NativeUiToolkit.DimBrassBorder, borderPx: 1);
             _chaosPanel.AddObject(_chaosPanelBg);
 
-            _chaosTitleText = CreateTextBox(10f * u, 7f * u, 192f * u, 24f * u, 10f * u, FontStyle.Bold, Color.Gold,
-                ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
-            _chaosTitleText.Text = "网络波动模拟 (本地测试)";
-            _chaosPanelBg.AddObject(_chaosTitleText);
+            _chaosTitleText = NativeUiToolkit.CreateTransparentLabel(10f * u, 7f * u, 192f * u, 24f * u, 10f * u, FontStyle.Bold, NativeUiToolkit.GoldText,
+                ContentAlignment.MiddleLeft, 2, areaInPixels: false, initialText: "网络波动模拟 (本地测试)");
+            _chaosPanel.AddObject(_chaosTitleText);
 
-            _btnChaosToggle = CreateCompactButton("模拟: 已关闭", 206f * u, 7f * u, 90f * u, 24f * u, 9.5f * u,
-                Color.FromArgb(220, 32, 38, 46), BorderDimColor, Color.Silver, () =>
+            _btnChaosToggle = NativeUiToolkit.CreateButton(
+                NativeButtonStyle.BarSmall, 206f * u, 6f * u, 92f * u, 26f * u, 9f * u,
+                "模拟: 已关闭", Color.Silver, () =>
                 {
                     CoopSessionManager.ToggleLocalChaosEnabled();
                     RefreshUI();
-                });
-            _chaosPanelBg.AddObject(_btnChaosToggle);
+                }, z: 4, areaInPixels: false);
+            _chaosPanel.AddObject(_btnChaosToggle);
 
-            float presetX = 301f * u;
-            _btnChaosPreset = CreateCompactButton("预设: 常规", presetX, 7f * u, leftW - presetX - 9f * u, 24f * u, 9.5f * u,
-                Color.FromArgb(220, 26, 36, 48), BorderGoldColor, Color.Khaki, CycleChaosPresetClicked);
-            _chaosPanelBg.AddObject(_btnChaosPreset);
+            float presetX = 302f * u;
+            _btnChaosPreset = NativeUiToolkit.CreateButton(
+                NativeButtonStyle.RectangularSmall, presetX, 7f * u, leftW - presetX - 9f * u, 24f * u, 9f * u,
+                "预设: 常规", NativeUiToolkit.GoldText, CycleChaosPresetClicked, z: 4, areaInPixels: false);
+            _chaosPanel.AddObject(_btnChaosPreset);
 
             float row1Y = 36f * u;
             float row2Y = 63f * u;
@@ -876,17 +898,17 @@ namespace TABCoopMod.UI
             float labelW = 190f * u;
             float rowH = 23f * u;
 
-            _chaosLatencyText = CreateTextBox(12f * u, row1Y, labelW, rowH, 9.5f * u, FontStyle.Regular, Color.WhiteSmoke,
-                ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
-            _chaosPanelBg.AddObject(_chaosLatencyText);
+            _chaosLatencyText = NativeUiToolkit.CreateTransparentLabel(12f * u, row1Y, labelW, rowH, 9.5f * u, FontStyle.Regular, NativeUiToolkit.IvoryText,
+                ContentAlignment.MiddleLeft, 2, areaInPixels: false);
+            _chaosPanel.AddObject(_chaosLatencyText);
 
-            _chaosJitterText = CreateTextBox(12f * u, row2Y, labelW, rowH, 9.5f * u, FontStyle.Regular, Color.WhiteSmoke,
-                ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
-            _chaosPanelBg.AddObject(_chaosJitterText);
+            _chaosJitterText = NativeUiToolkit.CreateTransparentLabel(12f * u, row2Y, labelW, rowH, 9.5f * u, FontStyle.Regular, NativeUiToolkit.IvoryText,
+                ContentAlignment.MiddleLeft, 2, areaInPixels: false);
+            _chaosPanel.AddObject(_chaosJitterText);
 
-            _chaosLossText = CreateTextBox(12f * u, row3Y, labelW, rowH, 9.5f * u, FontStyle.Regular, Color.WhiteSmoke,
-                ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
-            _chaosPanelBg.AddObject(_chaosLossText);
+            _chaosLossText = NativeUiToolkit.CreateTransparentLabel(12f * u, row3Y, labelW, rowH, 9.5f * u, FontStyle.Regular, NativeUiToolkit.IvoryText,
+                ContentAlignment.MiddleLeft, 2, areaInPixels: false);
+            _chaosPanel.AddObject(_chaosLossText);
 
             float btnStartX = 206f * u;
             float btnW = 44f * u;
@@ -905,10 +927,16 @@ namespace TABCoopMod.UI
                 new[] { ("-5%", -5), ("-1%", -1), ("+1%", 1), ("+5%", 5) },
                 delta => AdjustChaosLossPercent(delta));
 
-            _chaosClientNoteText = CreateTextBox(btnStartX, row1Y, leftW - btnStartX - 10f * u, row3Y + rowH - row1Y,
+            _chaosClientNoteBg = NativeUiToolkit.CreateCrystalBackdrop(
+                btnStartX, row1Y, leftW - btnStartX - 10f * u, row3Y + rowH - row1Y, 1, areaInPixels: false,
+                tint: NativeUiToolkit.CrystalRowTint, borderColor: NativeUiToolkit.DimBrassBorder, borderPx: 1);
+            _chaosPanel.AddObject(_chaosClientNoteBg);
+
+            _chaosClientNoteText = NativeUiToolkit.CreateTransparentLabel(
+                btnStartX + 6f * u, row1Y, leftW - btnStartX - 22f * u, row3Y + rowH - row1Y,
                 9.5f * u, FontStyle.Regular, Color.LightSteelBlue, ContentAlignment.MiddleLeft,
-                Color.FromArgb(180, 18, 25, 32), BorderDimColor, 1f);
-            _chaosPanelBg.AddObject(_chaosClientNoteText);
+                3, areaInPixels: false);
+            _chaosPanel.AddObject(_chaosClientNoteText);
         }
 
         private static void BuildLanTipPanel(float leftW, float panelY, float bodyH, float u)
@@ -924,39 +952,41 @@ namespace TABCoopMod.UI
             };
             _roomView.AddObject(_lanTipPanel);
 
-            var bg = CreateSolidBox(0f, 0f, leftW, tipH, PanelBgColor, BorderGoldColor, 1.2f);
+            var bg = NativeUiToolkit.CreateCrystalBackdrop(
+                0f, 0f, leftW, tipH, 0, areaInPixels: false,
+                tint: NativeUiToolkit.CrystalPanelTint, borderColor: NativeUiToolkit.GoldBorder, borderPx: 1);
             _lanTipPanel.AddObject(bg);
 
             float padX = 11f * u;
             float textW = leftW - padX * 2f;
 
-            var titleLbl = CreateTextBox(padX, 7f * u, textW, 20f * u, 9.8f * u, FontStyle.Bold, Color.Khaki,
-                ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
-            titleLbl.Text = "联机通道建议：虚拟局域网推荐优先使用 Steam 房间";
-            bg.AddObject(titleLbl);
+            var titleLbl = NativeUiToolkit.CreateTransparentLabel(padX, 7f * u, textW, 20f * u, 9.8f * u, FontStyle.Bold, NativeUiToolkit.GoldText,
+                ContentAlignment.MiddleLeft, 2, areaInPixels: false, initialText: "联机通道建议：虚拟局域网推荐优先使用 Steam 房间");
+            _lanTipPanel.AddObject(titleLbl);
 
-            var bodyLbl = CreateTextBox(padX, 29f * u, textW, tipH - 35f * u, 9.2f * u, FontStyle.Regular, Color.LightSteelBlue,
-                ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f);
-            bodyLbl.Text =
+            var bodyLbl = NativeUiToolkit.CreateTransparentLabel(padX, 29f * u, textW, tipH - 35f * u, 9.2f * u, FontStyle.Regular, Color.LightSteelBlue,
+                ContentAlignment.MiddleLeft, 2, areaInPixels: false,
+                initialText:
                 "除非为真实物理局域网连接，或完全无法访问 Steam 好友服务器，\n" +
                 "否则即便使用虚拟局域网，也建议通过 Steam 邀请通道建立房间：\n" +
-                "Steam 通道兼容虚拟局域网传输，且可借用更高带宽加快同步重载下载。";
-            bg.AddObject(bodyLbl);
+                "Steam 通道兼容虚拟局域网传输，且可借用更高带宽加快同步重载下载。");
+            _lanTipPanel.AddObject(bodyLbl);
         }
 
         private static void AddChaosStepRow(
             float y, float startX, float w, float gap, float h, float u,
             (string Text, int Delta)[] steps, Action<int> onDelta)
         {
-            Color bg = Color.FromArgb(230, 28, 36, 44);
-            Color border = Color.FromArgb(180, 110, 130, 150);
             for (int i = 0; i < steps.Length; i++)
             {
                 int d = steps[i].Delta;
-                var b = CreateCompactButton(steps[i].Text, startX + i * (w + gap), y, w, h, 9f * u,
-                    bg, border, Color.WhiteSmoke, () => onDelta(d));
+                var b = NativeUiToolkit.CreateButton(
+                    NativeButtonStyle.RectangularSmall,
+                    startX + i * (w + gap), y, w, h, Math.Max(8f, 8.8f * u),
+                    steps[i].Text, NativeUiToolkit.IvoryText, () => onDelta(d),
+                    z: 4, areaInPixels: false);
                 _chaosAdjustButtons.Add(b);
-                _chaosPanelBg.AddObject(b);
+                _chaosPanel.AddObject(b);
             }
         }
 
@@ -1002,26 +1032,26 @@ namespace TABCoopMod.UI
             {
                 bool joinable = probe.PlayerCount < probe.MaxPlayers;
                 string phaseLabel = DescribePhase((LobbyRoomPhase)probe.RoomPhase);
+                SetBorder(_probeCardBg, joinable ? Color.SpringGreen : Color.OrangeRed, 1);
                 SetDynamicText(
                     _probeCardText,
-                    $"  检测到本地房主 (127.0.0.1:27099)\n" +
-                    $"  房主: {probe.HostName}   |   人数: {probe.PlayerCount} / {probe.MaxPlayers}\n" +
-                    $"  状态: {phaseLabel}",
-                    textColor: joinable ? Color.LightGreen : Color.Orange,
-                    borderColor: joinable ? Color.SpringGreen : Color.OrangeRed);
+                    $"检测到本地房主 (127.0.0.1:27099)\n" +
+                    $"房主: {probe.HostName}   |   人数: {probe.PlayerCount} / {probe.MaxPlayers}\n" +
+                    $"状态: {phaseLabel}",
+                    textColor: joinable ? Color.LightGreen : Color.Orange);
                 _btnJoinLoopback.Enabled = joinable;
                 GameBridge.SetZXButtonSteamText(_btnJoinLoopback, joinable ? "加入本地房间" : "本地房间已满");
                 GameBridge.SetZXButtonSteamHue(_btnJoinLoopback, joinable ? -30 : 0);
             }
             else
             {
+                SetBorder(_probeCardBg, NativeUiToolkit.DimBrassBorder, 1);
                 SetDynamicText(
                     _probeCardText,
-                    "  未检测到本地房主 (127.0.0.1:27099)\n" +
-                    "  请先在另一窗口点击 [创建本地测试房间]，\n" +
-                    "  或等待 1.5 秒自动探测。",
-                    textColor: Color.Silver,
-                    borderColor: BorderDimColor);
+                    "未检测到本地房主 (127.0.0.1:27099)\n" +
+                    "请先在另一窗口点击 [创建本地测试房间]，\n" +
+                    "或等待 1.5 秒自动探测。",
+                    textColor: Color.Silver);
                 _btnJoinLoopback.Enabled = false;
                 GameBridge.SetZXButtonSteamText(_btnJoinLoopback, "暂未检测到主机");
                 GameBridge.SetZXButtonSteamHue(_btnJoinLoopback, 0);
@@ -1060,23 +1090,42 @@ namespace TABCoopMod.UI
                 {
                     bool isMe = match.PlayerId == localId;
                     bool isSlotHost = match.PlayerId == 1;
-                    SetSolidBoxColors(row.Background, SlotBgActiveColor, isMe ? SlotColors[i] : BorderGoldColor);
-                    SetSolidBoxColors(row.Swatch, SlotColors[i], Color.Transparent);
+                    if (row.Background != null)
+                    {
+                        row.Background.Saturation = 1f;
+                        row.Background.Brightness = isMe ? 1.05f : 0.94f;
+                        SetBorder(row.Background, isMe ? SlotColors[i] : NativeUiToolkit.GoldBorder, isMe ? 2 : 1);
+                    }
+                    if (row.Swatch != null)
+                        row.Swatch.Image = DXImage.FromColor(SlotColors[i]);
 
                     SetDynamicText(row.NameLabel, $"P{slotFactionId} · {match.PlayerName}{(isMe ? " (我)" : "")}",
-                        textColor: Color.WhiteSmoke);
+                        textColor: NativeUiToolkit.IvoryText);
 
                     if (isSlotHost)
                     {
-                        SetDynamicText(row.RoleBadge, "★ 房主", textColor: Color.Gold);
+                        if (row.StatusIcon != null)
+                        {
+                            row.StatusIcon.Visible = true;
+                            NativeUiToolkit.ApplySprite(row.StatusIcon, "Interface", "StarGold");
+                            row.StatusIcon.ColorHue = Color.White;
+                        }
+                        SetDynamicText(row.RoleBadge, "房主", textColor: NativeUiToolkit.GoldText);
                     }
                     else if (match.IsReady)
                     {
-                        SetDynamicText(row.RoleBadge, "✓ 已准备", textColor: Color.SpringGreen);
+                        if (row.StatusIcon != null)
+                        {
+                            row.StatusIcon.Visible = true;
+                            NativeUiToolkit.ApplySprite(row.StatusIcon, "Interface", "CheckMark");
+                            row.StatusIcon.ColorHue = Color.White;
+                        }
+                        SetDynamicText(row.RoleBadge, "已准备", textColor: NativeUiToolkit.MintText);
                     }
                     else
                     {
-                        SetDynamicText(row.RoleBadge, "○ 未准备", textColor: Color.Orange);
+                        if (row.StatusIcon != null) row.StatusIcon.Visible = false;
+                        SetDynamicText(row.RoleBadge, "未准备", textColor: Color.Orange);
                     }
 
                     if (row.SwapButton != null)
@@ -1084,21 +1133,21 @@ namespace TABCoopMod.UI
                         row.SwapButton.Visible = canSwapSeat && !isMe;
                         if (row.SwapButton.Visible)
                         {
-                            SetCompactButtonStyle(
-                                row.SwapButton,
-                                "互换",
-                                Color.FromArgb(225, 28, 42, 58),
-                                Color.FromArgb(240, 46, 72, 100),
-                                BorderGoldColor,
-                                Color.Gold,
-                                Color.WhiteSmoke);
+                            row.SwapButton.UpdateState("互换", NativeUiToolkit.GoldText, hueRotation: 0f, colorHue: Color.White);
                         }
                     }
                 }
                 else
                 {
-                    SetSolidBoxColors(row.Background, SlotBgEmptyColor, BorderDimColor);
-                    SetSolidBoxColors(row.Swatch, Color.FromArgb(90, SlotColors[i]), Color.Transparent);
+                    if (row.Background != null)
+                    {
+                        row.Background.Saturation = 0.35f;
+                        row.Background.Brightness = 0.72f;
+                        SetBorder(row.Background, NativeUiToolkit.DimBrassBorder, 1);
+                    }
+                    if (row.Swatch != null)
+                        row.Swatch.Image = DXImage.FromColor(Color.FromArgb(90, SlotColors[i]));
+                    if (row.StatusIcon != null) row.StatusIcon.Visible = false;
 
                     SetDynamicText(row.NameLabel, $"P{slotFactionId} · 空位（等待玩家加入）",
                         textColor: Color.DimGray);
@@ -1109,14 +1158,7 @@ namespace TABCoopMod.UI
                         row.SwapButton.Visible = canSwapSeat && slotFactionId != localSlot;
                         if (row.SwapButton.Visible)
                         {
-                            SetCompactButtonStyle(
-                                row.SwapButton,
-                                "移至此",
-                                Color.FromArgb(225, 28, 42, 58),
-                                Color.FromArgb(240, 46, 72, 100),
-                                BorderDimColor,
-                                Color.Gold,
-                                Color.LightGray);
+                            row.SwapButton.UpdateState("移至此", NativeUiToolkit.IvoryText, hueRotation: 52f, colorHue: Color.White);
                         }
                     }
                 }
@@ -1146,6 +1188,7 @@ namespace TABCoopMod.UI
             _btnDisbandRoom.Visible = isHost;
 
             _btnClientReady.Visible = !isHost;
+            if (_clientHintBg != null) _clientHintBg.Visible = !isHost;
             _clientHintText.Visible = !isHost;
             _btnLeaveRoom.Visible = !isHost;
 
@@ -1270,18 +1313,18 @@ namespace TABCoopMod.UI
             bool lockedByEnv = CoopSessionManager.IsLocalChaosLockedByEnv;
             bool canEdit = isHost && !lockedByEnv;
 
-            SetSolidBoxColors(_chaosPanelBg, PanelBgColor, enabled ? Color.Orange : BorderDimColor);
+            SetBorder(_chaosPanelBg, enabled ? Color.Orange : NativeUiToolkit.DimBrassBorder, 1);
             SetDynamicText(_chaosTitleText,
                 enabled ? "网络波动模拟 (模拟中)" : "网络波动模拟 (本地测试)",
-                textColor: enabled ? Color.Orange : Color.Gold);
+                textColor: enabled ? Color.Orange : NativeUiToolkit.GoldText);
 
             int estRtt = lat * 2 + jit;
             SetDynamicText(_chaosLatencyText, $"单向延迟: {lat} ms (RTT~{estRtt}ms)",
-                textColor: enabled ? Color.WhiteSmoke : Color.Silver);
+                textColor: enabled ? NativeUiToolkit.IvoryText : Color.Silver);
             SetDynamicText(_chaosJitterText, $"随机抖动: 0~{jit} ms",
-                textColor: enabled ? Color.WhiteSmoke : Color.Silver);
+                textColor: enabled ? NativeUiToolkit.IvoryText : Color.Silver);
             SetDynamicText(_chaosLossText, $"随机丢包: {loss * 100.0:0.#} %",
-                textColor: enabled ? Color.WhiteSmoke : Color.Silver);
+                textColor: enabled ? NativeUiToolkit.IvoryText : Color.Silver);
 
             _btnChaosToggle.Visible = canEdit;
             _btnChaosPreset.Visible = canEdit;
@@ -1292,36 +1335,32 @@ namespace TABCoopMod.UI
 
             if (canEdit)
             {
+                if (_chaosClientNoteBg != null) _chaosClientNoteBg.Visible = false;
                 _chaosClientNoteText.Visible = false;
                 if (enabled)
                 {
-                    SetCompactButtonStyle(_btnChaosToggle, "模拟: 已开启",
-                        Color.FromArgb(220, 140, 74, 18), Color.FromArgb(240, 178, 96, 26),
-                        Color.Orange, Color.Gold, Color.White);
+                    _btnChaosToggle.UpdateState("模拟: 已开启", NativeUiToolkit.GoldText, hueRotation: -30f, colorHue: Color.White);
                 }
                 else
                 {
-                    SetCompactButtonStyle(_btnChaosToggle, "模拟: 已关闭",
-                        Color.FromArgb(220, 34, 42, 50), Color.FromArgb(235, 50, 62, 74),
-                        BorderDimColor, Color.Silver, Color.Silver);
+                    _btnChaosToggle.UpdateState("模拟: 已关闭", Color.Silver, hueRotation: 0f, colorHue: Color.FromArgb(255, 148, 152, 145));
                 }
 
                 string presetName = DetectChaosPresetName(lat, jit, loss);
-                SetCompactButtonStyle(_btnChaosPreset, $"预设: {presetName}",
-                    Color.FromArgb(220, 26, 40, 54), Color.FromArgb(240, 38, 58, 78),
-                    BorderGoldColor, Color.Gold, Color.Khaki);
+                _btnChaosPreset.UpdateState($"预设: {presetName}", NativeUiToolkit.GoldText, hueRotation: 0f, colorHue: Color.White);
             }
             else
             {
+                if (_chaosClientNoteBg != null) _chaosClientNoteBg.Visible = true;
                 _chaosClientNoteText.Visible = true;
                 string note = lockedByEnv
-                    ? "  已由环境变量 TABCOOP_CHAOS\n  锁定参数，界面不可修改。"
+                    ? "已由环境变量 TABCOOP_CHAOS\n锁定参数，界面不可修改。"
                     : (enabled
-                        ? "  当前已开启（由房主同步）\n  双向均已应用相同延迟/丢包，\n  顶部状态栏可查看实时 RTT。"
-                        : "  当前未开启（由房主同步）\n  房主可在左侧实时开启并调参。");
+                        ? "当前已开启（由房主同步）\n双向均已应用相同延迟/丢包，\n顶部状态栏可查看实时 RTT。"
+                        : "当前未开启（由房主同步）\n房主可在左侧实时开启并调参。");
+                SetBorder(_chaosClientNoteBg, enabled ? Color.Orange : NativeUiToolkit.DimBrassBorder, 1);
                 SetDynamicText(_chaosClientNoteText, note,
-                    textColor: enabled ? Color.Orange : Color.LightSteelBlue,
-                    borderColor: enabled ? Color.Orange : BorderDimColor);
+                    textColor: enabled ? Color.Orange : Color.LightSteelBlue);
             }
         }
 
@@ -1393,9 +1432,10 @@ namespace TABCoopMod.UI
         {
             if (CoopSessionManager.HasVersionMismatch)
             {
+                SetBorder(_roomStatusBannerBg, Color.OrangeRed, 2);
                 SetDynamicText(_roomStatusBanner,
                     $"{CoopSessionManager.VersionMismatchSummary}\n请双方更新至完全一致的 Mod 版本后再开始游戏",
-                    textColor: Color.OrangeRed, borderColor: Color.OrangeRed);
+                    textColor: Color.OrangeRed);
                 return;
             }
 
@@ -1404,9 +1444,10 @@ namespace TABCoopMod.UI
                 string hintLine = isHost
                     ? "请点击右侧 [大厅创建失败] 查看排查建议，或解散房间重试"
                     : "请确认 Steam 在线状态与网络连接正常，或退出后重新接受邀请";
+                SetBorder(_roomStatusBannerBg, Color.OrangeRed, 2);
                 SetDynamicText(_roomStatusBanner,
                     $"{CoopSessionManager.SteamLobbyError}\n{hintLine}",
-                    textColor: Color.OrangeRed, borderColor: Color.OrangeRed);
+                    textColor: Color.OrangeRed);
                 return;
             }
 
@@ -1414,65 +1455,72 @@ namespace TABCoopMod.UI
             {
                 if (!CoopSessionManager.HasJoinedClient)
                 {
+                    SetBorder(_roomStatusBannerBg, Color.Orange, 1);
                     SetDynamicText(_roomStatusBanner,
                         "等待至少 1 名客机加入房间后，方可开启或读取游戏",
-                        textColor: Color.Orange, borderColor: Color.Orange);
+                        textColor: Color.Orange);
                 }
                 else if (!CoopSessionManager.AreAllClientsReady)
                 {
+                    SetBorder(_roomStatusBannerBg, NativeUiToolkit.GoldBorder, 1);
                     SetDynamicText(_roomStatusBanner,
                         $"已有 {peerCount} 名玩家在房间，等待所有客机进入准备状态...",
-                        textColor: Color.Gold, borderColor: Color.Goldenrod);
+                        textColor: NativeUiToolkit.GoldText);
                 }
                 else
                 {
                     string presetLabel = CoopBalanceManager.DescribePreset(CoopSessionManager.BalancePreset);
+                    SetBorder(_roomStatusBannerBg, Color.SpringGreen, 2);
                     SetDynamicText(_roomStatusBanner,
                         $"全员已准备就绪！请在右侧开启游戏\n新生存预设: {presetLabel}（读原版档/自定义图固定为执政官原版）",
-                        textColor: Color.SpringGreen, borderColor: Color.SpringGreen);
+                        textColor: NativeUiToolkit.MintText);
                 }
                 return;
             }
 
             if (CoopSessionManager.Transport.LocalPlayerId == 0)
             {
+                SetBorder(_roomStatusBannerBg, NativeUiToolkit.GoldBorder, 1);
                 SetDynamicText(_roomStatusBanner,
                     "正在与房主建立联机握手...",
-                    textColor: Color.Gold, borderColor: Color.Goldenrod);
+                    textColor: NativeUiToolkit.GoldText);
                 return;
             }
 
             if (CoopSessionManager.RoomPhase == LobbyRoomPhase.HostSelectingMenu)
             {
+                SetBorder(_roomStatusBannerBg, Color.Cyan, 1);
                 SetDynamicText(_roomStatusBanner,
                     string.IsNullOrEmpty(CoopSessionManager.HostActionHint)
                         ? "房主正在选择地图或存档..."
                         : CoopSessionManager.HostActionHint,
-                    textColor: Color.Cyan, borderColor: Color.Cyan);
+                    textColor: Color.Cyan);
                 return;
             }
 
             if (CoopSessionManager.TryGetSnapshotProgressUiState(out var snapUi) && snapUi.Active)
             {
+                SetBorder(_roomStatusBannerBg, Color.DeepSkyBlue, 1);
                 SetDynamicText(_roomStatusBanner,
                     $"{snapUi.Title} — {snapUi.Detail}",
-                    textColor: Color.Cyan, borderColor: Color.DeepSkyBlue);
+                    textColor: Color.Cyan);
                 return;
             }
 
             if (CoopSessionManager.RoomPhase == LobbyRoomPhase.HostLoadingLevel)
             {
+                SetBorder(_roomStatusBannerBg, Color.Cyan, 1);
                 SetDynamicText(_roomStatusBanner,
                     "房主正在加载游戏，即将自动接收存档快照并同步进入...",
-                    textColor: Color.Cyan, borderColor: Color.Cyan);
+                    textColor: Color.Cyan);
                 return;
             }
 
             bool meReady = CoopSessionManager.LocalPeer != null && CoopSessionManager.LocalPeer.IsReady;
+            SetBorder(_roomStatusBannerBg, meReady ? Color.SpringGreen : Color.Orange, meReady ? 2 : 1);
             SetDynamicText(_roomStatusBanner,
                 meReady ? "您已准备就绪，等待房主开始游戏..." : "请点击右侧 [进入准备状态] 以通知房主开局",
-                textColor: meReady ? Color.SpringGreen : Color.Orange,
-                borderColor: meReady ? Color.SpringGreen : Color.Orange);
+                textColor: meReady ? NativeUiToolkit.MintText : Color.Orange);
         }
 
         private static void RefreshHeaderAndConnections(bool inSession)
@@ -1895,13 +1943,13 @@ namespace TABCoopMod.UI
                 cb.ShaderEffect = null;
                 cb.ButtonTextRenderer = tr;
                 cb.ItemTextRenderer = tr;
-                cb.Image = DXImage.FromColor(Color.FromArgb(235, 22, 34, 44));
-                cb.Border = new DXShaderEffect_Border(BorderGoldColor, 1, DXShaderEffect_Border.TBorderUnit.InPixels, DXShaderEffect_Border.TBorderType.Inside);
+                cb.Image = DXImage.FromColor(NativeUiToolkit.CrystalDarkBg);
+                cb.Border = new DXShaderEffect_Border(NativeUiToolkit.GoldBorder, 1, DXShaderEffect_Border.TBorderUnit.InPixels, DXShaderEffect_Border.TBorderType.Inside);
                 if (cb.ListView != null)
                 {
                     cb.ListView.ShaderEffect = null;
-                    cb.ListView.Image = DXImage.FromColor(Color.FromArgb(245, 18, 28, 36));
-                    cb.ListView.Border = new DXShaderEffect_Border(BorderGoldColor, 1, DXShaderEffect_Border.TBorderUnit.InPixels, DXShaderEffect_Border.TBorderType.Inside);
+                    cb.ListView.Image = DXImage.FromColor(Color.FromArgb(245, 10, 24, 18));
+                    cb.ListView.Border = new DXShaderEffect_Border(NativeUiToolkit.GoldBorder, 1, DXShaderEffect_Border.TBorderUnit.InPixels, DXShaderEffect_Border.TBorderType.Inside);
                     cb.ListView.GridRows.DefaultRowHeight = Math.Max(18f, 20f * u);
                 }
                 ResetComboTextSurface(cb);
@@ -1959,81 +2007,19 @@ namespace TABCoopMod.UI
             return btn;
         }
 
-        private static CompactLobbyButton CreateCompactButton(
-            string text, float x, float y, float w, float h, float fontSize,
-            Color bgColor, Color borderColor, Color textColor, Action onClick)
+        private static void SetBorder(DXObject obj, Color borderColor, int widthPx)
         {
-            var lbl = CreateTextBox(0f, 0f, w, h, fontSize, FontStyle.Bold, textColor,
-                ContentAlignment.MiddleCenter, bgColor, borderColor, 1f);
-            lbl.Text = text;
-
-            var btn = new CompactLobbyButton
-            {
-                X = x,
-                Y = y,
-                Width = w,
-                Height = h,
-                Image = null,
-                Border = null,
-                Label = lbl,
-                BaseBg = bgColor,
-                HoverBg = Color.FromArgb(240, Math.Min(255, bgColor.R + 24), Math.Min(255, bgColor.G + 24), Math.Min(255, bgColor.B + 24)),
-                BaseBorder = borderColor,
-                HoverBorder = Color.Gold,
-                TextColor = textColor
-            };
-            btn.AddObject(lbl);
-            btn.Activated += _ =>
-            {
-                try
-                {
-                    onClick?.Invoke();
-                }
-                catch (Exception ex)
-                {
-                    ModLogger.Error($"[CoopLobbyWindow] CompactButton '{text}' action failed", ex);
-                }
-            };
-            return btn;
-        }
-
-        private static void SetCompactButtonStyle(
-            CompactLobbyButton btn, string text,
-            Color baseBg, Color hoverBg, Color baseBorder, Color hoverBorder, Color textColor)
-        {
-            if (btn == null || btn.Label == null) return;
-            btn.BaseBg = baseBg;
-            btn.HoverBg = hoverBg;
-            btn.BaseBorder = baseBorder;
-            btn.HoverBorder = hoverBorder;
-            btn.TextColor = textColor;
-            bool hover = btn.Enabled && btn.Iluminated;
-            SetDynamicText(btn.Label, text, textColor, hover ? hoverBorder : baseBorder, hover ? hoverBg : baseBg);
+            if (obj == null) return;
+            obj.ShaderEffect = new DXShaderEffect_Border(
+                borderColor,
+                widthPx,
+                DXShaderEffect_Border.TBorderUnit.InPixels,
+                DXShaderEffect_Border.TBorderType.Inside);
         }
 
         private static void ResetTextSurface(DXTextObject obj)
         {
-            if (obj == null || obj.Image == null) return;
-            try { obj.Image.Dispose(); } catch { }
-            obj.Image = null;
-        }
-
-        private static void SetSolidBoxColors(DXTextObject box, Color bgColor, Color borderColor)
-        {
-            if (box == null) return;
-            if (box.TextRenderer.ColorBackground == bgColor &&
-                box.TextRenderer.ColorAreaBorder == borderColor)
-                return;
-
-            box.TextRenderer.ColorBackground = bgColor;
-            box.TextRenderer.MakeTransparent = bgColor == Color.Transparent;
-            box.TextRenderer.ColorAreaBorder = borderColor;
-
-            // Reset GPU image so DXTextObject creates a fresh surface instead of ReLoadInGPU().
-            ResetTextSurface(box);
-            box.Text = "  ";
-            ResetTextSurface(box);
-            box.Text = " ";
+            NativeUiToolkit.ResetTextSurface(obj);
         }
 
         private static void SetDynamicText(

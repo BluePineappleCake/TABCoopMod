@@ -49,6 +49,7 @@ namespace TABCoopMod.Networking
         HostPauseKeepalive = 0x22,
         LevelEnded = 0x23,
         SymmetricTurnInput = 0x24,
+        PauseSyncControl = 0x25,
         StateChecksumReport = 0x30,
         DesyncDetectedAlert = 0x31,
         PosDriftSyncChunk = 0x32,

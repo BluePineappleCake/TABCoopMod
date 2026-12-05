@@ -181,6 +181,12 @@ namespace TABCoopMod.Core
         public const string Field_CMovable_PendingPathResult   = "#=zdzxO_Le$3wwY";
         public const string Field_CMovable_LastEvaluatedTarget = "#=z9JIKTWpp7Yq$MVAAK977uS0=";
         public const string Field_CMovable_DirectPathFlag      = "#=zSn7ypXwbKMSi";
+        public const string Field_CMovable_StuckTimestamp5s    = "#=zIcpgASVVZpVq3ur8uCzNHoM=";
+        public const string Field_CMovable_StuckTimestamp2s    = "#=zgQLBwgYMBH0w15XR0cWoqno=";
+        public const string Field_CMovable_StuckTimestamp1s    = "#=zaIOJo_FMSU1cBm0kAIUFOzk=";
+        public const string Field_CMovable_StuckPos5s          = "#=z8BGn9SnExPRHqAiK_w==";
+        public const string Field_CMovable_StuckPos2s          = "#=zt8yoVXr7doD5Ke06Iw==";
+        public const string Field_CMovable_StuckPos1s          = "#=zbYpnq3TljneBUz0mNg==";
 
         // ====================================================================
         // 8. ZX.ZXLevelState Members

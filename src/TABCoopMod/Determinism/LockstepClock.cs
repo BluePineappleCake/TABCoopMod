@@ -5351,7 +5351,11 @@ namespace TABCoopMod.Determinism
                 if (h < hBestDestiny)
                 {
                     hBestDestiny = h;
-                    bestDestiny = new Point(lx, ly);
+                    bestDestiny = new Point(nx, ny);
+                    bestUpdated = true;
+                }
+                else if (!bestUpdated)
+                {
                     bestUpdated = true;
                 }
 
@@ -5379,8 +5383,10 @@ namespace TABCoopMod.Determinism
                 uint openGen = _genCounter - 1u;
                 uint closeGen = _genCounter;
 
-                bestDestiny = end;
-                int hBestDestiny = int.MaxValue;
+                int dx0 = start.X >= end.X ? (start.X - end.X) : (end.X - start.X);
+                int dy0 = start.Y >= end.Y ? (start.Y - end.Y) : (end.Y - start.Y);
+                bestDestiny = start;
+                int hBestDestiny = dx0 > dy0 ? (dx0 + (dy0 >> 1)) : (dy0 + (dx0 >> 1));
                 bestUpdated = false;
 
                 int startIdx = start.Y * gw + start.X;
@@ -5734,16 +5740,7 @@ namespace TABCoopMod.Determinism
 
                         if ((grid[nx, ny] & mask) == 0u)
                         {
-                            int sIdx = ny * gw + nx;
-                            if (nextIdx[sIdx] != sIdx)
-                            {
-                                int dx = nx - target.X;
-                                int dy = ny - target.Y;
-                                int seedDist = (int)Math.Round(Math.Sqrt(dx * dx + dy * dy) * 100.0);
-                                dist[sIdx] = seedDist;
-                                nextIdx[sIdx] = sIdx;
-                                PushHeap(ref heap, ref heapCount, ((ulong)(uint)seedDist << 20) | (uint)sIdx);
-                            }
+                            SeedBlockedPerimeterCell(target, nx, ny, gw, dist, nextIdx, ref heap, ref heapCount);
                         }
                         else
                         {
@@ -5775,13 +5772,7 @@ namespace TABCoopMod.Determinism
                             for (int tx = minX; tx <= maxX; tx++)
                             {
                                 if ((grid[tx, ty] & mask) != 0u) continue;
-                                int sIdx = ty * gw + tx;
-                                int dx = tx - target.X;
-                                int dy = ty - target.Y;
-                                int seedDist = (int)Math.Round(Math.Sqrt(dx * dx + dy * dy) * 100.0);
-                                dist[sIdx] = seedDist;
-                                nextIdx[sIdx] = sIdx;
-                                PushHeap(ref heap, ref heapCount, ((ulong)(uint)seedDist << 20) | (uint)sIdx);
+                                SeedBlockedPerimeterCell(target, tx, ty, gw, dist, nextIdx, ref heap, ref heapCount);
                             }
                         }
                     }
@@ -5861,6 +5852,26 @@ namespace TABCoopMod.Determinism
                 NextIdx = nextIdx,
                 Dist = dist
             };
+        }
+
+        // Dominates movement step cost (100/tile) so reverse Dijkstra chains outer perimeter cells
+        // around obstacle corners toward closer open perimeter cells instead of self-locking by triangle inequality.
+        private const int BlockedPerimeterSeedWeight = 2000;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void SeedBlockedPerimeterCell(
+            Point target, int x, int y, int gw,
+            int[] dist, int[] nextIdx, ref ulong[] heap, ref int heapCount)
+        {
+            int sIdx = y * gw + x;
+            if (nextIdx[sIdx] == sIdx) return;
+
+            int dx = x - target.X;
+            int dy = y - target.Y;
+            int seedDist = (int)Math.Round(Math.Sqrt(dx * dx + dy * dy) * 100.0) * BlockedPerimeterSeedWeight;
+            dist[sIdx] = seedDist;
+            nextIdx[sIdx] = sIdx;
+            PushHeap(ref heap, ref heapCount, ((ulong)(uint)seedDist << 20) | (uint)sIdx);
         }
 
         private static FlowFieldEntry GetOrBuildFlowField(int cellSize, uint mask, Point target, bool nearPath, uint[,] grid, int gridVersion)
@@ -6108,6 +6119,22 @@ namespace TABCoopMod.Determinism
         private static bool MatchesAnyComp(int candidate, int c0, int c1, int c2, int c3) =>
             candidate != 0 && (candidate == c0 || candidate == c1 || candidate == c2 || candidate == c3);
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void AddStartComp(
+            CompMapEntry comp, int c,
+            ref int c0, ref int c1, ref int c2, ref int c3, ref int maxCompSize)
+        {
+            if (c <= 0 || c == c0 || c == c1 || c == c2 || c == c3)
+                return;
+            if (c0 == 0) c0 = c;
+            else if (c1 == 0) c1 = c;
+            else if (c2 == 0) c2 = c;
+            else if (c3 == 0) c3 = c;
+
+            int sz = comp.CompSizes[c];
+            if (sz > maxCompSize) maxCompSize = sz;
+        }
+
         private static void GetStartCompIds(
             CompMapEntry comp, Point p1,
             out int c0, out int c1, out int c2, out int c3, out int maxCompSize)
@@ -6126,28 +6153,17 @@ namespace TABCoopMod.Determinism
             }
 
             // If p1 sits on a blocked boundary cell, collect walkable cardinal entry neighbors
-            // (all enterable diagonal neighbors are also reachable via their two open cardinal sides).
+            // compactly starting at c0 (otherwise a blocked West neighbor leaves c0 == 0 even
+            // when East/North/South are open, causing TryResolveTargetWithComp to return null).
             int rowBase = p1.Y * gw;
             if (p1.X > 0)
-            {
-                int c = comp.CompIds[rowBase + p1.X - 1];
-                if (c > 0) { c0 = c; if (comp.CompSizes[c] > maxCompSize) maxCompSize = comp.CompSizes[c]; }
-            }
+                AddStartComp(comp, comp.CompIds[rowBase + p1.X - 1], ref c0, ref c1, ref c2, ref c3, ref maxCompSize);
             if (p1.X + 1 < gw)
-            {
-                int c = comp.CompIds[rowBase + p1.X + 1];
-                if (c > 0 && c != c0) { c1 = c; if (comp.CompSizes[c] > maxCompSize) maxCompSize = comp.CompSizes[c]; }
-            }
+                AddStartComp(comp, comp.CompIds[rowBase + p1.X + 1], ref c0, ref c1, ref c2, ref c3, ref maxCompSize);
             if (p1.Y > 0)
-            {
-                int c = comp.CompIds[(p1.Y - 1) * gw + p1.X];
-                if (c > 0 && c != c0 && c != c1) { c2 = c; if (comp.CompSizes[c] > maxCompSize) maxCompSize = comp.CompSizes[c]; }
-            }
+                AddStartComp(comp, comp.CompIds[(p1.Y - 1) * gw + p1.X], ref c0, ref c1, ref c2, ref c3, ref maxCompSize);
             if (p1.Y + 1 < gh)
-            {
-                int c = comp.CompIds[(p1.Y + 1) * gw + p1.X];
-                if (c > 0 && c != c0 && c != c1 && c != c2) { c3 = c; if (comp.CompSizes[c] > maxCompSize) maxCompSize = comp.CompSizes[c]; }
-            }
+                AddStartComp(comp, comp.CompIds[(p1.Y + 1) * gw + p1.X], ref c0, ref c1, ref c2, ref c3, ref maxCompSize);
         }
 
         private static bool TryResolveTargetWithComp(
