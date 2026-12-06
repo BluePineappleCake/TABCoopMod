@@ -17,6 +17,15 @@ namespace TABCoopMod.Patches
         [ThreadStatic]
         public static byte ActiveSpawningOwner;
 
+        [ThreadStatic]
+        public static bool SuppressAllyCreationVoice;
+
+        [ThreadStatic]
+        public static DXEntity ActiveDyingLifeEntity;
+
+        [ThreadStatic]
+        public static int ActiveDyingLifeSimTick;
+
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DXEntity, System.Runtime.CompilerServices.StrongBox<byte>> _archonPendingSpawnOwners
             = new System.Runtime.CompilerServices.ConditionalWeakTable<DXEntity, System.Runtime.CompilerServices.StrongBox<byte>>();
 
@@ -188,6 +197,12 @@ namespace TABCoopMod.Patches
     [HarmonyPatch]
     public static class Patch_Train_PropagateOwner
     {
+        public struct TrainOwnerScopeState
+        {
+            public byte PrevOwner;
+            public bool PrevSuppressVoice;
+        }
+
         public static MethodBase TargetMethod()
         {
             return GameBridge.TypeTrain != null && GameBridge.TypeZXEntity != null
@@ -196,9 +211,13 @@ namespace TABCoopMod.Patches
         }
 
         [HarmonyPrefix]
-        public static void Prefix(object __0, out byte __state)
+        public static void Prefix(object __0, out TrainOwnerScopeState __state)
         {
-            __state = FactionSpawnContext.ActiveSpawningOwner;
+            __state = new TrainOwnerScopeState
+            {
+                PrevOwner = FactionSpawnContext.ActiveSpawningOwner,
+                PrevSuppressVoice = FactionSpawnContext.SuppressAllyCreationVoice
+            };
             if (!CoopSessionManager.IsMultiFactionActive)
             {
                 if (CoopSessionManager.IsArchonStickyOwnerSyncActive)
@@ -216,13 +235,50 @@ namespace TABCoopMod.Patches
             byte owner = FactionOwnershipTracker.ResolveOrAssignOwner(__0 as DXEntity);
             if (owner == 0) owner = CommandExecutor.ActiveCommandPlayerId;
             if (owner != 0)
+            {
                 FactionSpawnContext.ActiveSpawningOwner = owner;
+                if (LocalPreferencesStore.MuteAllyAlerts && owner != CommandInterceptor.LocalPlayerId)
+                    FactionSpawnContext.SuppressAllyCreationVoice = true;
+            }
         }
 
         [HarmonyFinalizer]
-        public static void Finalizer(byte __state)
+        public static void Finalizer(TrainOwnerScopeState __state)
         {
-            FactionSpawnContext.ActiveSpawningOwner = __state;
+            FactionSpawnContext.ActiveSpawningOwner = __state.PrevOwner;
+            FactionSpawnContext.SuppressAllyCreationVoice = __state.PrevSuppressVoice;
+        }
+    }
+
+    /// <summary>
+    /// Tracks the dying entity right when CLife dispatches ZXMessage.Died (immediately before
+    /// non-3D global SoundsOnDie playback) so Patch_Audio_SuppressReplayUnitVoice can mute
+    /// teammate soldier death screams locally without patching CLife.OnUpdate's exception-filter IL.
+    /// </summary>
+    [HarmonyPatch(typeof(DXComponent), nameof(DXComponent.SendMessage), new[] { typeof(DXMessage) })]
+    public static class Patch_DXComponent_TrackDyingLifeEntity
+    {
+        [HarmonyPrefix]
+        public static void Prefix(DXComponent __instance)
+        {
+            if (!CoopSessionManager.IsMultiFactionActive
+                || !FactionOwnershipTracker.IsInitialized
+                || !LocalPreferencesStore.MuteAllyAlerts
+                || __instance == null)
+            {
+                return;
+            }
+
+            Type tLife = GameBridge.TypeCLife;
+            if (tLife != null && tLife.IsInstanceOfType(__instance))
+            {
+                DXEntity ent = __instance.Entity;
+                if (ent != null && !GameBridge.IsEntityAlive(ent))
+                {
+                    FactionSpawnContext.ActiveDyingLifeEntity = ent;
+                    FactionSpawnContext.ActiveDyingLifeSimTick = DXGame.Current?.IAIterationInt ?? -1;
+                }
+            }
         }
     }
 

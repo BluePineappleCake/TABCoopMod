@@ -760,10 +760,13 @@ namespace TABCoopMod.Commands
 
                 GameBridge.ExecuteCommandOnEntity(cmd, executor, target);
                 GameBridge.NotifyUnitCommandExecuted(executor, cmd);
-                if (slotSensitive)
+                string execCmdTypeName = cmd.GetType().FullName;
+                bool isImmediateStructureRemoval = execCmdTypeName == ObfuscatedSymbols.Type_UndoBuilding
+                    || execCmdTypeName == ObfuscatedSymbols.Type_Destroy;
+                if (slotSensitive || isImmediateStructureRemoval)
                 {
                     GameBridge.FlushStartFramePostMethods();
-                    if (GameBridge.IsTheInnEntity(executor))
+                    if (slotSensitive && GameBridge.IsTheInnEntity(executor))
                         _pendingCommandPanelRefresh = true;
                 }
             }
@@ -838,7 +841,9 @@ namespace TABCoopMod.Commands
         {
             if (netCmd.PlayerId == CommandInterceptor.LocalPlayerId)
             {
-                Rectangle fp = GameBridge.ResolveBuildCellArea(null, netCmd.TargetPosition, netCmd.TargetSize, netCmd.TargetOrigin);
+                Rectangle fp = !netCmd.BuildingCellArea.IsEmpty
+                    ? netCmd.BuildingCellArea
+                    : GameBridge.ResolveBuildCellArea(null, netCmd.TargetPosition, netCmd.TargetSize, netCmd.TargetOrigin);
                 CommandInterceptor.ConfirmLocalPendingBuild(netCmd.BuildingTypeName, fp);
             }
 

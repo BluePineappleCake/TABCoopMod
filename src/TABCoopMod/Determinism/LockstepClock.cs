@@ -1312,7 +1312,32 @@ namespace TABCoopMod.Determinism
                         }
                     }
 
-                    e.LastPosition = e.Position;
+                    PointF normPos = e.Position;
+                    int baseScaleInt = EffectivePhysicsPosQuantScale;
+                    if (baseScaleInt <= 0)
+                        baseScaleInt = Testing.TestHarnessConfig.PhysicsQuantScale;
+                    if (baseScaleInt > 0 && e.PhysicalType == DXBodyType.Dynamic && (e.ID & 0x8000000000000000UL) == 0UL
+                        && IsFinite(normPos.X) && IsFinite(normPos.Y))
+                    {
+                        double sc = baseScaleInt;
+                        double invSc = 1.0 / sc;
+                        int nCells = DXWorldGrid.NCells;
+                        float maxC = nCells > 1 ? nCells - (float)invSc : float.MaxValue;
+                        float qx = QuantizeScalar(normPos.X, sc, invSc);
+                        float qy = QuantizeScalar(normPos.Y, sc, invSc);
+                        if (nCells > 1)
+                        {
+                            if (normPos.X >= 0f && qx < 0f) qx = 0f;
+                            else if (normPos.X < nCells && qx >= nCells) qx = maxC;
+                            if (normPos.Y >= 0f && qy < 0f) qy = 0f;
+                            else if (normPos.Y < nCells && qy >= nCells) qy = maxC;
+                        }
+                        normPos = new PointF(qx, qy);
+                        if (e.Position != normPos)
+                            e.Position = normPos;
+                    }
+
+                    e.LastPosition = normPos;
 
                     var body = e.Body;
                     if (body != null && body.Handle != IntPtr.Zero && e.PhysicalType != DXBodyType.Static)
@@ -1320,14 +1345,59 @@ namespace TABCoopMod.Determinism
                         body.PhysicVelocity = PointF.Empty;
                         body.PhysicForce = PointF.Empty;
                         body.Velocity = PointF.Empty;
-                        body.PositionComputed = e.Position;
-                        body.LastPositionComputed = e.Position;
+                        body.PhysicPosition = normPos;
+                        body.PositionComputed = normPos;
+                        body.LastPositionComputed = normPos;
                     }
                 }
             }
             catch (Exception ex)
             {
                 ModLogger.Warn($"[LockstepClock] NormalizeMovablesAndPhysicsState failed: {ex.Message}");
+            }
+        }
+
+        internal static void QuantizeAllDynamicBodiesBaseline(int scaleInt)
+        {
+            if (scaleInt <= 0) return;
+            try
+            {
+                var game = DXGame.Current;
+                if (game?.Entities == null) return;
+                double sc = scaleInt;
+                double invSc = 1.0 / sc;
+                int nCells = DXWorldGrid.NCells;
+                float maxC = nCells > 1 ? nCells - (float)invSc : float.MaxValue;
+                foreach (var e in game.Entities)
+                {
+                    if (e == null || e.Disposed || e.PhysicalType != DXBodyType.Dynamic || (e.ID & 0x8000000000000000UL) != 0UL)
+                        continue;
+                    PointF p = e.Position;
+                    if (!IsFinite(p.X) || !IsFinite(p.Y)) continue;
+                    float qx = QuantizeScalar(p.X, sc, invSc);
+                    float qy = QuantizeScalar(p.Y, sc, invSc);
+                    if (nCells > 1)
+                    {
+                        if (p.X >= 0f && qx < 0f) qx = 0f;
+                        else if (p.X < nCells && qx >= nCells) qx = maxC;
+                        if (p.Y >= 0f && qy < 0f) qy = 0f;
+                        else if (p.Y < nCells && qy >= nCells) qy = maxC;
+                    }
+                    var qp = new PointF(qx, qy);
+                    if (e.Position != qp) e.Position = qp;
+                    e.LastPosition = qp;
+                    var body = e.Body;
+                    if (body != null && body.Handle != IntPtr.Zero)
+                    {
+                        body.PhysicPosition = qp;
+                        body.PositionComputed = qp;
+                        body.LastPositionComputed = qp;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Warn($"[LockstepClock] QuantizeAllDynamicBodiesBaseline failed: {ex.Message}");
             }
         }
 
@@ -1476,6 +1546,30 @@ namespace TABCoopMod.Determinism
             return q == 0f ? 0f : q;
         }
 
+        private static readonly bool _disableVelMantissaMask =
+            string.Equals(Environment.GetEnvironmentVariable("TABCOOP_DISABLE_VEL_MANTISSA_MASK"), "1", StringComparison.Ordinal);
+
+        /// <summary>
+        /// Rounds IEEE-754 float velocity to nearest-even clearing the bottom 7 mantissa bits (~16-bit
+        /// mantissa precision) and flushing sub-micro noise (&lt; 2^-14 cells/s) to +0.0f. Eliminates multi-step
+        /// Intel/AMD native Chipmunk velocity ULP drift without triggering m == 6 mod 12 grid resonance.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe float MaskVelocityMantissa(float val)
+        {
+            if (_disableVelMantissaMask) return val;
+            uint bits = *(uint*)&val;
+            uint exp = (bits >> 23) & 0xFFu;
+            if (exp == 0u || exp == 0xFFu) return val == 0f ? 0f : val;
+            if (exp < 113u) return 0f;
+            uint lsb7 = (bits >> 7) & 1u;
+            uint rounded = bits + 0x3Fu + lsb7;
+            if (((rounded ^ bits) & 0x80000000u) != 0u || ((rounded >> 23) & 0xFFu) == 0xFFu)
+                return val;
+            rounded &= ~0x7Fu;
+            return *(float*)&rounded;
+        }
+
         internal static int EffectivePhysicsPosQuantScale =>
             Sync.CoopSessionManager.IsInSyncedLevel
                 ? Sync.CoopSessionManager.SyncedPhysicsPosQuantScale
@@ -1608,9 +1702,7 @@ namespace TABCoopMod.Determinism
 
                     PointF rawPhysPos = body.PhysicPosition;
                     bool posValid = IsFinite(rawPhysPos.X) && IsFinite(rawPhysPos.Y);
-                    PointF rawPhysVel = (velScaleInt > 0 || heteroUlp > 0 || midpointMode != ZombieMidpointCanceller.ModeOff)
-                        ? body.PhysicVelocity
-                        : managedVel;
+                    PointF rawPhysVel = body.PhysicVelocity;
                     bool velValid = IsFinite(rawPhysVel.X) && IsFinite(rawPhysVel.Y);
                     PointF origPhysVel = rawPhysVel;
                     if (heteroUlp > 0)
@@ -1629,8 +1721,26 @@ namespace TABCoopMod.Determinism
                         }
                     }
 
+                    PointF preSnapPos = rawPhysPos;
+                    if (posScaleInt > 0 && posValid)
+                    {
+                        float pqx = QuantizeScalar(rawPhysPos.X, posScale, invPosScale);
+                        float pqy = QuantizeScalar(rawPhysPos.Y, posScale, invPosScale);
+                        if (nCells > 1)
+                        {
+                            if (rawPhysPos.X >= 0f && pqx < 0f) pqx = 0f;
+                            else if (rawPhysPos.X < nCells && pqx >= nCells) pqx = maxCoord;
+                            if (rawPhysPos.Y >= 0f && pqy < 0f) pqy = 0f;
+                            else if (rawPhysPos.Y < nCells && pqy >= nCells) pqy = maxCoord;
+                        }
+                        preSnapPos = new PointF(pqx, pqy);
+                    }
+
                     if (midpointMode != ZombieMidpointCanceller.ModeOff)
-                        ZombieMidpointCanceller.ObserveBody(0, midpointMode, ent, rawPhysPos, rawPhysVel, posValid, velValid, posScale, velScale);
+                    {
+                        bool hasArb = NativePhysicsDirectAccessor.IsEnabled && NativePhysicsDirectAccessor.HasActiveArbiter(body.Handle);
+                        ZombieMidpointCanceller.ObserveBody(0, midpointMode, ent, rawPhysPos, rawPhysVel, preSnapPos, hasArb, posValid, velValid, posScale, velScale);
+                    }
 
                     bool anyChanged = false;
 
@@ -1696,11 +1806,21 @@ namespace TABCoopMod.Determinism
                             anyChanged = true;
                         }
                     }
-                    else if (heteroUlp > 0 && velValid && (rawPhysVel.X != origPhysVel.X || rawPhysVel.Y != origPhysVel.Y))
+                    else if (velValid)
                     {
-                        body.PhysicVelocity = rawPhysVel;
-                        body.Velocity = rawPhysVel;
-                        anyChanged = true;
+                        float mvx = MaskVelocityMantissa(rawPhysVel.X);
+                        float mvy = MaskVelocityMantissa(rawPhysVel.Y);
+                        var mVel = new PointF(mvx, mvy);
+                        if (mvx != origPhysVel.X || mvy != origPhysVel.Y)
+                        {
+                            body.PhysicVelocity = mVel;
+                            anyChanged = true;
+                        }
+                        if (body.Velocity.X != mvx || body.Velocity.Y != mvy)
+                        {
+                            body.Velocity = mVel;
+                            anyChanged = true;
+                        }
                     }
 
                     if (anyChanged) modified++;
@@ -1865,6 +1985,10 @@ namespace TABCoopMod.Determinism
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static PointF ReadVel(IntPtr handle) => *(PointF*)((byte*)handle + BodyVelOffset);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static bool HasActiveArbiter(IntPtr handle) =>
+                handle != IntPtr.Zero && *(IntPtr*)((byte*)handle + BodyArbiterListOffset) != IntPtr.Zero;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static bool IsBodyAtRestZeroVelAndForce(IntPtr handle)
@@ -2420,16 +2544,25 @@ namespace TABCoopMod.Determinism
                         QuantizeScalar(rawPhysVel.X, velScale, invVelScale),
                         QuantizeScalar(rawPhysVel.Y, velScale, invVelScale));
                 }
+                else if (velValid)
+                {
+                    qVel = new PointF(
+                        MaskVelocityMantissa(rawPhysVel.X),
+                        MaskVelocityMantissa(rawPhysVel.Y));
+                }
 
                 if (midpointMode != ZombieMidpointCanceller.ModeOff)
-                    ZombieMidpointCanceller.ObserveBody(workerIdx, midpointMode, ent, rawPhysPos, rawPhysVel, posValid, velValid, posScale, velScale);
+                {
+                    bool hasArb = directPhys && didMoveStep && NativePhysicsDirectAccessor.HasActiveArbiter(h);
+                    ZombieMidpointCanceller.ObserveBody(workerIdx, midpointMode, ent, rawPhysPos, rawPhysVel, qPos, hasArb, posValid, velValid, posScale, velScale);
+                }
 
                 PointF targetPos = (posScaleInt > 0 && posValid) ? qPos : rawPhysPos;
-                PointF targetVel = (velScaleInt > 0 && velValid) ? qVel : rawPhysVel;
+                PointF targetVel = velValid ? qVel : rawPhysVel;
 
                 if (collectPull)
                 {
-                    PointF pullVel = (didMoveStep || (velScaleInt > 0 && velValid)) ? targetVel : managedVel;
+                    PointF pullVel = (didMoveStep || velValid) ? targetVel : managedVel;
                     if (pullColdScan || pullVel.X * pullVel.X + pullVel.Y * pullVel.Y > 0.04f || (activePullSet != null && activePullSet.Contains(ent)))
                     {
                         if (CSpritePullIsolationPatch.TryPreparePullCandidate(ent, out object cs))
@@ -2439,10 +2572,13 @@ namespace TABCoopMod.Determinism
 
                 bool writeNativePos = posValid && (targetPos.X != origPhysPos.X || targetPos.Y != origPhysPos.Y);
                 bool writeNativeVel = velValid && (targetVel.X != origPhysVel.X || targetVel.Y != origPhysVel.Y);
-                bool preserveIdle = writeNativePos && !writeNativeVel
+                bool smallVelMaskOnly = velScaleInt <= 0
+                    && Math.Abs(targetVel.X - origPhysVel.X) <= 0.002f
+                    && Math.Abs(targetVel.Y - origPhysVel.Y) <= 0.002f;
+                bool preserveIdle = (writeNativePos || (writeNativeVel && smallVelMaskOnly))
+                    && (velScaleInt <= 0 ? smallVelMaskOnly : !writeNativeVel)
                     && (!velValid || (origPhysVel.X * origPhysVel.X + origPhysVel.Y * origPhysVel.Y < 0.0004f))
-                    && Math.Abs(targetPos.X - origPhysPos.X) <= 0.002f
-                    && Math.Abs(targetPos.Y - origPhysPos.Y) <= 0.002f;
+                    && (!writeNativePos || (Math.Abs(targetPos.X - origPhysPos.X) <= 0.002f && Math.Abs(targetPos.Y - origPhysPos.Y) <= 0.002f));
                 bool anyChanged = writeNativePos || writeNativeVel;
 
                 bool wasStationary;
@@ -3327,11 +3463,7 @@ namespace TABCoopMod.Determinism
                 if (inCoop)
                 {
                     int pausedTick = __instance.IAIterationInt;
-                    int flushTick = (LockstepClock.TickGate == null || LockstepClock.TickGate.IsTickReady(pausedTick + 1))
-                        ? (pausedTick + 1)
-                        : pausedTick;
-                    if (LockstepClock.TickGate == null || LockstepClock.TickGate.IsTickReady(flushTick))
-                        Sync.CoopSessionManager.FlushDueTurnCommands(flushTick);
+                    LockstepClock.RunInDeterministicContext(() => Sync.CoopSessionManager.FlushPausedTurnCommands(pausedTick));
                 }
                 LockstepClock.ResetHostTickPacing();
                 LockstepClock.SetDeterministicGameTime(__instance, DXGame.LastGameTimeIAUpdate);
@@ -3393,43 +3525,52 @@ namespace TABCoopMod.Determinism
                     int readyAhead = (LockstepClock.TickGate is TurnInputTickGate netGate)
                         ? (netGate.ReadyThrough - curTick)
                         : 1;
+                    int preSyncCushion = Sync.CoopSessionManager.GetClientPreLogicPhysicsCushionTicks(curTick);
+                    int effectiveAhead = readyAhead - preSyncCushion;
                     if (readyAhead < 0)
                     {
                         LastClientNetGateBlockTs = System.Diagnostics.Stopwatch.GetTimestamp();
+                        maxTicksThisFrame = 0;
+                    }
+                    else if (effectiveAhead < 0)
+                    {
+                        // Soft pre-sync cushion: hold Client InputDelayTicks+1 behind ReadyThrough so Host's
+                        // ZombieMidpointSync + collided-body pre-sync packets arrive BEFORE UpdateGameLogic executes.
+                        LockstepClock.ResetHostTickPacing();
                         maxTicksThisFrame = 0;
                     }
                     else
                     {
                         double clientSpeed = __instance.GameSpeed;
                         int clientSpeedCeil = clientSpeed > 1.05 ? Math.Max(2, (int)Math.Ceiling(clientSpeed)) : 1;
-                        if (readyAhead <= Sync.CoopSessionManager.InputDelayTicks)
+                        if (effectiveAhead <= 1)
                         {
                             if (clientSpeedCeil > 1)
                             {
-                                int clientCap = Math.Min(16, Math.Min(readyAhead + 1, clientSpeedCeil + 2));
+                                int clientCap = Math.Min(16, Math.Min(effectiveAhead + 1, clientSpeedCeil + 2));
                                 maxTicksThisFrame = LockstepClock.ConsumeHostRealTimeTicks(clientSpeed, clientCap);
                             }
                             else
                             {
                                 // Allow up to 2 ready ticks when Client render FPS < 30Hz (e.g. VSync / laptop GPU)
                                 // so Client maintains 30 TPS smoothly without accumulating lag behind Host.
-                                int smoothCap = Math.Min(2, readyAhead + 1);
+                                int smoothCap = Math.Min(2, effectiveAhead + 1);
                                 maxTicksThisFrame = LockstepClock.ConsumeHostRealTimeTicks(clientSpeed, smoothCap);
                             }
                         }
                         else
                         {
-                            int behind = readyAhead - Sync.CoopSessionManager.InputDelayTicks;
+                            int behind = effectiveAhead - 1;
                             if (clientSpeedCeil > 1)
                             {
-                                int fastCap = Math.Min(16, Math.Min(readyAhead + 1, Math.Max(clientSpeedCeil + 2, behind >= 12 ? 12 : (behind >= 6 ? 8 : 4))));
+                                int fastCap = Math.Min(16, Math.Min(effectiveAhead + 1, Math.Max(clientSpeedCeil + 2, behind >= 12 ? 12 : (behind >= 6 ? 8 : 4))));
                                 maxTicksThisFrame = LockstepClock.ConsumeHostRealTimeTicks(clientSpeed, fastCap, paceMultiplier: 0.72);
                                 maxTicksThisFrame = Math.Max(maxTicksThisFrame, Math.Min(fastCap, behind));
                                 LockstepClock.ResetHostTickPacing();
                             }
                             else if (behind <= 2)
                             {
-                                int mildCap = Math.Min(2, readyAhead + 1);
+                                int mildCap = Math.Min(2, effectiveAhead + 1);
                                 maxTicksThisFrame = LockstepClock.ConsumeHostRealTimeTicks(clientSpeed, mildCap, paceMultiplier: 0.78);
                                 if (maxTicksThisFrame < 1) maxTicksThisFrame = 1;
                             }
@@ -3437,7 +3578,7 @@ namespace TABCoopMod.Determinism
                             {
                                 // Client fell behind by >=3 ticks: overlap Tick #1 with render and allow bounded catchup in FinishFrame.
                                 int catchup = behind >= 10 ? 4 : (behind >= 6 ? 3 : 2);
-                                catchup = Math.Min(catchup, readyAhead + 1);
+                                catchup = Math.Min(catchup, effectiveAhead + 1);
                                 maxTicksThisFrame = LockstepClock.ConsumeHostRealTimeTicks(clientSpeed, catchup, paceMultiplier: 0.72);
                                 maxTicksThisFrame = Math.Max(maxTicksThisFrame, Math.Min(catchup, behind));
                             }
@@ -8711,6 +8852,62 @@ namespace TABCoopMod.Determinism
             if (__state == 1)
                 LockstepClock.ExitProjectileGuidContext();
             else if (__state == 2)
+                LockstepClock.ExitVisualVfxContext();
+        }
+    }
+
+    /// <summary>
+    /// Ensures DXEntity.Clone() (invoked on DXEntityPool misses via DXEntityTemplate.CreateInstance)
+    /// consumes exactly 1 deterministic DXGuid.New() instead of 2 (SharpSerializer.Clone -> .ctor + Clone).
+    /// Makes pool hits (OnPoolNew -> 1 GUID) and pool misses (CreateInstance -> 1 GUID) 100% GUID-symmetric.
+    /// </summary>
+    [HarmonyPatch(typeof(DXEntity), nameof(DXEntity.Clone))]
+    public static class DXEntityCloneGuidSymmetryPatch
+    {
+        [HarmonyPrefix]
+        public static void Prefix(out bool __state)
+        {
+            __state = false;
+            if (!LockstepClock.IsDeterministicModeActive)
+                return;
+            LockstepClock.EnterVisualVfxContext();
+            __state = true;
+        }
+
+        [HarmonyPostfix]
+        public static void Postfix(object __result, ref bool __state)
+        {
+            if (__state)
+            {
+                LockstepClock.ExitVisualVfxContext();
+                __state = false;
+            }
+            if (!LockstepClock.IsDeterministicModeActive || !(__result is DXEntity cloned))
+                return;
+
+            byte kind = DXEntityOnPoolNewPatch.ClassifyEntityGuidKind(cloned);
+            if (kind == 1)
+            {
+                LockstepClock.EnterProjectileGuidContext();
+                try { cloned.ID = DXGuid.New(); }
+                finally { LockstepClock.ExitProjectileGuidContext(); }
+            }
+            else if (kind == 2 && (Sync.CoopSessionManager.IsInSyncedLevel || Testing.DeterministicReplayVerifier.IsRunning))
+            {
+                LockstepClock.EnterVisualVfxContext();
+                try { cloned.ID = DXGuid.New(); }
+                finally { LockstepClock.ExitVisualVfxContext(); }
+            }
+            else
+            {
+                cloned.ID = DXGuid.New();
+            }
+        }
+
+        [HarmonyFinalizer]
+        public static void Finalizer(bool __state)
+        {
+            if (__state)
                 LockstepClock.ExitVisualVfxContext();
         }
     }

@@ -415,7 +415,7 @@ namespace TABCoopMod.Sync
             if (!IsHealableOwnerlessType(ent) || !GameBridge.IsPlayerEntity(ent)) return 0;
             // CommandCenter ownership is authoritative from init / pending slots / exile handover only;
             // a destroyed CC is deliberately removed from the table and must never be resurrected here.
-            if (GameBridge.IsCommandCenter(ent) || !GameBridge.IsEntityAlive(ent)) return 0;
+            if (GameBridge.IsCommandCenter(ent) || (!GameBridge.IsEntityAlive(ent) && !GameBridge.IsBuildingBeingBuilt(ent))) return 0;
 
             byte owner;
             lock (_sync)
@@ -693,6 +693,21 @@ namespace TABCoopMod.Sync
             {
                 return _pendingInstanceOwners.TryGetValue(entity, out var box) ? box.Owner : (byte)0;
             }
+        }
+
+        /// <summary>
+        /// Strictly read-only owner lookup for local UI/audio/minimap filters.
+        /// Never writes to _entityOwners so local-only toggles cannot diverge ownership hashes across peers.
+        /// </summary>
+        public static byte PeekOwnerReadOnly(DXEntity entity)
+        {
+            if (entity == null) return 0;
+            byte owner = GetOwner(entity.ID);
+            if (owner != 0) return owner;
+            owner = GetBoundInstanceOwner(entity);
+            if (owner != 0) return owner;
+            owner = Patches.FactionSpawnContext.ActiveSpawningOwner;
+            return (owner >= 1 && owner <= 3) ? owner : (byte)0;
         }
 
         /// <summary>

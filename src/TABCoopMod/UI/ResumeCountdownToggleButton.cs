@@ -88,7 +88,7 @@ namespace TABCoopMod.UI
                 bool initialEnabled = CoopSessionManager.ResumeCountdownEnabled;
                 _button = NativeUiToolkit.CreateButton(
                     NativeButtonStyle.BarSmall,
-                    190f * u, 36f * u, 184f * u, 26f * u,
+                    131f * u, 36f * u, 138f * u, 26f * u,
                     Math.Max(8f, 8.8f * u),
                     initialEnabled ? "解除倒计时: 开(3s)" : "解除倒计时: 关",
                     NativeUiToolkit.MintText,
@@ -144,7 +144,7 @@ namespace TABCoopMod.UI
         {
             if (_button == null) return;
             float u = DXScene.Unit > 0f ? DXScene.Unit : 1f;
-            _button.State.Area = new RectangleF(190f * u, 36f * u, 184f * u, 26f * u);
+            _button.State.Area = new RectangleF(131f * u, 36f * u, 138f * u, 26f * u);
         }
 
         private static void Destroy()

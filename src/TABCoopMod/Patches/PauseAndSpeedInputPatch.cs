@@ -200,7 +200,7 @@ namespace TABCoopMod.Patches
                 }
                 if (!CanIntercept()) return true;
 
-                float speed = (float)Math.Max(0.0, Math.Min(20.0, DXGame.Current.GameSpeed + delta));
+                float speed = (float)Math.Max(0.2, Math.Min(20.0, DXGame.Current.GameSpeed + delta));
                 CommandInterceptor.Dispatch(new NetCommand
                 {
                     Type = NetCommandType.SetGameSpeed,

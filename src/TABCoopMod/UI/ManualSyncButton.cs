@@ -84,7 +84,7 @@ namespace TABCoopMod.UI
 
                 _button = NativeUiToolkit.CreateButton(
                     NativeButtonStyle.BarSmall,
-                    10f * u, 36f * u, 174f * u, 26f * u,
+                    10f * u, 36f * u, 116f * u, 26f * u,
                     Math.Max(8f, 8.8f * u),
                     "手动同步 (F9)",
                     Color.FromArgb(255, 224, 248, 255),
@@ -114,7 +114,7 @@ namespace TABCoopMod.UI
         {
             if (_button == null) return;
             float u = DXScene.Unit > 0f ? DXScene.Unit : 1f;
-            _button.State.Area = new RectangleF(10f * u, 36f * u, 174f * u, 26f * u);
+            _button.State.Area = new RectangleF(10f * u, 36f * u, 116f * u, 26f * u);
         }
 
         private static void Destroy()

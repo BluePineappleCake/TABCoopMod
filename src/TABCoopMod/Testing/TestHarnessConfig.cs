@@ -169,7 +169,7 @@ namespace TABCoopMod.Testing
             DisableZombieDormancy = Env("TABCOOP_DISABLE_ZOMBIE_DORMANCY") == "1";
             DisableBehaviourLod = Env("TABCOOP_DISABLE_BEHAVIOUR_LOD") == "1";
             DisablePhys1Bypass = Env("TABCOOP_DISABLE_PHYS1_BYPASS") == "1";
-            HeteroPhysUlp = Math.Max(0, Math.Min(16, ParseInt(Env("TABCOOP_HETERO_PHYS_ULP"), 0)));
+            HeteroPhysUlp = Math.Max(0, Math.Min(4096, ParseInt(Env("TABCOOP_HETERO_PHYS_ULP"), 0)));
             string mxcsrSpec = Env("TABCOOP_HETERO_MXCSR");
             HeteroMxcsrFtz = !string.IsNullOrEmpty(mxcsrSpec)
                 && (string.Equals(mxcsrSpec, "1", StringComparison.OrdinalIgnoreCase)

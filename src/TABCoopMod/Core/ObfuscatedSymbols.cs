@@ -113,6 +113,7 @@ namespace TABCoopMod.Core
         public const string Method_LevelSys_ShowTopBanner      = "#=zhWLC3K8=";                   
         public const string Method_LevelSys_EnqueueNotification= "#=zYWs2Gv9F3GD5";
         public const string Method_LevelSys_RefreshCmdPanel    = "#=zR1qHCYY=";
+        public const string Method_LevelSys_MarkSelectionChanged = "#=zGs05O7o=";
         public const string Method_LevelSys_RefreshSelectionGroupsHud = "#=zOAZllFnsly4T";
         public const string Method_LevelSys_ClearPendingBuildMode = "#=z$xo$17_AskhgfUuy9Epz5JQ=";
         public const string Method_LevelSys_TriggerGameEnd     = "#=zIoSB3Q$9ZjUF";
@@ -550,5 +551,12 @@ namespace TABCoopMod.Core
         public const string Type_ZXCommandDefaultParams            = "ZX.ZXCommandDefaultParams";
         public const string Type_ZXHelp                            = "ZX.ZXHelp";
         public const string Field_LevelState_NeedsRecalculate      = "#=zQ8Gu1cgXAhdCN50qDUS4pPs=";
+
+        // ====================================================================
+        // 27. Multi-Faction Ally Alert & Minimap Attack Blink Isolation Symbols
+        // ====================================================================
+        public const string Method_SystemBuilder_NotifyBuildingInfected = "#=ziiODx_M3bm97Bse4SqqCgtk=";
+        public const string Method_SystemBuilder_NotifyEntityAttacked   = "#=z_PDaw3cTen1Lsoo_nzm7pDY=";
+        public const string Method_MapLayers_PaintEntityMinimap         = "#=zXqbpuf9S1A5cQnVYkw==";
     }
 }
