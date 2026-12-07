@@ -2579,5 +2579,242 @@ namespace TABCoopMod.Core
             }
             catch { }
         }
+
+        private sealed class EntityRefListReflectionCache
+        {
+            public FieldInfo RefEntitiesField;
+            public FieldInfo EntitiesField;
+            public FieldInfo RefEntityField;
+            public FieldInfo RefIdField;
+        }
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, EntityRefListReflectionCache> _entityRefListCaches =
+            new System.Collections.Concurrent.ConcurrentDictionary<Type, EntityRefListReflectionCache>();
+
+        private static EntityRefListReflectionCache GetOrCreateEntityRefListCache(Type listType)
+        {
+            return _entityRefListCaches.GetOrAdd(listType, static t =>
+            {
+                const BindingFlags bf = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                var cache = new EntityRefListReflectionCache
+                {
+                    // Note: DXVision spells the serialized backing field "_RefEntites".
+                    RefEntitiesField = t.GetField("_RefEntites", bf),
+                    EntitiesField = t.GetField("_Entities", bf)
+                };
+                if (cache.RefEntitiesField != null && cache.RefEntitiesField.FieldType.IsGenericType)
+                {
+                    Type elemType = cache.RefEntitiesField.FieldType.GetGenericArguments()[0];
+                    cache.RefEntityField = elemType.GetField("_Entity", bf);
+                    cache.RefIdField = elemType.GetField("_IDEntity", bf);
+                }
+                return cache;
+            });
+        }
+
+        /// <summary>
+        /// Safely inspects a DXEntityRefList&lt;T&gt; without triggering its destructive .Entities
+        /// getter (which converts _RefEntites -> _Entities and permanently sets _RefEntites = null).
+        /// Returns false if null, empty, containing any disposed/null element, or if any serialized
+        /// ID in _RefEntites has not yet been registered in DXGame._EntitiesByID.
+        /// </summary>
+        public static bool IsEntityRefListResolvedAndNonEmpty(object refListObj, Func<ulong, DXEntity> lookupById)
+        {
+            if (refListObj == null)
+                return false;
+
+            var cache = GetOrCreateEntityRefListCache(refListObj.GetType());
+            if (cache.RefEntitiesField == null && cache.EntitiesField == null)
+                return false;
+
+            try
+            {
+                if (cache.RefEntitiesField?.GetValue(refListObj) is IList refList)
+                {
+                    if (refList.Count == 0)
+                        return false;
+
+                    for (int i = 0; i < refList.Count; i++)
+                    {
+                        object boxedRef = refList[i];
+                        if (boxedRef == null)
+                            return false;
+
+                        if (cache.RefEntityField?.GetValue(boxedRef) is DXEntity cachedEnt)
+                        {
+                            if (cachedEnt.Disposed)
+                                return false;
+                            continue;
+                        }
+
+                        if (cache.RefIdField == null || lookupById == null)
+                            return false;
+
+                        ulong id = Convert.ToUInt64(cache.RefIdField.GetValue(boxedRef));
+                        if (id == 0UL)
+                            return false;
+
+                        DXEntity resolved = lookupById(id);
+                        if (resolved == null || resolved.Disposed)
+                            return false;
+                    }
+
+                    return true;
+                }
+
+                if (cache.EntitiesField?.GetValue(refListObj) is IList entList)
+                {
+                    if (entList.Count == 0)
+                        return false;
+
+                    for (int i = 0; i < entList.Count; i++)
+                    {
+                        if (!(entList[i] is DXEntity ent) || ent.Disposed)
+                            return false;
+                    }
+
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+
+            return false;
+        }
+
+        public static bool IsColonistsFromTrainSafeToCheck(out bool colonistsFromTrain)
+        {
+            colonistsFromTrain = false;
+            if (_methodLevelExtGetCurrent == null || _propLevelExtColonistsFromTrain == null)
+                return false;
+
+            try
+            {
+                object ext = _methodLevelExtGetCurrent.Invoke(null, null);
+                if (ext == null)
+                    return false;
+
+                colonistsFromTrain = (bool)_propLevelExtColonistsFromTrain.GetValue(ext);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool AreAllLocomotiveCarriagesReadyForDwellingSpawn(out int unreadyLocomotives)
+        {
+            unreadyLocomotives = 0;
+            var game = DXGame.Current;
+            if (game == null || TypeLocomotive == null || _propLocomotiveCarriages == null)
+                return true;
+
+            try
+            {
+                foreach (var loco in game.EntitiesOfType(TypeLocomotive))
+                {
+                    if (loco == null || loco.Disposed)
+                        continue;
+
+                    object carriages = _propLocomotiveCarriages.GetValue(loco);
+                    if (!IsEntityRefListResolvedAndNonEmpty(carriages, id => game.GetEntityByID(id)))
+                        unreadyLocomotives++;
+                }
+            }
+            catch
+            {
+                unreadyLocomotives++;
+            }
+
+            return unreadyLocomotives == 0;
+        }
+
+        public static bool SetLevelExtensionColonistsFromTrainForTest(bool value)
+        {
+            try
+            {
+                if (!TryGetLoadedCampaigns(out Assembly gameAsm, out IList campaigns, out Type typeCampaign, out Type typeCampaignState, out Type typeMission))
+                    return false;
+
+                Type typeGameState = _typeZXGameState ?? gameAsm.GetType("ZX.ZXGameState");
+                if (typeGameState == null)
+                    return false;
+
+                MethodInfo getCurrentGameState = _mGameStateCurrent;
+                if (getCurrentGameState == null)
+                {
+                    foreach (MethodInfo m in typeGameState.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly))
+                    {
+                        if (m.GetParameters().Length == 0 && m.ReturnType == typeGameState)
+                        {
+                            getCurrentGameState = m;
+                            break;
+                        }
+                    }
+                }
+
+                object gameState = getCurrentGameState?.Invoke(null, null);
+                if (gameState == null)
+                    return false;
+
+                PropertyInfo propCampaignState = AccessTools.Property(typeGameState, "CampaignState");
+                if (propCampaignState == null)
+                    return false;
+
+                if (!value)
+                {
+                    propCampaignState.SetValue(gameState, null);
+                    return true;
+                }
+
+                if (!TryFindCampaignMission(
+                    campaigns,
+                    typeCampaign,
+                    typeMission,
+                    string.Empty,
+                    requireColonyWhenEmpty: true,
+                    out string chosenCampaignId,
+                    out object chosenMission,
+                    out string chosenMissionId,
+                    out _,
+                    out _))
+                {
+                    return false;
+                }
+
+                if (!TryAttachTestCampaignState(
+                    gameAsm,
+                    gameState,
+                    typeCampaignState,
+                    chosenCampaignId,
+                    chosenMissionId,
+                    chosenMission,
+                    unlockAllResearch: false,
+                    "CoopTestCampaign"))
+                {
+                    return false;
+                }
+
+                return IsColonistsFromTrainSafeToCheck(out bool enabled) && enabled;
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Warn($"[GameBridge] SetLevelExtensionColonistsFromTrainForTest failed: {ex.GetType().Name}: {ex.Message}");
+                return false;
+            }
+        }
+
+        public static object GetLocomotiveCarriagesForTest(DXEntity loco)
+        {
+            if (loco == null || loco.Disposed || TypeLocomotive == null || _propLocomotiveCarriages == null)
+                return null;
+            if (!TypeLocomotive.IsInstanceOfType(loco))
+                return null;
+            try { return _propLocomotiveCarriages.GetValue(loco); }
+            catch { return null; }
+        }
     }
 }

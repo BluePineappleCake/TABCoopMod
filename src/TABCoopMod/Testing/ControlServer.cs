@@ -289,6 +289,16 @@ namespace TABCoopMod.Testing
                     return ExecuteTowerUngarrisonTool(args);
                 case "get_tower_slots":
                     return GetTowerSlotsTool(args);
+                case "list_missions":
+                    return new Dictionary<string, object>
+                    {
+                        ["ok"] = true,
+                        ["missions"] = GameBridge.ListCampaignMissions()
+                    };
+                case "start_campaign":
+                    return StartCampaignTool(args);
+                case "test_dwelling_train_guard":
+                    return TestDwellingTrainGuardTool(args);
                 default: throw new InvalidOperationException($"unknown tool '{tool}'");
             }
         }
@@ -1291,6 +1301,38 @@ namespace TABCoopMod.Testing
                 ["started"] = started,
                 ["mode"] = mode,
                 ["spawnMode"] = spawnMode?.ToString() ?? Sync.CoopSessionManager.SpawnMode.ToString()
+            };
+        }
+
+        private static object StartCampaignTool(Dictionary<string, object> args)
+        {
+            if (Sync.CoopSessionManager.IsSessionActive && !Sync.CoopSessionManager.CanHostStartGame)
+                return new Dictionary<string, object> { ["ok"] = false, ["error"] = "cannot start before clients are ready" };
+
+            string mission = GetStr(args, "mission") ?? string.Empty;
+            bool unlockAllResearch = GetBool(args, "unlockAllResearch", false);
+
+            if (Sync.CoopSessionManager.IsSessionActive)
+            {
+                CoopLobbyWindow.ForceHideWithoutStopping();
+                DXVision.GUI.DXModalScreen.CloseAll();
+            }
+
+            bool started = GameBridge.StartCampaignMissionAsync(mission, unlockAllResearch);
+            if (started)
+            {
+                Sync.CoopSessionManager.NotifyExternalLoadStarted();
+                GameBridge.KickLoadingFade(700.0);
+            }
+
+            return new Dictionary<string, object>
+            {
+                ["ok"] = started,
+                ["started"] = started,
+                ["missionQuery"] = mission,
+                ["missionId"] = GameBridge.CampaignStartMissionId ?? string.Empty,
+                ["missionName"] = GameBridge.CampaignStartMissionName ?? string.Empty,
+                ["error"] = GameBridge.CampaignStartLastError ?? string.Empty
             };
         }
 
@@ -2719,6 +2761,336 @@ namespace TABCoopMod.Testing
                 ["usedSlots"] = usedSlots,
                 ["slots"] = slots
             };
+        }
+
+        private static object TestDwellingTrainGuardTool(Dictionary<string, object> args)
+        {
+            string action = (GetStr(args, "action") ?? "inspect").Trim().ToLowerInvariant();
+            var game = DXGame.Current;
+            var level = DXLevel.Current;
+            Type tDwelling = GameBridge.GameAssembly?.GetType("ZX.Entities.Dwelling");
+            Type tLoco = GameBridge.TypeLocomotive;
+            Type tCarriage = GameBridge.GameAssembly?.GetType("ZX.Entities.TrainCarriage");
+            if (game == null || level == null || tDwelling == null || tLoco == null || tCarriage == null)
+                return new Dictionary<string, object> { ["ok"] = false, ["error"] = "game/types unavailable" };
+
+            if (action == "setup")
+            {
+                DXEntity targetDwelling = null;
+                foreach (var d in game.EntitiesOfType(tDwelling))
+                {
+                    if (d != null && !d.Disposed && GameBridge.IsEntityEnabled(d))
+                    {
+                        targetDwelling = d;
+                        break;
+                    }
+                }
+                if (targetDwelling == null)
+                    return new Dictionary<string, object> { ["ok"] = false, ["error"] = "no enabled Dwelling found" };
+
+                DXEntityTemplate locoTmpl = null;
+                DXEntityTemplate carTmpl = null;
+                var proj = DXProject.Current;
+                if (proj?.EntityTemplates != null)
+                {
+                    foreach (var tmpl in proj.EntityTemplates.Values)
+                    {
+                        if (tmpl?.Entity == null) continue;
+                        Type et = tmpl.Entity.GetType();
+                        if (locoTmpl == null && tLoco.IsAssignableFrom(et))
+                            locoTmpl = tmpl;
+                        else if (carTmpl == null && tCarriage.IsAssignableFrom(et) && !tLoco.IsAssignableFrom(et))
+                            carTmpl = tmpl;
+                    }
+                }
+                if (locoTmpl == null || carTmpl == null)
+                {
+                    foreach (var proto in game.EntitiesOfTemplates)
+                    {
+                        if (proto?.Template == null) continue;
+                        Type et = proto.GetType();
+                        if (locoTmpl == null && tLoco.IsAssignableFrom(et))
+                            locoTmpl = proto.Template;
+                        else if (carTmpl == null && tCarriage.IsAssignableFrom(et) && !tLoco.IsAssignableFrom(et))
+                            carTmpl = proto.Template;
+                    }
+                }
+                if (locoTmpl == null || carTmpl == null)
+                    return new Dictionary<string, object> { ["ok"] = false, ["error"] = "locomotive/carriage template not found" };
+
+                if (!GameBridge.SetLevelExtensionColonistsFromTrainForTest(true))
+                    return new Dictionary<string, object> { ["ok"] = false, ["error"] = "failed setting ColonistsFromTrain=true" };
+
+                float nCells = Math.Max(64f, level.NCells);
+                var locoPos = new PointF(Math.Max(10f, targetDwelling.Position.X - 30f), Math.Max(10f, targetDwelling.Position.Y - 30f));
+                var carPos = new PointF(Math.Min(nCells - 10f, targetDwelling.Position.X + 30f), Math.Min(nCells - 10f, targetDwelling.Position.Y + 30f));
+
+                DXEntity loco = level.CreateEntity(locoTmpl, locoPos);
+                if (loco == null)
+                    return new Dictionary<string, object> { ["ok"] = false, ["error"] = "CreateEntity(Locomotive) returned null" };
+
+                if (loco.Template != null && loco.Template.LevelZ_Offset != 0)
+                {
+                    loco.LevelZ_Offset = -loco.Template.LevelZ_Offset;
+                    if (loco.SceneObject != null) loco.SceneObject.Z = loco.GetZ();
+                }
+
+                object carriagesObj = GameBridge.GetLocomotiveCarriagesForTest(loco);
+                PropertyInfo pEntities = carriagesObj?.GetType().GetProperty("Entities", BindingFlags.Public | BindingFlags.Instance);
+                IList carriageList = pEntities?.GetValue(carriagesObj) as IList;
+                if (carriageList == null)
+                    return new Dictionary<string, object> { ["ok"] = false, ["error"] = "Locomotive.Carriages.Entities unavailable" };
+
+                var carIds = new List<string>(3);
+                int minCarZ = int.MaxValue;
+                for (int i = 0; i < 3; i++)
+                {
+                    var pt = new PointF(carPos.X + i * 2f, carPos.Y + i * 2f);
+                    DXEntity car = level.CreateEntity(carTmpl, pt);
+                    if (car == null) continue;
+                    if (car.Template != null && car.Template.LevelZ_Offset != 0)
+                    {
+                        car.LevelZ_Offset = -car.Template.LevelZ_Offset;
+                        if (car.SceneObject != null) car.SceneObject.Z = car.GetZ();
+                    }
+                    carriageList.Add(car);
+                    carIds.Add(car.ID.ToString(CultureInfo.InvariantCulture));
+                    int cz = car.SceneObject != null ? car.SceneObject.Z : car.GetZ();
+                    if (cz < minCarZ) minCarZ = cz;
+                }
+
+                // Ensure Building.OnSceneAdded enters Dwelling.GetColonistStartPosition on reload.
+                try
+                {
+                    if (GameBridge.TypeBuilding?.GetProperty("RefColonists")?.GetValue(targetDwelling) is IList refCols)
+                        refCols.Clear();
+                }
+                catch { }
+
+                int locoZ = loco.SceneObject != null ? loco.SceneObject.Z : loco.GetZ();
+                int dwZ = targetDwelling.SceneObject != null ? targetDwelling.SceneObject.Z : targetDwelling.GetZ();
+                return new Dictionary<string, object>
+                {
+                    ["ok"] = carIds.Count == 3 && locoZ < dwZ && dwZ < minCarZ,
+                    ["dwellingId"] = targetDwelling.ID.ToString(CultureInfo.InvariantCulture),
+                    ["dwellingType"] = targetDwelling.GetType().Name,
+                    ["dwellingZ"] = dwZ,
+                    ["locoId"] = loco.ID.ToString(CultureInfo.InvariantCulture),
+                    ["locoZ"] = locoZ,
+                    ["carriageIds"] = carIds,
+                    ["carriageMinZ"] = minCarZ
+                };
+            }
+
+            if (action == "inspect")
+            {
+                GameBridge.IsColonistsFromTrainSafeToCheck(out bool colonistsFromTrain);
+                bool ready = GameBridge.AreAllLocomotiveCarriagesReadyForDwellingSpawn(out int unreadyLocos);
+
+                int locoCount = 0;
+                int totalCarriages = 0;
+                int nullCarriages = 0;
+                var carriageAreas = new List<RectangleF>();
+                foreach (var loco in game.EntitiesOfType(tLoco))
+                {
+                    if (loco == null || loco.Disposed) continue;
+                    locoCount++;
+                    object carriagesObj = GameBridge.GetLocomotiveCarriagesForTest(loco);
+                    IList entList = carriagesObj?.GetType().GetProperty("Entities", BindingFlags.Public | BindingFlags.Instance)?.GetValue(carriagesObj) as IList;
+                    if (entList != null)
+                    {
+                        for (int i = 0; i < entList.Count; i++)
+                        {
+                            totalCarriages++;
+                            if (entList[i] is DXEntity ce && !ce.Disposed)
+                                carriageAreas.Add(ce.Area);
+                            else
+                                nullCarriages++;
+                        }
+                    }
+                }
+
+                bool spawnCallOk = false;
+                bool spawnInCarriage = false;
+                PointF spawnPt = PointF.Empty;
+                MethodInfo mStartPos = HarmonyLib.AccessTools.Method(tDwelling, ObfuscatedSymbols.Method_Dwelling_GetColonistStartPos, Type.EmptyTypes);
+                DXEntity sampleDwelling = null;
+                foreach (var d in game.EntitiesOfType(tDwelling))
+                {
+                    if (d != null && !d.Disposed) { sampleDwelling = d; break; }
+                }
+                if (sampleDwelling != null && mStartPos != null)
+                {
+                    spawnPt = (PointF)mStartPos.Invoke(sampleDwelling, null);
+                    spawnCallOk = true;
+                    for (int i = 0; i < carriageAreas.Count; i++)
+                    {
+                        if (carriageAreas[i].Contains(spawnPt))
+                        {
+                            spawnInCarriage = true;
+                            break;
+                        }
+                    }
+                }
+
+                return new Dictionary<string, object>
+                {
+                    ["ok"] = colonistsFromTrain && ready && locoCount >= 1 && totalCarriages == 3 && nullCarriages == 0 && spawnCallOk && spawnInCarriage,
+                    ["colonistsFromTrain"] = colonistsFromTrain,
+                    ["carriagesReady"] = ready,
+                    ["unreadyLocos"] = unreadyLocos,
+                    ["locoCount"] = locoCount,
+                    ["totalCarriages"] = totalCarriages,
+                    ["nullCarriages"] = nullCarriages,
+                    ["spawnCallOk"] = spawnCallOk,
+                    ["spawnInCarriage"] = spawnInCarriage,
+                    ["spawnX"] = Math.Round(spawnPt.X, 2),
+                    ["spawnY"] = Math.Round(spawnPt.Y, 2)
+                };
+            }
+
+            if (action == "probe")
+            {
+                bool cftSafe = GameBridge.IsColonistsFromTrainSafeToCheck(out bool colonistsFromTrain);
+                bool ready = GameBridge.AreAllLocomotiveCarriagesReadyForDwellingSpawn(out int unreadyLocos);
+
+                var dwellingList = new List<Dictionary<string, object>>();
+                int dwellingCount = 0;
+                foreach (var d in game.EntitiesOfType(tDwelling))
+                {
+                    if (d == null || d.Disposed) continue;
+                    dwellingCount++;
+                    if (dwellingList.Count < 16)
+                    {
+                        bool enabled = GameBridge.IsEntityEnabled(d);
+                        bool colAvail = false;
+                        int refColCount = -1;
+                        try { colAvail = (bool)(tDwelling.GetProperty("ColonistsAvailable")?.GetValue(d) ?? false); } catch { }
+                        try
+                        {
+                            if (GameBridge.TypeBuilding?.GetProperty("RefColonists")?.GetValue(d) is IList refCols)
+                                refColCount = refCols.Count;
+                        }
+                        catch { }
+                        dwellingList.Add(new Dictionary<string, object>
+                        {
+                            ["id"] = d.ID.ToString(CultureInfo.InvariantCulture),
+                            ["type"] = d.GetType().Name,
+                            ["z"] = d.SceneObject != null ? d.SceneObject.Z : d.GetZ(),
+                            ["drawingLayer"] = d.Template?.DrawingLayer.ToString() ?? string.Empty,
+                            ["tmplLevelZ"] = d.Template?.LevelZ.ToString() ?? string.Empty,
+                            ["tmplLevelZOffset"] = d.Template?.LevelZ_Offset ?? 0,
+                            ["entLevelZOffset"] = d.LevelZ_Offset,
+                            ["enabled"] = enabled,
+                            ["colonistsAvailable"] = colAvail,
+                            ["refColonistsCount"] = refColCount
+                        });
+                    }
+                }
+
+                var locoList = new List<Dictionary<string, object>>();
+                foreach (var loco in game.EntitiesOfType(tLoco))
+                {
+                    if (loco == null || loco.Disposed) continue;
+                    object carriagesObj = GameBridge.GetLocomotiveCarriagesForTest(loco);
+                    var carInfoList = new List<Dictionary<string, object>>();
+                    IList entList = carriagesObj?.GetType().GetProperty("Entities", BindingFlags.Public | BindingFlags.Instance)?.GetValue(carriagesObj) as IList;
+                    if (entList != null)
+                    {
+                        for (int i = 0; i < entList.Count; i++)
+                        {
+                            if (entList[i] is DXEntity ce && !ce.Disposed)
+                            {
+                                carInfoList.Add(new Dictionary<string, object>
+                                {
+                                    ["id"] = ce.ID.ToString(CultureInfo.InvariantCulture),
+                                    ["type"] = ce.GetType().Name,
+                                    ["z"] = ce.SceneObject != null ? ce.SceneObject.Z : ce.GetZ(),
+                                    ["drawingLayer"] = ce.Template?.DrawingLayer.ToString() ?? string.Empty,
+                                    ["tmplLevelZOffset"] = ce.Template?.LevelZ_Offset ?? 0
+                                });
+                            }
+                            else
+                            {
+                                carInfoList.Add(new Dictionary<string, object> { ["nullEntry"] = true });
+                            }
+                        }
+                    }
+
+                    bool started = false;
+                    string idLine = string.Empty;
+                    try
+                    {
+                        started = (bool)(tLoco.GetProperty("Started")?.GetValue(loco) ?? false);
+                        idLine = tLoco.GetProperty("IDLine")?.GetValue(loco) as string ?? string.Empty;
+                    }
+                    catch { }
+
+                    locoList.Add(new Dictionary<string, object>
+                    {
+                        ["id"] = loco.ID.ToString(CultureInfo.InvariantCulture),
+                        ["z"] = loco.SceneObject != null ? loco.SceneObject.Z : loco.GetZ(),
+                        ["drawingLayer"] = loco.Template?.DrawingLayer.ToString() ?? string.Empty,
+                        ["tmplLevelZ"] = loco.Template?.LevelZ.ToString() ?? string.Empty,
+                        ["tmplLevelZOffset"] = loco.Template?.LevelZ_Offset ?? 0,
+                        ["entLevelZOffset"] = loco.LevelZ_Offset,
+                        ["started"] = started,
+                        ["idLine"] = idLine,
+                        ["carriages"] = carInfoList
+                    });
+                }
+
+                float colonyHours = -1f;
+                var nextEvents = new List<Dictionary<string, object>>();
+                object ls = GameBridge.CurrentLevelState;
+                if (ls != null)
+                {
+                    try { colonyHours = Convert.ToSingle(ls.GetType().GetProperty("ColonyHours")?.GetValue(ls) ?? -1f); } catch { }
+                    if (ls.GetType().GetProperty("LevelEvents")?.GetValue(ls) is IEnumerable evs)
+                    {
+                        foreach (object ev in evs)
+                        {
+                            if (ev == null) continue;
+                            if (nextEvents.Count >= 12) break;
+                            string evId = string.Empty;
+                            float startH = -1f;
+                            try
+                            {
+                                evId = ev.GetType().GetProperty("ID")?.GetValue(ev) as string ?? string.Empty;
+                                startH = Convert.ToSingle(ev.GetType().GetProperty("StartTimeH")?.GetValue(ev) ?? -1f);
+                            }
+                            catch { }
+                            nextEvents.Add(new Dictionary<string, object>
+                            {
+                                ["id"] = evId,
+                                ["startTimeH"] = startH
+                            });
+                        }
+                    }
+                }
+
+                return new Dictionary<string, object>
+                {
+                    ["ok"] = true,
+                    ["campaignStartInProgress"] = GameBridge.CampaignStartInProgress,
+                    ["campaignStartOk"] = GameBridge.CampaignStartLastOk,
+                    ["campaignStartError"] = GameBridge.CampaignStartLastError ?? string.Empty,
+                    ["missionId"] = GameBridge.CampaignStartMissionId ?? string.Empty,
+                    ["missionName"] = GameBridge.CampaignStartMissionName ?? string.Empty,
+                    ["cftSafe"] = cftSafe,
+                    ["colonistsFromTrain"] = colonistsFromTrain,
+                    ["carriagesReady"] = ready,
+                    ["unreadyLocos"] = unreadyLocos,
+                    ["colonyHours"] = colonyHours,
+                    ["dwellingCount"] = dwellingCount,
+                    ["dwellings"] = dwellingList,
+                    ["locoCount"] = locoList.Count,
+                    ["locomotives"] = locoList,
+                    ["levelEvents"] = nextEvents
+                };
+            }
+
+            throw new ArgumentException($"Unknown test_dwelling_train_guard action '{action}'");
         }
     }
 }

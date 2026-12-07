@@ -131,6 +131,7 @@ namespace TABCoopMod.Core
         // 12. Random Survival Map Generator & Balance Scaling Handles
         public static Type TypeZXMapGenerator { get; private set; }
         public static Type TypeCommandCenter { get; private set; }
+        public static Type TypeLocomotive { get; private set; }
         public static Type TypeRanger { get; private set; }
         public static Type TypeSoldierRegular { get; private set; }
         private static Type _typeZXRandomLevelParams;
@@ -215,6 +216,8 @@ namespace TABCoopMod.Core
         private static PropertyInfo _propRandomParamsThemeType;
         private static PropertyInfo _propLevelExtMapDrawer;
         private static PropertyInfo _propLevelExtLevelEvents;
+        private static PropertyInfo _propLevelExtColonistsFromTrain;
+        private static PropertyInfo _propLocomotiveCarriages;
         private static PropertyInfo _propMapDrawerExtraEntities;
         private static PropertyInfo _propMapDrawerLayerTerrain;
         private static PropertyInfo _propMapDrawerLayerObjects;
@@ -763,6 +766,7 @@ namespace TABCoopMod.Core
                 // 12. Random Survival Map Generator & Balance Scaling Handles
                 TypeZXMapGenerator = GameAssembly.GetType(ObfuscatedSymbols.Type_MapGenerator);
                 TypeCommandCenter = GameAssembly.GetType(ObfuscatedSymbols.Type_CommandCenter);
+                TypeLocomotive = GameAssembly.GetType("ZX.Entities.Locomotive");
                 TypeRanger = GameAssembly.GetType(ObfuscatedSymbols.Type_Ranger);
                 TypeSoldierRegular = GameAssembly.GetType(ObfuscatedSymbols.Type_SoldierRegular);
                 _typeZXRandomLevelParams = GameAssembly.GetType(ObfuscatedSymbols.Type_ZXRandomLevelParams);
@@ -907,7 +911,12 @@ namespace TABCoopMod.Core
                     _propLevelExtMapDrawer = AccessTools.Property(_typeZXLevelExtension, "MapDrawer");
                     _propLevelExtLevelEvents = AccessTools.Property(_typeZXLevelExtension, "LevelEvents");
                     _propLevelExtHideEnemies = AccessTools.Property(_typeZXLevelExtension, "HideEnemiesIfNotWatched");
+                    _propLevelExtColonistsFromTrain = AccessTools.Property(_typeZXLevelExtension, "ColonistsFromTrain");
                     _methodLevelExtGetCurrent = AccessTools.Method(_typeZXLevelExtension, ObfuscatedSymbols.Method_GetCurrentSingleton, Type.EmptyTypes);
+                }
+                if (TypeLocomotive != null)
+                {
+                    _propLocomotiveCarriages = AccessTools.Property(TypeLocomotive, "Carriages");
                 }
                 if (_typeZXMapDrawer != null)
                 {
@@ -1388,7 +1397,10 @@ namespace TABCoopMod.Core
                 Check(_propLevelExtMapDrawer, "ZXLevelExtension.MapDrawer");
                 Check(_propLevelExtLevelEvents, "ZXLevelExtension.LevelEvents");
                 Check(_propLevelExtHideEnemies, "ZXLevelExtension.HideEnemiesIfNotWatched");
+                Check(_propLevelExtColonistsFromTrain, "ZXLevelExtension.ColonistsFromTrain");
                 Check(_methodLevelExtGetCurrent, "ZXLevelExtension.Current");
+                Check(TypeLocomotive, "Type Locomotive");
+                Check(_propLocomotiveCarriages, "Locomotive.Carriages");
                 Check(TypeCInvisibleWhenNotWatched, "Type CInvisibleWhenNotWatched");
                 Check(_methodCInvisibleUpdateOpacity, "CInvisibleWhenNotWatched.UpdateOpacity");
                 Check(_methodCInvisibleOnUpdate, "CInvisibleWhenNotWatched.OnUpdate");

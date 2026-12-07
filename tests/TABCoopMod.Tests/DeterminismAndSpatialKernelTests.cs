@@ -243,5 +243,125 @@ namespace TABCoopMod.Tests
             Assert.Equal(416, mf3P.TargetNCells);
             Assert.Equal(1.0f / 3.0f, mf3PVanilla.EarlySwarmScale, precision: 5);
         }
+
+        [Fact]
+        public void EnergyGridMultiBasePatch_ArchonMode_UsesRefCountedRebuildAndSkipsModLoader()
+        {
+            // Archon co-op sessions (IsMultiFactionActive=false) still invoke RebuildEnergyGridNow()
+            // during Client AsyncStructAlign / PlaceSyncedStructure and must bypass the broken vanilla
+            // non-ref-counted BFS that collapses all TeslaTowers within 30 ticks.
+            Assert.True(TABCoopMod.Patches.EnergyGridMultiBasePatch.ShouldUseRefCountedRebuild(
+                isModLoaderRuntime: false,
+                isMultiFactionActive: false,
+                isSessionActive: true,
+                isDeterministicActive: false,
+                isModCreatedLevel: false,
+                isOwnershipInitialized: false));
+
+            // Deterministic solo replay also replaces the broken vanilla rebuild.
+            Assert.True(TABCoopMod.Patches.EnergyGridMultiBasePatch.ShouldUseRefCountedRebuild(
+                isModLoaderRuntime: false,
+                isMultiFactionActive: false,
+                isSessionActive: false,
+                isDeterministicActive: true,
+                isModCreatedLevel: false,
+                isOwnershipInitialized: false));
+
+            // Multi-Faction keeps ref-counted rebuild active.
+            Assert.True(TABCoopMod.Patches.EnergyGridMultiBasePatch.ShouldUseRefCountedRebuild(
+                isModLoaderRuntime: false,
+                isMultiFactionActive: true,
+                isSessionActive: true,
+                isDeterministicActive: true,
+                isModCreatedLevel: true,
+                isOwnershipInitialized: true));
+
+            // Outside co-op/replay in vanilla single-player, keep original vanilla untouched.
+            Assert.False(TABCoopMod.Patches.EnergyGridMultiBasePatch.ShouldUseRefCountedRebuild(
+                isModLoaderRuntime: false,
+                isMultiFactionActive: false,
+                isSessionActive: false,
+                isDeterministicActive: false,
+                isModCreatedLevel: false,
+                isOwnershipInitialized: false));
+
+            // TABModLoader runtime rewrote UpdateEntitiesEnergy; never replace it with vanilla BFS patch.
+            Assert.False(TABCoopMod.Patches.EnergyGridMultiBasePatch.ShouldUseRefCountedRebuild(
+                isModLoaderRuntime: true,
+                isMultiFactionActive: true,
+                isSessionActive: true,
+                isDeterministicActive: true,
+                isModCreatedLevel: true,
+                isOwnershipInitialized: true));
+        }
+
+        [Fact]
+        public void EntityRefListReadinessGuard_ProtectsPendingRefEntitiesWithoutMutatingBackingList()
+        {
+            var e1 = new DXVision.DXEntity { ID = 1001UL };
+            var e2 = new DXVision.DXEntity { ID = 1002UL };
+
+            var refList = new DXVision.DXEntityRefList<DXVision.DXEntity>();
+            var fRefEntites = typeof(DXVision.DXEntityRefList<DXVision.DXEntity>)
+                .GetField("_RefEntites", BindingFlags.NonPublic | BindingFlags.Instance);
+            var fEntities = typeof(DXVision.DXEntityRefList<DXVision.DXEntity>)
+                .GetField("_Entities", BindingFlags.NonPublic | BindingFlags.Instance);
+            var fRefId = typeof(DXVision.DXEntityRef<DXVision.DXEntity>)
+                .GetField("_IDEntity", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.NotNull(fRefEntites);
+            Assert.NotNull(fEntities);
+            Assert.NotNull(fRefId);
+
+            DXVision.DXEntityRef<DXVision.DXEntity> MakeSerializedRef(ulong id)
+            {
+                object boxed = default(DXVision.DXEntityRef<DXVision.DXEntity>);
+                fRefId.SetValue(boxed, id);
+                return (DXVision.DXEntityRef<DXVision.DXEntity>)boxed;
+            }
+
+            // Empty _RefEntites must fail safely (vanilla RandomElement() returns null -> .Area NRE)
+            fRefEntites.SetValue(refList, new List<DXVision.DXEntityRef<DXVision.DXEntity>>());
+            Assert.False(TABCoopMod.Core.GameBridge.IsEntityRefListResolvedAndNonEmpty(refList, _ => null));
+
+            var rawRefs = new List<DXVision.DXEntityRef<DXVision.DXEntity>>
+            {
+                MakeSerializedRef(e1.ID),
+                MakeSerializedRef(e2.ID)
+            };
+            fRefEntites.SetValue(refList, rawRefs);
+
+            // Simulate mid-DXScene.Init where carriage e1 is registered in DXGame._EntitiesByID,
+            // while trailing carriage e2 has not reached SceneChanged() yet.
+            var registered = new Dictionary<ulong, DXVision.DXEntity> { { e1.ID, e1 } };
+            Assert.False(TABCoopMod.Core.GameBridge.IsEntityRefListResolvedAndNonEmpty(
+                refList,
+                id => registered.TryGetValue(id, out var ent) ? ent : null));
+
+            // Critical invariant: checking readiness MUST NOT invoke .Entities (which clears _RefEntites).
+            Assert.NotNull(fRefEntites.GetValue(refList));
+
+            // Once e2 finishes SceneChanged() and enters _EntitiesByID, readiness passes.
+            registered[e2.ID] = e2;
+            Assert.True(TABCoopMod.Core.GameBridge.IsEntityRefListResolvedAndNonEmpty(
+                refList,
+                id => registered.TryGetValue(id, out var ent) ? ent : null));
+
+            // Simulate already-converted _Entities lists (empty, valid, null element, disposed element).
+            fRefEntites.SetValue(refList, null);
+            var liveEntities = new List<DXVision.DXEntity> { e1, e2 };
+            fEntities.SetValue(refList, liveEntities);
+            Assert.True(TABCoopMod.Core.GameBridge.IsEntityRefListResolvedAndNonEmpty(refList, _ => null));
+
+            liveEntities[1] = null;
+            Assert.False(TABCoopMod.Core.GameBridge.IsEntityRefListResolvedAndNonEmpty(refList, _ => null));
+
+            liveEntities[1] = e2;
+            e2.Dispose();
+            Assert.False(TABCoopMod.Core.GameBridge.IsEntityRefListResolvedAndNonEmpty(refList, _ => null));
+
+            liveEntities.Clear();
+            Assert.False(TABCoopMod.Core.GameBridge.IsEntityRefListResolvedAndNonEmpty(refList, _ => null));
+            Assert.False(TABCoopMod.Core.GameBridge.IsEntityRefListResolvedAndNonEmpty(null, _ => null));
+        }
     }
 }

@@ -1738,6 +1738,466 @@ namespace TABCoopMod.Core
             }
         }
 
+        public static volatile bool CampaignStartInProgress;
+        public static volatile bool CampaignStartLastOk;
+        public static volatile string CampaignStartLastError;
+        public static volatile string CampaignStartMissionId;
+        public static volatile string CampaignStartMissionName;
+
+        internal static bool TryGetLoadedCampaigns(
+            out Assembly gameAsm,
+            out IList campaigns,
+            out Type typeCampaign,
+            out Type typeCampaignState,
+            out Type typeMission)
+        {
+            campaigns = null;
+            typeCampaign = null;
+            typeCampaignState = null;
+            typeMission = null;
+            gameAsm = GameAssembly;
+            if (gameAsm == null)
+            {
+                foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    if (string.Equals(asm.GetName().Name, "TheyAreBillions", StringComparison.OrdinalIgnoreCase))
+                    {
+                        gameAsm = asm;
+                        break;
+                    }
+                }
+            }
+            if (gameAsm == null)
+                return false;
+
+            typeCampaign = gameAsm.GetType("ZX.ZXCampaign");
+            typeCampaignState = gameAsm.GetType("ZX.ZXCampaignState");
+            typeMission = gameAsm.GetType("ZX.ZXMission");
+            if (typeCampaign == null || typeCampaignState == null || typeMission == null)
+                return false;
+
+            // ZXCampaign declares one 0-arg static List<ZXCampaign> getter and one 0-arg void loader.
+            Type expectedListType = typeof(List<>).MakeGenericType(typeCampaign);
+            MethodInfo getCampaigns = null;
+            MethodInfo loadCampaigns = null;
+            foreach (MethodInfo m in typeCampaign.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly))
+            {
+                if (m.IsSpecialName || m.GetParameters().Length != 0)
+                    continue;
+                if (m.ReturnType == expectedListType && getCampaigns == null)
+                    getCampaigns = m;
+                else if (m.ReturnType == typeof(void) && loadCampaigns == null)
+                    loadCampaigns = m;
+            }
+
+            campaigns = getCampaigns?.Invoke(null, null) as IList;
+            if (campaigns == null || campaigns.Count == 0)
+            {
+                loadCampaigns?.Invoke(null, null);
+                campaigns = getCampaigns?.Invoke(null, null) as IList;
+            }
+            return campaigns != null && campaigns.Count > 0;
+        }
+
+        private static bool TryFindCampaignMission(
+            IList campaigns,
+            Type typeCampaign,
+            Type typeMission,
+            string missionQuery,
+            bool requireColonyWhenEmpty,
+            out string campaignId,
+            out object chosenMission,
+            out string missionId,
+            out string missionName,
+            out string missionTypeName)
+        {
+            campaignId = null;
+            chosenMission = null;
+            missionId = null;
+            missionName = null;
+            missionTypeName = null;
+
+            PropertyInfo propCampaignId = AccessTools.Property(typeCampaign, "ID");
+            PropertyInfo propMissions = AccessTools.Property(typeCampaign, "Missions");
+            PropertyInfo propMissionId = AccessTools.Property(typeMission, "ID");
+            PropertyInfo propMissionName = AccessTools.Property(typeMission, "Name");
+            PropertyInfo propMissionType = AccessTools.Property(typeMission, "MissionType");
+            if (propCampaignId == null || propMissions == null || propMissionId == null || propMissionType == null)
+                return false;
+
+            string q = (missionQuery ?? string.Empty).Trim();
+            int bestRank = int.MaxValue;
+
+            foreach (object campaign in campaigns)
+            {
+                if (campaign == null) continue;
+                string cid = propCampaignId.GetValue(campaign) as string;
+                var missions = propMissions.GetValue(campaign) as IEnumerable;
+                if (string.IsNullOrEmpty(cid) || missions == null) continue;
+
+                foreach (object m in missions)
+                {
+                    if (m == null) continue;
+                    string id = propMissionId.GetValue(m) as string ?? string.Empty;
+                    string name = string.Empty;
+                    try { name = propMissionName?.GetValue(m) as string ?? string.Empty; } catch { }
+                    string mt = propMissionType.GetValue(m)?.ToString() ?? string.Empty;
+
+                    int rank = int.MaxValue;
+                    if (string.IsNullOrEmpty(q))
+                    {
+                        if (!requireColonyWhenEmpty || string.Equals(mt, "Colony", StringComparison.Ordinal))
+                            rank = 1;
+                    }
+                    else if (string.Equals(id, q, StringComparison.OrdinalIgnoreCase))
+                    {
+                        rank = 0;
+                    }
+                    else if (!string.IsNullOrEmpty(name) && string.Equals(name, q, StringComparison.OrdinalIgnoreCase))
+                    {
+                        rank = 1;
+                    }
+                    else if (id.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        rank = 2;
+                    }
+                    else if (!string.IsNullOrEmpty(name) && name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        rank = 3;
+                    }
+
+                    if (rank < bestRank)
+                    {
+                        bestRank = rank;
+                        campaignId = cid;
+                        chosenMission = m;
+                        missionId = id;
+                        missionName = name;
+                        missionTypeName = mt;
+                        if (rank == 0)
+                            return true;
+                    }
+                }
+            }
+
+            return chosenMission != null;
+        }
+
+        internal static bool TryAttachTestCampaignState(
+            Assembly gameAsm,
+            object gameState,
+            Type typeCampaignState,
+            string campaignId,
+            string missionId,
+            object missionObj,
+            bool unlockAllResearch,
+            string saveIdPrefix)
+        {
+            if (gameAsm == null || gameState == null || typeCampaignState == null ||
+                string.IsNullOrEmpty(campaignId) || string.IsNullOrEmpty(missionId))
+                return false;
+
+            Type typeGameState = _typeZXGameState ?? gameAsm.GetType("ZX.ZXGameState");
+            PropertyInfo propCampaignState = AccessTools.Property(typeGameState, "CampaignState");
+            if (propCampaignState == null)
+                return false;
+
+            object campaignState = Activator.CreateInstance(typeCampaignState, nonPublic: true);
+            if (campaignState == null)
+                return false;
+
+            string safeId = $"{saveIdPrefix}_{missionId}";
+            AccessTools.Property(typeCampaignState, "ID")?.SetValue(campaignState, safeId);
+            AccessTools.Property(typeCampaignState, "UserName")?.SetValue(campaignState, "CoopTest");
+            // Set IDCampaign before IDCurrentMission because IDCurrentMission resolves ZXCampaign from IDCampaign.
+            AccessTools.Property(typeCampaignState, "IDCampaign")?.SetValue(campaignState, campaignId);
+            propCampaignState.SetValue(gameState, campaignState);
+            AccessTools.Property(typeCampaignState, "IDCurrentMission")?.SetValue(campaignState, missionId);
+            AccessTools.Property(typeCampaignState, "IDLastMissionPlayed")?.SetValue(campaignState, missionId);
+
+            if (unlockAllResearch)
+            {
+                Type typeResearch = gameAsm.GetType("ZX.ZXResearch");
+                var unlockedList = AccessTools.Property(typeCampaignState, "IDResearchUnlocked")?.GetValue(campaignState) as IList;
+                if (typeResearch != null && unlockedList != null)
+                {
+                    Type dictType = typeof(Dictionary<,>).MakeGenericType(typeof(string), typeResearch);
+                    foreach (FieldInfo f in typeResearch.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
+                    {
+                        if (f.FieldType != dictType) continue;
+                        if (f.GetValue(null) is IDictionary dict)
+                        {
+                            foreach (object key in dict.Keys)
+                            {
+                                if (key is string ks && !unlockedList.Contains(ks))
+                                    unlockedList.Add(ks);
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+
+            if (missionObj != null)
+            {
+                try
+                {
+                    object ms = AccessTools.Property(missionObj.GetType(), "CurrentState")?.GetValue(missionObj);
+                    if (ms != null)
+                        AccessTools.Property(ms.GetType(), "MissionInfoDisplayed")?.SetValue(ms, true);
+                }
+                catch { }
+            }
+
+            return true;
+        }
+
+        public static List<Dictionary<string, object>> ListCampaignMissions()
+        {
+            var result = new List<Dictionary<string, object>>();
+            if (!TryGetLoadedCampaigns(out _, out IList campaigns, out Type typeCampaign, out _, out Type typeMission))
+                return result;
+
+            PropertyInfo propCampaignId = AccessTools.Property(typeCampaign, "ID");
+            PropertyInfo propMissions = AccessTools.Property(typeCampaign, "Missions");
+            PropertyInfo propMissionId = AccessTools.Property(typeMission, "ID");
+            PropertyInfo propMissionName = AccessTools.Property(typeMission, "Name");
+            PropertyInfo propMissionType = AccessTools.Property(typeMission, "MissionType");
+            PropertyInfo propMissionMap = AccessTools.Property(typeMission, "Map");
+            PropertyInfo propIsLast = AccessTools.Property(typeMission, "IsLastMission");
+            if (propCampaignId == null || propMissions == null || propMissionId == null || propMissionType == null)
+                return result;
+
+            foreach (object campaign in campaigns)
+            {
+                if (campaign == null) continue;
+                string cid = propCampaignId.GetValue(campaign) as string ?? string.Empty;
+                var missions = propMissions.GetValue(campaign) as IEnumerable;
+                if (missions == null) continue;
+
+                foreach (object m in missions)
+                {
+                    if (m == null) continue;
+                    string id = propMissionId.GetValue(m) as string ?? string.Empty;
+                    string name = string.Empty;
+                    try { name = propMissionName?.GetValue(m) as string ?? string.Empty; } catch { }
+                    string mt = propMissionType.GetValue(m)?.ToString() ?? string.Empty;
+                    bool hasMap = false;
+                    try { hasMap = propMissionMap?.GetValue(m) != null; } catch { }
+                    bool isLast = false;
+                    try { isLast = propIsLast != null && (bool)propIsLast.GetValue(m); } catch { }
+
+                    result.Add(new Dictionary<string, object>
+                    {
+                        ["campaignId"] = cid,
+                        ["id"] = id,
+                        ["name"] = name,
+                        ["missionType"] = mt,
+                        ["colonistsFromTrain"] = string.Equals(mt, "Colony", StringComparison.Ordinal),
+                        ["hasMap"] = hasMap,
+                        ["isLastMission"] = isLast
+                    });
+                }
+            }
+
+            return result;
+        }
+
+        public static bool StartCampaignMissionAsync(string missionQuery, bool unlockAllResearch = false)
+        {
+            if (CampaignStartInProgress || SurvivalGenInProgress)
+            {
+                ModLogger.Warn("[GameBridge] StartCampaignMissionAsync: load already in progress.");
+                return false;
+            }
+
+            try
+            {
+                if (TypeZXGame == null || TypeZXSystemGameLevel == null || _typeZXGameState == null || _mInitLevel == null)
+                {
+                    CampaignStartLastError = "missing required GameBridge bindings";
+                    ModLogger.Warn("[GameBridge] StartCampaignMissionAsync: missing required bindings.");
+                    return false;
+                }
+
+                if (!TryGetLoadedCampaigns(out Assembly gameAsm, out IList campaigns, out Type typeCampaign, out Type typeCampaignState, out Type typeMission))
+                {
+                    CampaignStartLastError = "campaign definitions not available";
+                    return false;
+                }
+
+                if (!TryFindCampaignMission(
+                    campaigns,
+                    typeCampaign,
+                    typeMission,
+                    missionQuery,
+                    requireColonyWhenEmpty: true,
+                    out string campaignId,
+                    out object chosenMission,
+                    out string missionId,
+                    out string missionName,
+                    out string missionType))
+                {
+                    CampaignStartLastError = $"campaign mission not found for query '{missionQuery}'";
+                    return false;
+                }
+
+                DXLevel missionMap = AccessTools.Property(typeMission, "Map")?.GetValue(chosenMission) as DXLevel;
+                if (missionMap == null)
+                {
+                    CampaignStartLastError = $"mission '{missionId}' has null DXLevel Map";
+                    return false;
+                }
+
+                CampaignStartInProgress = true;
+                CampaignStartLastOk = false;
+                CampaignStartLastError = null;
+                CampaignStartMissionId = missionId;
+                CampaignStartMissionName = missionName;
+
+                if (DXModalScreen.IsInModal && DXModalScreen.CurrentModalObject != null)
+                {
+                    DXModalScreen.RemoveModal(DXModalScreen.CurrentModalObject);
+                }
+                PrepareForProgrammaticLoad();
+
+                if (Sync.CoopSessionManager.IsSessionActive && Sync.CoopSessionManager.Transport != null && Sync.CoopSessionManager.Transport.IsHost)
+                {
+                    Sync.CoopSessionManager.SetHostLaunchIntent(Sync.HostLaunchKind.CustomMap);
+                    Sync.CoopSessionManager.SetHostRoomPhase(Sync.LobbyRoomPhase.HostLoadingLevel, "房主正在加载战役关卡...");
+                }
+
+                var game = ZXGameInstance;
+                var asyncTransitionMethod = AccessTools.Method(
+                    TypeZXGame,
+                    ObfuscatedSymbols.Method_ZXGame_AsyncTransition,
+                    new[] { typeof(int), typeof(Action), typeof(Action), typeof(List<string>), typeof(bool) });
+                if (asyncTransitionMethod == null)
+                {
+                    CampaignStartLastError = "missing ZXGame.AsyncTransition method";
+                    CampaignStartInProgress = false;
+                    return false;
+                }
+
+                var resetMethod = AccessTools.Method(TypeZXGame, ObfuscatedSymbols.Method_ZXGame_ResetWorldState, Type.EmptyTypes);
+                MethodInfo loadGeneric = null;
+                foreach (var m in typeof(DXSystem).GetMethods(BindingFlags.Public | BindingFlags.Static))
+                {
+                    if (m.Name == "Load" && m.IsGenericMethodDefinition && m.GetParameters().Length == 1)
+                    {
+                        loadGeneric = m.MakeGenericMethod(TypeZXSystemGameLevel);
+                        break;
+                    }
+                }
+
+                object newSys = null;
+                string workerErr = null;
+
+                Action workerAction = () =>
+                {
+                    try
+                    {
+                        ModLogger.Info($"[GameBridge] StartCampaignMissionAsync worker begin: id={missionId}, name={missionName}, type={missionType}, unlockTech={unlockAllResearch}");
+                        resetMethod?.Invoke(game, null);
+
+                        object gameState = Activator.CreateInstance(_typeZXGameState, $"CoopCampaign_{missionId}");
+                        AccessTools.Property(_typeZXGameState, "GameMode")?.SetValue(gameState, ZXGameModeType.Campaign);
+                        AccessTools.Property(_typeZXGameState, "ChallengeType")?.SetValue(gameState, ZXGameChallengeType.Default);
+
+                        AccessTools.Method(_typeZXGameState, ObfuscatedSymbols.Method_ZXGameState_SetCurrent, new[] { _typeZXGameState })
+                            ?.Invoke(null, new object[] { gameState });
+
+                        if (!TryAttachTestCampaignState(
+                            gameAsm,
+                            gameState,
+                            typeCampaignState,
+                            campaignId,
+                            missionId,
+                            chosenMission,
+                            unlockAllResearch,
+                            "CoopCampaign"))
+                        {
+                            workerErr = "TryAttachTestCampaignState failed";
+                            return;
+                        }
+
+                        newSys = loadGeneric?.Invoke(null, new object[] { false });
+                        AccessTools.Property(TypeZXGame, "CurrentGameSystem")?.SetValue(game, newSys);
+
+                        _mInitLevel.Invoke(newSys, new object[] { missionMap });
+                        ModLogger.Info($"[GameBridge] StartCampaignMissionAsync worker InitLevel completed for '{missionId}'.");
+                    }
+                    catch (Exception ex)
+                    {
+                        workerErr = ex.Message;
+                        ModLogger.Error("[GameBridge] StartCampaignMissionAsync worker failed", ex);
+                    }
+                };
+
+                Action finishAction = () =>
+                {
+                    try
+                    {
+                        ModLogger.Info($"[GameBridge] StartCampaignMissionAsync finishAction: err={workerErr ?? "none"}, mission={missionId}");
+                        if (workerErr == null && newSys != null)
+                        {
+                            _methodLevelSysEnterGameView?.Invoke(newSys, Type.EmptyTypes);
+                            ClearLoadingFadeOverlay();
+                            ClearWaitCursor();
+                            if (game != null) game.Paused = true;
+                            CampaignStartLastOk = DXLevel.Current != null && CurrentLevelState != null;
+                            if (!CampaignStartLastOk)
+                            {
+                                CampaignStartLastError = "DXLevel or LevelState null after EnterGameView";
+                            }
+                            else if (!Sync.CoopSessionManager.IsSessionActive)
+                            {
+                                Sync.CoopSessionManager.ApplySyncedMultiFactionSettings(
+                                    Sync.CoopGameMode.Archon,
+                                    Sync.CoopSessionManager.DefeatRule);
+                                Sync.CoopSessionManager.ApplySyncedBalancePreset(Sync.CoopBalancePreset.Vanilla);
+                                Sync.FactionOwnershipTracker.Reset(preservePendingGeneration: false);
+                            }
+                        }
+                        else
+                        {
+                            CampaignStartLastOk = false;
+                            CampaignStartLastError = workerErr ?? "unknown campaign worker failure";
+                        }
+                    }
+                    catch (Exception ex2)
+                    {
+                        CampaignStartLastOk = false;
+                        CampaignStartLastError = ex2.Message;
+                        ModLogger.Error("[GameBridge] StartCampaignMissionAsync completion failed", ex2);
+                    }
+                    finally
+                    {
+                        CampaignStartInProgress = false;
+                    }
+                };
+
+                asyncTransitionMethod.Invoke(game, new object[]
+                {
+                    8,
+                    workerAction,
+                    finishAction,
+                    null,
+                    true
+                });
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                CampaignStartLastOk = false;
+                CampaignStartLastError = ex.Message;
+                CampaignStartInProgress = false;
+                ModLogger.Error("[GameBridge] StartCampaignMissionAsync failed", ex);
+                return false;
+            }
+        }
+
         public static Dictionary<string, object> CollectCurrentMapMetrics()
         {
             var res = new Dictionary<string, object>();
