@@ -16,6 +16,9 @@ namespace TABCoopMod.Core
         private static readonly object _ioLock = new object();
         private static volatile bool _loaded;
         private static volatile bool _muteAllyAlerts = true; // Default: mute teammate under-attack/production alerts
+        private static volatile DXKeys _towerGarrisonKey = DXKeys.F;
+        private static volatile DXKeys _towerUngarrisonKey = DXKeys.V;
+        private static float _towerGarrisonRadius = 40f;
 
         // Local-only diagnostic counters for automated verification (never read by simulation logic).
         private static long _suppressedAttackAlerts;
@@ -50,6 +53,33 @@ namespace TABCoopMod.Core
             }
         }
 
+        public static DXKeys TowerGarrisonKey
+        {
+            get
+            {
+                if (!_loaded) EnsureLoaded();
+                return _towerGarrisonKey;
+            }
+        }
+
+        public static DXKeys TowerUngarrisonKey
+        {
+            get
+            {
+                if (!_loaded) EnsureLoaded();
+                return _towerUngarrisonKey;
+            }
+        }
+
+        public static float TowerGarrisonRadius
+        {
+            get
+            {
+                if (!_loaded) EnsureLoaded();
+                return _towerGarrisonRadius;
+            }
+        }
+
         public static void EnsureLoaded()
         {
             if (_loaded) return;
@@ -80,6 +110,21 @@ namespace TABCoopMod.Core
                             else if (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase))
                                 _muteAllyAlerts = true;
                         }
+                        else if (key.Equals("tower_garrison_key", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (Enum.TryParse<DXKeys>(value, true, out var parsedGarrisonKey))
+                                _towerGarrisonKey = parsedGarrisonKey;
+                        }
+                        else if (key.Equals("tower_ungarrison_key", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (Enum.TryParse<DXKeys>(value, true, out var parsedUngarrisonKey))
+                                _towerUngarrisonKey = parsedUngarrisonKey;
+                        }
+                        else if (key.Equals("tower_garrison_radius", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float parsedRadius))
+                                _towerGarrisonRadius = Math.Max(0f, Math.Min(512f, parsedRadius));
+                        }
                     }
                 }
                 catch (Exception ex)
@@ -103,6 +148,36 @@ namespace TABCoopMod.Core
             bool next = !MuteAllyAlerts;
             SetMuteAllyAlerts(next);
             return next;
+        }
+
+        public static void SetTowerGarrisonPreferences(DXKeys? garrisonKey = null, DXKeys? ungarrisonKey = null, float? radius = null)
+        {
+            EnsureLoaded();
+            bool changed = false;
+            if (garrisonKey.HasValue && _towerGarrisonKey != garrisonKey.Value)
+            {
+                _towerGarrisonKey = garrisonKey.Value;
+                changed = true;
+            }
+            if (ungarrisonKey.HasValue && _towerUngarrisonKey != ungarrisonKey.Value)
+            {
+                _towerUngarrisonKey = ungarrisonKey.Value;
+                changed = true;
+            }
+            if (radius.HasValue)
+            {
+                float clamped = Math.Max(0f, Math.Min(512f, radius.Value));
+                if (Math.Abs(_towerGarrisonRadius - clamped) > 0.001f)
+                {
+                    _towerGarrisonRadius = clamped;
+                    changed = true;
+                }
+            }
+            if (changed)
+            {
+                Save();
+                ModLogger.Info($"[LocalPreferencesStore] Updated tower garrison prefs: garrisonKey={_towerGarrisonKey}, ungarrisonKey={_towerUngarrisonKey}, radius={_towerGarrisonRadius:0.#}");
+            }
         }
 
         /// <summary>
@@ -135,6 +210,10 @@ namespace TABCoopMod.Core
                     var sb = new StringBuilder();
                     sb.AppendLine("# TABCoopMod local player preferences");
                     sb.AppendLine("mute_ally_alerts=" + (_muteAllyAlerts ? "1" : "0"));
+                    sb.AppendLine("# Native one-click tower garrison / ungarrison (DXKeys enum name, e.g. F, V, None; radius 0 = unlimited)");
+                    sb.AppendLine("tower_garrison_key=" + _towerGarrisonKey);
+                    sb.AppendLine("tower_ungarrison_key=" + _towerUngarrisonKey);
+                    sb.AppendLine("tower_garrison_radius=" + _towerGarrisonRadius.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture));
                     File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
                 }
                 catch (Exception ex)

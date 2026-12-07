@@ -71,7 +71,7 @@ namespace TABCoopMod.Patches
             var mSel = AccessTools.Method(t, ObfuscatedSymbols.Method_CSelectable_SetSelectedInternal, new[] { typeof(bool) });
             if (mSel != null) yield return mSel;
 
-            var mPreSel = AccessTools.Method(t, "#=z$sYd05nFYjxhpJKILQ==", new[] { typeof(bool) });
+            var mPreSel = AccessTools.Method(t, ObfuscatedSymbols.Method_CSelectable_UpdateIluminator, new[] { typeof(bool) });
             if (mPreSel != null) yield return mPreSel;
         }
 

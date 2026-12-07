@@ -792,7 +792,7 @@ namespace TABCoopMod.Networking
             SendToPeer(1, SendChannel.ReliableCommand, PacketType.HandshakeRequest, w =>
             {
                 w.Write(Environment.UserName ?? "ClientPlayer");
-                w.Write(ModInfo.Version);
+                w.Write(ModInfo.HandshakeVersionTag);
                 w.Write(IsLoopbackOrPrivateLanTarget);
             });
         }
@@ -1455,9 +1455,10 @@ namespace TABCoopMod.Networking
                 string version = reader.ReadString();
                 bool clientLocalLan = reader.BaseStream.Position < reader.BaseStream.Length
                     && reader.ReadBoolean();
-                bool versionMatched = string.Equals(version, ModInfo.Version, StringComparison.Ordinal);
+                string localVerTag = ModInfo.HandshakeVersionTag;
+                bool versionMatched = string.Equals(version, localVerTag, StringComparison.Ordinal);
                 if (!versionMatched)
-                    ModLogger.Warn($"[LocalTcpLoopbackTransport] Version mismatch! Host={ModInfo.Version}, Client({clientName})={version}");
+                    ModLogger.Warn($"[LocalTcpLoopbackTransport] Version mismatch! Host={localVerTag}, Client({clientName})={version}");
                 else
                     ModLogger.Info($"[LocalTcpLoopbackTransport] Handshake from {clientName} (ver={version}, localLan={clientLocalLan}).");
                 var peer = new PeerInfo
@@ -1485,7 +1486,7 @@ namespace TABCoopMod.Networking
                         w.Write(p.PlayerName);
                         w.Write(p.IsReady);
                     }
-                    w.Write(ModInfo.Version);
+                    w.Write(localVerTag);
                     w.Write((byte)_peers.Count);
                     foreach (var p in _peers)
                         w.Write(p.EffectiveFactionSlot);
@@ -1500,7 +1501,7 @@ namespace TABCoopMod.Networking
 
                 OnPeerConnected?.Invoke(peer);
                 if (!versionMatched)
-                    OnVersionMismatch?.Invoke(clientName, ModInfo.Version, version);
+                    OnVersionMismatch?.Invoke(clientName, localVerTag, version);
                 return;
             }
 
@@ -1533,7 +1534,8 @@ namespace TABCoopMod.Networking
                             _peers[i].FactionSlot = slot;
                     }
                 }
-                bool hostVerMatched = string.Equals(hostVersion, ModInfo.Version, StringComparison.Ordinal);
+                string localVerTag = ModInfo.HandshakeVersionTag;
+                bool hostVerMatched = string.Equals(hostVersion, localVerTag, StringComparison.Ordinal);
                 _mpCmd.ResetPeer(1, bumpTxGeneration: true);
                 if (hostVerMatched) _peerSupportsMultipath.Add(1);
                 else _peerSupportsMultipath.Remove(1);
@@ -1548,8 +1550,8 @@ namespace TABCoopMod.Networking
                 if (!hostVerMatched)
                 {
                     string hostName = _peers.Find(p => p.PlayerId == 1)?.PlayerName ?? "Host";
-                    ModLogger.Warn($"[LocalTcpLoopbackTransport] Version mismatch! Client={ModInfo.Version}, Host({hostName})={hostVersion}");
-                    OnVersionMismatch?.Invoke(hostName, ModInfo.Version, hostVersion);
+                    ModLogger.Warn($"[LocalTcpLoopbackTransport] Version mismatch! Client={localVerTag}, Host({hostName})={hostVersion}");
+                    OnVersionMismatch?.Invoke(hostName, localVerTag, hostVersion);
                 }
                 return;
             }

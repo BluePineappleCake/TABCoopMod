@@ -994,6 +994,7 @@ namespace TABCoopMod.UI
         {
             if (_window == null || _isClosing) return;
 
+            CoopSessionManager.RefreshLocalExternalModsConflict();
             bool inSession = CoopSessionManager.IsSessionActive;
             RefreshHeaderAndConnections(inSession);
 
@@ -1273,10 +1274,17 @@ namespace TABCoopMod.UI
                 var localPeer = CoopSessionManager.LocalPeer;
                 bool ready = localPeer != null && localPeer.IsReady;
                 bool joined = CoopSessionManager.Transport.LocalPlayerId != 0;
-                _btnClientReady.Enabled = joined;
-                GameBridge.SetZXButtonSteamText(_btnClientReady,
-                    !joined ? "正在连接房主..." : (ready ? "取消准备" : "进入准备状态"));
-                GameBridge.SetZXButtonSteamHue(_btnClientReady, ready ? 0 : -30);
+                bool blockedByMismatch = CoopSessionManager.HasVersionMismatch || CoopSessionManager.HasLocalExternalModsConflict;
+                _btnClientReady.Enabled = joined && (!blockedByMismatch || ready);
+                string readyBtnLabel = !joined
+                    ? "正在连接房主..."
+                    : (ready
+                        ? "取消准备"
+                        : (CoopSessionManager.HasLocalExternalModsConflict
+                            ? "请先禁用外部模组"
+                            : (CoopSessionManager.HasVersionMismatch ? "版本/环境不一致" : "进入准备状态")));
+                GameBridge.SetZXButtonSteamText(_btnClientReady, readyBtnLabel);
+                GameBridge.SetZXButtonSteamHue(_btnClientReady, (ready || blockedByMismatch) ? 0 : -30);
 
                 string defeatDesc = CoopSessionManager.DefeatRule == MultiFactionDefeatRule.AnyBaseLost
                     ? "一损俱损 (任意基地沦陷即败)"
@@ -1430,11 +1438,20 @@ namespace TABCoopMod.UI
 
         private static void UpdateRoomBanner(bool isHost, int peerCount)
         {
+            if (CoopSessionManager.HasLocalExternalModsConflict)
+            {
+                SetBorder(_roomStatusBannerBg, Color.OrangeRed, 2);
+                SetDynamicText(_roomStatusBanner,
+                    $"{CoopSessionManager.LocalExternalModsSummary}\n请在主菜单【模组】界面禁用上述影响同步的模组（纯客户端辅助模组无需关闭）",
+                    textColor: Color.OrangeRed);
+                return;
+            }
+
             if (CoopSessionManager.HasVersionMismatch)
             {
                 SetBorder(_roomStatusBannerBg, Color.OrangeRed, 2);
                 SetDynamicText(_roomStatusBanner,
-                    $"{CoopSessionManager.VersionMismatchSummary}\n请双方更新至完全一致的 Mod 版本后再开始游戏",
+                    $"{CoopSessionManager.VersionMismatchSummary}\n请双方统一 Mod 版本与运行环境（禁用影响同步的子模组）后重连房间",
                     textColor: Color.OrangeRed);
                 return;
             }
@@ -1451,20 +1468,24 @@ namespace TABCoopMod.UI
                 return;
             }
 
+            string safeModsSuffix = string.IsNullOrEmpty(CoopSessionManager.LocalClientSafeModsSummary)
+                ? string.Empty
+                : $"\n{CoopSessionManager.LocalClientSafeModsSummary}";
+
             if (isHost)
             {
                 if (!CoopSessionManager.HasJoinedClient)
                 {
                     SetBorder(_roomStatusBannerBg, Color.Orange, 1);
                     SetDynamicText(_roomStatusBanner,
-                        "等待至少 1 名客机加入房间后，方可开启或读取游戏",
+                        "等待至少 1 名客机加入房间后，方可开启或读取游戏" + safeModsSuffix,
                         textColor: Color.Orange);
                 }
                 else if (!CoopSessionManager.AreAllClientsReady)
                 {
                     SetBorder(_roomStatusBannerBg, NativeUiToolkit.GoldBorder, 1);
                     SetDynamicText(_roomStatusBanner,
-                        $"已有 {peerCount} 名玩家在房间，等待所有客机进入准备状态...",
+                        $"已有 {peerCount} 名玩家在房间，等待所有客机进入准备状态..." + safeModsSuffix,
                         textColor: NativeUiToolkit.GoldText);
                 }
                 else
@@ -1472,7 +1493,9 @@ namespace TABCoopMod.UI
                     string presetLabel = CoopBalanceManager.DescribePreset(CoopSessionManager.BalancePreset);
                     SetBorder(_roomStatusBannerBg, Color.SpringGreen, 2);
                     SetDynamicText(_roomStatusBanner,
-                        $"全员已准备就绪！请在右侧开启游戏\n新生存预设: {presetLabel}（读原版档/自定义图固定为执政官原版）",
+                        (!string.IsNullOrEmpty(CoopSessionManager.LocalClientSafeModsSummary)
+                            ? $"全员已准备就绪！请在右侧开启游戏（新生存预设: {presetLabel}）{safeModsSuffix}"
+                            : $"全员已准备就绪！请在右侧开启游戏\n新生存预设: {presetLabel}（读原版档/自定义图固定为执政官原版）"),
                         textColor: NativeUiToolkit.MintText);
                 }
                 return;
@@ -1519,7 +1542,7 @@ namespace TABCoopMod.UI
             bool meReady = CoopSessionManager.LocalPeer != null && CoopSessionManager.LocalPeer.IsReady;
             SetBorder(_roomStatusBannerBg, meReady ? Color.SpringGreen : Color.Orange, meReady ? 2 : 1);
             SetDynamicText(_roomStatusBanner,
-                meReady ? "您已准备就绪，等待房主开始游戏..." : "请点击右侧 [进入准备状态] 以通知房主开局",
+                (meReady ? "您已准备就绪，等待房主开始游戏..." : "请点击右侧 [进入准备状态] 以通知房主开局") + safeModsSuffix,
                 textColor: meReady ? NativeUiToolkit.MintText : Color.Orange);
         }
 

@@ -37,7 +37,7 @@ namespace TABCoopMod.Patches
         public static MethodBase TargetMethod()
         {
             Type t = GameBridge.LevelStateType ?? GameBridge.GameAssembly?.GetType("ZX.ZXLevelState");
-            return t != null ? AccessTools.Method(t, "#=zv7139RDgRLf_PO97vA==", Type.EmptyTypes) : null;
+            return t != null ? AccessTools.Method(t, ObfuscatedSymbols.Method_LevelState_GetEnableRecalc, Type.EmptyTypes) : null;
         }
 
         [HarmonyPrefix]
@@ -478,7 +478,7 @@ namespace TABCoopMod.Patches
                 try
                 {
                     Type t = GameBridge.TypeCCommandable;
-                    var fActive = t?.GetField("#=zu9BgZBFyR1Zo", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    var fActive = t?.GetField(ObfuscatedSymbols.Field_CCommandable_ShouldUpdateCmd, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
                     if (t != null && fActive != null && fActive.FieldType == typeof(bool))
                     {
                         var dm = new System.Reflection.Emit.DynamicMethod(
@@ -517,7 +517,7 @@ namespace TABCoopMod.Patches
             var mCancelAt = AccessTools.Method(t, ObfuscatedSymbols.Method_CCommandable_CancelQueueAt, new[] { typeof(int) });
             if (mCancelAt != null) yield return mCancelAt;
 
-            var mUpdate = AccessTools.Method(t, "#=zzHXxhbjNa0Zf", Type.EmptyTypes);
+            var mUpdate = AccessTools.Method(t, ObfuscatedSymbols.Method_CLife_Update, Type.EmptyTypes);
             _mUpdateTick = mUpdate;
             if (mUpdate != null) yield return mUpdate;
         }
@@ -584,10 +584,10 @@ namespace TABCoopMod.Patches
                 var mRef = AccessTools.Method(t, ObfuscatedSymbols.Method_ZXCommand_CancelRefund, new[] { GameBridge.TypeZXEntity });
                 if (mRef != null && mRef.DeclaringType == t) yield return mRef;
 
-                var mQueued = AccessTools.Method(t, "#=z2HSlEXo=", new[] { GameBridge.TypeZXEntity });
+                var mQueued = AccessTools.Method(t, ObfuscatedSymbols.Method_ZXCommand_OnEnqueue, new[] { GameBridge.TypeZXEntity });
                 if (mQueued != null && mQueued.DeclaringType == t) yield return mQueued;
 
-                var mUnqueued = AccessTools.Method(t, "#=zpp4L3hE=", new[] { GameBridge.TypeZXEntity });
+                var mUnqueued = AccessTools.Method(t, ObfuscatedSymbols.Method_ZXCommand_OnDequeue, new[] { GameBridge.TypeZXEntity });
                 if (mUnqueued != null && mUnqueued.DeclaringType == t) yield return mUnqueued;
             }
 
@@ -704,12 +704,12 @@ namespace TABCoopMod.Patches
                 if (mCmdExec != null)
                     _callZXCmdCanExecute = CompileNonVirtualTwoArgBool(mCmdExec, tCmd, tEnt, "TABCoop_CallZXCmdCanExecute");
 
-                var mProd = AccessTools.DeclaredMethod(tCmd, "#=z$HW1u2avGI2so0TLg6a61YZoudmtV6$W8A==", new[] { tEnt });
+                var mProd = AccessTools.DeclaredMethod(tCmd, ObfuscatedSymbols.Method_ZXCommand_CheckPerTickProd, new[] { tEnt });
                 if (mProd != null)
                     _callCheckPerTickProd = CompileNonVirtualTwoArgBool(mProd, tCmd, tEnt, "TABCoop_CallCheckPerTickProd");
 
-                _mErrAllBuilt = AccessTools.DeclaredMethod(tCmd, "#=zQOgERcimkg66hyHMjQ==", Type.EmptyTypes);
-                _mErrMinColonists = AccessTools.DeclaredMethod(tCmd, "#=zDQX8VmKT1e9ju0gYxgEDh81ZJmej", Type.EmptyTypes);
+                _mErrAllBuilt = AccessTools.DeclaredMethod(tCmd, ObfuscatedSymbols.Method_ZXCommand_MaxInstancesMsg, Type.EmptyTypes);
+                _mErrMinColonists = AccessTools.DeclaredMethod(tCmd, ObfuscatedSymbols.Method_ZXCommand_MinColonistsMsg, Type.EmptyTypes);
                 _mErrNotEnoughRes = AccessTools.DeclaredMethod(tCmd, ObfuscatedSymbols.Method_ZXCommand_NotEnoughResourcesMsg, Type.EmptyTypes);
             }
             catch (Exception ex)

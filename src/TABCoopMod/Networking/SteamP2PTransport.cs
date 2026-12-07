@@ -289,7 +289,7 @@ namespace TABCoopMod.Networking
                         string nm = null;
                         try { nm = SteamFriends.GetPersonaName(); } catch { }
                         w.Write(nm ?? "Client");
-                        w.Write(ModInfo.Version);
+                        w.Write(ModInfo.HandshakeVersionTag);
                     });
                     if (_lanTcp.TrySendCommittedControlPacket(1, SendChannel.ReliableCommand, PacketType.HandshakeRequest, lanHs))
                         steps.Add("LanHandshake");
@@ -770,10 +770,22 @@ namespace TABCoopMod.Networking
             LobbyError = null;
             LobbyErrorDetail = null;
             _currentLobbyId = new CSteamID(param.m_ulSteamIDLobby);
+            string localVerTag = ModInfo.HandshakeVersionTag;
             SteamMatchmaking.SetLobbyData(_currentLobbyId, "tab_coop_host", SteamUser.GetSteamID().m_SteamID.ToString());
-            SteamMatchmaking.SetLobbyData(_currentLobbyId, "tab_coop_ver", ModInfo.Version);
-            ModLogger.Info($"[SteamP2PTransport] Steam Lobby created! LobbyID={_currentLobbyId.m_SteamID} (ver={ModInfo.Version})");
+            SteamMatchmaking.SetLobbyData(_currentLobbyId, "tab_coop_ver", localVerTag);
+            ModLogger.Info($"[SteamP2PTransport] Steam Lobby created! LobbyID={_currentLobbyId.m_SteamID} (ver={localVerTag})");
             OnLobbyReady?.Invoke();
+        }
+
+        public void RefreshLobbyVersionMetadata()
+        {
+            if (_disposed || !IsActive || !IsHost || !_currentLobbyId.IsValid())
+                return;
+            try
+            {
+                SteamMatchmaking.SetLobbyData(_currentLobbyId, "tab_coop_ver", ModInfo.HandshakeVersionTag);
+            }
+            catch { }
         }
 
         private static void FormatLobbyCreateError(EResult result, bool ioFailure, out string shortErr, out string detailErr)
@@ -855,13 +867,14 @@ namespace TABCoopMod.Networking
             _hostSteamId = ownerId;
             _playerToSteamId[1] = ownerId;
             string lobbyVer = SteamMatchmaking.GetLobbyData(_currentLobbyId, "tab_coop_ver");
+            string localVerTag = ModInfo.HandshakeVersionTag;
             ModLogger.Info($"[SteamP2PTransport] Entered Lobby {_currentLobbyId.m_SteamID}, Host SteamID={ownerId.m_SteamID} (lobbyVer={(string.IsNullOrEmpty(lobbyVer) ? "unknown" : lobbyVer)}). Sending Handshake...");
-            if (!string.IsNullOrEmpty(lobbyVer) && !string.Equals(lobbyVer, ModInfo.Version, StringComparison.Ordinal))
+            if (!string.IsNullOrEmpty(lobbyVer) && !string.Equals(lobbyVer, localVerTag, StringComparison.Ordinal))
             {
                 string hostName = SteamFriends.GetFriendPersonaName(ownerId);
                 if (string.IsNullOrEmpty(hostName)) hostName = "Host";
-                ModLogger.Warn($"[SteamP2PTransport] Version mismatch detected from lobby metadata! Local={ModInfo.Version}, Host({hostName})={lobbyVer}");
-                OnVersionMismatch?.Invoke(hostName, ModInfo.Version, lobbyVer);
+                ModLogger.Warn($"[SteamP2PTransport] Version mismatch detected from lobby metadata! Local={localVerTag}, Host({hostName})={lobbyVer}");
+                OnVersionMismatch?.Invoke(hostName, localVerTag, lobbyVer);
             }
             SendHandshakeToHost();
         }
@@ -916,7 +929,7 @@ namespace TABCoopMod.Networking
             SendToSteamUser(_hostSteamId, SendChannel.ReliableCommand, PacketType.HandshakeRequest, w =>
             {
                 w.Write(SteamFriends.GetPersonaName() ?? "Client");
-                w.Write(ModInfo.Version);
+                w.Write(ModInfo.HandshakeVersionTag);
             });
         }
 
@@ -1640,9 +1653,10 @@ namespace TABCoopMod.Networking
             {
                 string clientName = reader.ReadString();
                 string ver = reader.ReadString();
-                bool versionMatched = string.Equals(ver, ModInfo.Version, StringComparison.Ordinal);
+                string localVerTag = ModInfo.HandshakeVersionTag;
+                bool versionMatched = string.Equals(ver, localVerTag, StringComparison.Ordinal);
                 if (!versionMatched)
-                    ModLogger.Warn($"[SteamP2PTransport] Version mismatch! Host={ModInfo.Version}, Client({clientName})={ver}");
+                    ModLogger.Warn($"[SteamP2PTransport] Version mismatch! Host={localVerTag}, Client({clientName})={ver}");
                 else
                     ModLogger.Info($"[SteamP2PTransport] Handshake from {clientName} (ver={ver}).");
 
@@ -1709,7 +1723,7 @@ namespace TABCoopMod.Networking
                         w.Write(p.SteamId64);
                         w.Write(p.IsReady);
                     }
-                    w.Write(ModInfo.Version);
+                    w.Write(localVerTag);
                     w.Write((byte)_peers.Count);
                     foreach (var p in _peers)
                         w.Write(p.EffectiveFactionSlot);
@@ -1743,7 +1757,7 @@ namespace TABCoopMod.Networking
                     SendLanTcpCutoverBarrierToPeer(assignedId);
                 OnPeerConnected?.Invoke(peer);
                 if (!versionMatched)
-                    OnVersionMismatch?.Invoke(clientName, ModInfo.Version, ver);
+                    OnVersionMismatch?.Invoke(clientName, localVerTag, ver);
                 return;
             }
         }
@@ -1790,7 +1804,8 @@ namespace TABCoopMod.Networking
                     }
                 }
 
-                bool hostVerMatched = string.Equals(hostVer, ModInfo.Version, StringComparison.Ordinal);
+                string localVerTag = ModInfo.HandshakeVersionTag;
+                bool hostVerMatched = string.Equals(hostVer, localVerTag, StringComparison.Ordinal);
                 _mpCmd.ResetPeer(1, bumpTxGeneration: true);
                 if (hostVerMatched) _peerSupportsMultipath.Add(1);
                 else _peerSupportsMultipath.Remove(1);
@@ -1809,8 +1824,8 @@ namespace TABCoopMod.Networking
                 if (!hostVerMatched)
                 {
                     string hostName = _peers.Find(p => p.PlayerId == 1)?.PlayerName ?? "Host";
-                    ModLogger.Warn($"[SteamP2PTransport] Version mismatch! Client={ModInfo.Version}, Host({hostName})={hostVer}");
-                    OnVersionMismatch?.Invoke(hostName, ModInfo.Version, hostVer);
+                    ModLogger.Warn($"[SteamP2PTransport] Version mismatch! Client={localVerTag}, Host({hostName})={hostVer}");
+                    OnVersionMismatch?.Invoke(hostName, localVerTag, hostVer);
                 }
                 return;
             }

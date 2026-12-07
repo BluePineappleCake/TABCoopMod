@@ -476,10 +476,10 @@ namespace TABCoopMod.Patches
             Type tCBehav = GameBridge.GameAssembly?.GetType("ZX.Components.CBehaviour");
             if (tCBehav == null) yield break;
 
-            var mResetMem = AccessTools.Method(tCBehav, "#=zXeRMQqKCGSFidmsp4w==", new[] { typeof(bool) });
+            var mResetMem = AccessTools.Method(tCBehav, ObfuscatedSymbols.Method_CBehaviour_SetPerformResetMem, new[] { typeof(bool) });
             if (mResetMem != null) yield return mResetMem;
 
-            var mResetState = AccessTools.Method(tCBehav, "#=zhPQK_m4yjl9wB_DGFw==", new[] { typeof(bool) });
+            var mResetState = AccessTools.Method(tCBehav, ObfuscatedSymbols.Method_CBehaviour_SetPerformFullReset, new[] { typeof(bool) });
             if (mResetState != null) yield return mResetState;
         }
 

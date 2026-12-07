@@ -296,8 +296,12 @@ namespace TABCoopMod.Sync
 
         public static bool HasVersionMismatch { get; private set; }
         public static string VersionMismatchSummary { get; private set; } = string.Empty;
+        public static bool HasLocalExternalModsConflict { get; private set; }
+        public static string LocalExternalModsSummary { get; private set; } = string.Empty;
+        public static string LocalClientSafeModsSummary { get; private set; } = string.Empty;
         private static readonly HashSet<string> _versionMismatchAlertedKeys = new HashSet<string>();
         private static string _pendingVersionMismatchAlert;
+        private static bool _externalModsBannerLogged;
         public static string SteamLobbyError { get; private set; } = string.Empty;
         private static string _pendingSteamLobbyErrorAlert;
 
@@ -555,6 +559,9 @@ namespace TABCoopMod.Sync
         private static ushort _lastSentSessionStartPosQuant;
         private static ushort _lastSentSessionStartVelQuant;
         private static CoopBalancePreset _lastSentSessionStartPreset;
+        private static byte _lastSentSessionStartSwarmOptFlags;
+        private static ushort _lastSentSessionStartWaveCapDiv10;
+        private static ushort _lastSentSessionStartFarKinMinDiv10;
         private static uint _rttPingSeq;
         private static double _lastRttProbeTicks = -100000.0;
         private static double _lastDelayAdjustTicks = -100000.0;
@@ -610,6 +617,9 @@ namespace TABCoopMod.Sync
         private static ushort _deferredSessionStartPosQuant;
         private static ushort _deferredSessionStartVelQuant;
         private static CoopBalancePreset _deferredSessionStartBalancePreset;
+        private static byte _deferredSessionStartSwarmOptFlags;
+        private static ushort _deferredSessionStartWaveCapDiv10;
+        private static ushort _deferredSessionStartFarKinMinDiv10;
         private static bool _hasEnteredSyncedLevelInMatch;
         private static ulong[][] _pendingResyncSelectionGroups;
         private static bool _lateJoinInProgress;
@@ -769,12 +779,27 @@ namespace TABCoopMod.Sync
             public List<byte[]> Chunks;
         }
 
+        private struct TechEntry
+        {
+            public int CommandId;
+            public int Count;
+        }
+
+        private struct TechFixItem
+        {
+            public byte PlayerId; // 0 = Archon ZXLevelState, 1..3 = MultiFaction ledger
+            public int CommandId;
+            public int ExpectedClientCount;
+            public int HostCount;
+        }
+
         private struct FactionEconEntry
         {
             public byte PlayerId;
             public int Gold, Wood, Stone, Iron, Oil;
             public int FoodReserved, WorkersReserved, EnergyReserved;
             public int WoodProdRes, StoneProdRes, IronProdRes, OilProdRes;
+            public TechEntry[] Techs;
         }
 
         private struct EconSnapshot
@@ -783,6 +808,10 @@ namespace TABCoopMod.Sync
             public int FoodReserved, WorkersReserved, EnergyReserved;
             public int WoodProdRes, StoneProdRes, IronProdRes, OilProdRes;
             public FactionEconEntry[] Factions;
+            public TechEntry[] Techs;
+            public bool HasCoopTechState;
+            public byte CoopTechWonderFlags;
+            public byte CoopTechMask1, CoopTechMask2, CoopTechMask3;
         }
 
         private struct StructSampleMeta
@@ -1040,6 +1069,9 @@ namespace TABCoopMod.Sync
             public int DeltaFoodRes, DeltaWorkRes, DeltaEngRes;
             public int DeltaWoodProdRes, DeltaStoneProdRes, DeltaIronProdRes, DeltaOilProdRes;
             public FactionEconEntry[] MultiFactionEconDeltas;
+            public List<TechFixItem> TechFixes;
+            public bool ApplyCoopTechAlign;
+            public byte HostCoopTechWonderFlags, HostCoopTechMask1, HostCoopTechMask2, HostCoopTechMask3;
             public List<ProdQueueFixItem> ProdQueueFixes;
             public List<StructSampleMeta> StructBuilds;
             public List<ulong> StructDestroys;
@@ -1165,6 +1197,11 @@ namespace TABCoopMod.Sync
         public static bool SyncedZombieDormancy { get; private set; } = true;
         public static bool SyncedBehaviourLod { get; private set; } = true;
         public static bool SyncedPhys1Bypass { get; private set; } = true;
+        public static bool SyncedOptWaveMetering { get; private set; } = true;
+        public static bool SyncedOptRoamerStagger { get; private set; } = true;
+        public static bool SyncedOptFarKinematic { get; private set; } = true;
+        public static int SyncedWaveActiveCap { get; private set; } = 25000;
+        public static int SyncedFarKinematicMinActive { get; private set; } = 10000;
         public static int SyncedPhysicsPosQuantScale { get; private set; } = TestHarnessConfig.DefaultPhysicsQuantScale;
         public static int SyncedPhysicsVelQuantScale { get; private set; } = TestHarnessConfig.DefaultPhysicsVelQuantScale;
         private static PointF _lastSentCursorWorldPos = new PointF(-9999f, -9999f);
@@ -1464,7 +1501,97 @@ namespace TABCoopMod.Sync
         }
 
         public static bool CanHostStartGame =>
-            IsSessionActive && Transport.IsHost && AreAllClientsReady;
+            IsSessionActive && Transport.IsHost && AreAllClientsReady && !HasVersionMismatch && !HasLocalExternalModsConflict;
+
+        /// <summary>
+        /// Re-evaluates active third-party TABModLoader sub-mods via two-stage static sync auditing:
+        /// pure ClientSafe QoL sub-mods are allowed automatically, while SyncAffecting sub-mods lock ready/start.
+        /// </summary>
+        public static void RefreshLocalExternalModsConflict()
+        {
+            if (!ModLoaderCompat.IsModLoaderRuntime)
+            {
+                HasLocalExternalModsConflict = false;
+                LocalExternalModsSummary = string.Empty;
+                LocalClientSafeModsSummary = string.Empty;
+                return;
+            }
+
+            var audits = ModLoaderCompat.GetActiveExternalModAudits();
+            var syncMods = new List<SubModAuditRecord>();
+            var safeNames = new List<string>();
+            for (int i = 0; i < audits.Count; i++)
+            {
+                if (audits[i].Safety == SubModSyncSafety.SyncAffecting)
+                    syncMods.Add(audits[i]);
+                else
+                    safeNames.Add(audits[i].Name);
+            }
+
+            bool hasConflict = syncMods.Count > 0;
+            string nextSummary = string.Empty;
+            if (hasConflict)
+            {
+                if (syncMods.Count == 1)
+                {
+                    nextSummary = $"⚠ 检测到影响同步的子模组：{syncMods[0].Name}（{syncMods[0].Reason}）";
+                }
+                else if (syncMods.Count <= 3)
+                {
+                    var names = new List<string>(syncMods.Count);
+                    for (int i = 0; i < syncMods.Count; i++) names.Add(syncMods[i].Name);
+                    nextSummary = $"⚠ 检测到影响同步的子模组：{string.Join("、", names)}";
+                }
+                else
+                {
+                    nextSummary = $"⚠ 检测到影响同步的子模组：{syncMods[0].Name}、{syncMods[1].Name} 等 {syncMods.Count} 个";
+                }
+            }
+
+            string nextSafeSummary = string.Empty;
+            if (safeNames.Count > 0)
+            {
+                string safePreview = safeNames.Count <= 3
+                    ? string.Join("、", safeNames)
+                    : $"{safeNames[0]}、{safeNames[1]} 等 {safeNames.Count} 个";
+                nextSafeSummary = $"✓ 已自动放行客户端辅助模组：{safePreview}";
+            }
+
+            bool changed = HasLocalExternalModsConflict != hasConflict
+                || !string.Equals(LocalExternalModsSummary, nextSummary, StringComparison.Ordinal)
+                || !string.Equals(LocalClientSafeModsSummary, nextSafeSummary, StringComparison.Ordinal);
+            HasLocalExternalModsConflict = hasConflict;
+            LocalExternalModsSummary = nextSummary;
+            LocalClientSafeModsSummary = nextSafeSummary;
+
+            if (hasConflict && !_externalModsBannerLogged)
+            {
+                _externalModsBannerLogged = true;
+                var detailList = new List<string>(syncMods.Count);
+                for (int i = 0; i < syncMods.Count; i++)
+                    detailList.Add($"{syncMods[i].Name} [{syncMods[i].Reason}]");
+                ModLogger.Warn($"[CoopSessionManager] Blocking multiplayer ready/start due to sync-affecting sub-mods: {string.Join("; ", detailList)}");
+            }
+            else if (!hasConflict && _externalModsBannerLogged)
+            {
+                _externalModsBannerLogged = false;
+                ModLogger.Info("[CoopSessionManager] No sync-affecting ModLoader sub-mods active; multiplayer gate unlocked.");
+            }
+
+            if (changed && IsSessionActive && Transport != null)
+            {
+                if (Transport.IsHost)
+                {
+                    if (UnwrapTransport(Transport) is SteamP2PTransport steam)
+                        steam.RefreshLobbyVersionMetadata();
+                }
+                else if (hasConflict && LocalPeer != null && LocalPeer.IsReady)
+                {
+                    SetLocalReady(false);
+                }
+                LobbyStateChanged?.Invoke();
+            }
+        }
 
         public static PeerInfo LocalPeer
         {
@@ -1491,6 +1618,14 @@ namespace TABCoopMod.Sync
             if (!IsSessionActive || Transport.IsHost) return;
             byte localId = Transport.LocalPlayerId;
             if (localId == 0) return;
+
+            RefreshLocalExternalModsConflict();
+            if (ready && (HasVersionMismatch || HasLocalExternalModsConflict))
+            {
+                ModLogger.Warn("[CoopSessionManager] Refusing SetLocalReady(true) due to version/environment mismatch or active external sub-mods.");
+                LobbyStateChanged?.Invoke();
+                return;
+            }
 
             foreach (var p in _lobbyRoster)
             {
@@ -2179,14 +2314,16 @@ namespace TABCoopMod.Sync
 
             CommandInterceptor.LocalPlayerId = 1;
             CommandInterceptor.OnLocalCommandCaptured = OnLocalCommandCaptured;
+            RefreshLocalExternalModsConflict();
             string hostMode = lanPort > 0 ? "LanTcp" : (useLoopback ? "LocalLoopback" : "SteamP2P");
-            ModLogger.Info($"[CoopSessionManager] Started Host Session (Mode={hostMode}, seed={seed}).");
+            ModLogger.Info($"[CoopSessionManager] Started Host Session (Mode={hostMode}, seed={seed}, verTag={ModInfo.HandshakeVersionTag}).");
             LobbyStateChanged?.Invoke();
         }
 
         public static void JoinSession(bool useLoopback, string targetAddressOrSteamId, bool lanMode = false)
         {
             StopSession();
+            RefreshLocalExternalModsConflict();
             CurrentSessionSeed = SyncSeed;
             LockstepClock.EnableDeterministicSandbox(CurrentSessionSeed);
             LockstepClock.RequestPostLoadCalibration(CurrentSessionSeed, markLoading: false);
@@ -2234,6 +2371,8 @@ namespace TABCoopMod.Sync
             VersionMismatchSummary = string.Empty;
             _versionMismatchAlertedKeys.Clear();
             _pendingVersionMismatchAlert = null;
+            _externalModsBannerLogged = false;
+            RefreshLocalExternalModsConflict();
             SteamLobbyError = string.Empty;
             _pendingSteamLobbyErrorAlert = null;
             ShouldOpenLobbyOnMainMenu = false;
@@ -2752,20 +2891,36 @@ namespace TABCoopMod.Sync
             string peerLabel = string.IsNullOrEmpty(peerName)
                 ? (Transport != null && Transport.IsHost ? "客机" : "房主")
                 : peerName;
+            string localDisp = ModLoaderCompat.FormatVersionTagDisplay(localVer);
+            string remoteDisp = ModLoaderCompat.FormatVersionTagDisplay(remoteVer);
+            bool envOnly = ModLoaderCompat.IsEnvironmentOnlyMismatch(localVer, remoteVer);
+
             HasVersionMismatch = true;
-            VersionMismatchSummary = $"⚠ 版本不一致：本机 v{localVer} ≠ {peerLabel} (v{remoteVer})";
+            VersionMismatchSummary = envOnly
+                ? $"⚠ 运行环境不一致：本机 {localDisp} ≠ {peerLabel} {remoteDisp}"
+                : $"⚠ 版本不一致：本机 {localDisp} ≠ {peerLabel} {remoteDisp}";
+
+            if (Transport != null && !Transport.IsHost && LocalPeer != null && LocalPeer.IsReady)
+            {
+                SetLocalReady(false);
+            }
 
             string key = $"{peerLabel}|{localVer}|{remoteVer}";
             if (_versionMismatchAlertedKeys.Add(key))
             {
                 ModLogger.Warn($"[CoopSessionManager] {VersionMismatchSummary}");
-                _pendingVersionMismatchAlert =
-                    $"检测到联机 Mod 版本不一致！\n\n" +
-                    $"本机版本：v{localVer}\n" +
-                    $"对端 ({peerLabel}) 版本：v{remoteVer}\n\n" +
-                    $"版本不一致会导致市长候选不同、重开天数异常、物理/尸潮不同步等问题。\n" +
-                    $"请所有联机玩家安装完全相同的 TABCoopMod 版本后再开始游戏！";
-                GameBridge.ShowTopBanner($"Version Mismatch: v{localVer} != v{remoteVer}", Color.OrangeRed, 5000);
+                _pendingVersionMismatchAlert = envOnly
+                    ? $"检测到联机双方游戏运行环境不一致！\n\n" +
+                      $"本机环境：{localDisp}\n" +
+                      $"对端 ({peerLabel})：{remoteDisp}\n\n" +
+                      $"TABModLoader 修改了底层伤害结算、部队散开与电网传播逻辑，原版与 ModLoader 混连（或启用外部子模组）必定发生严重不同步。\n" +
+                      $"请双方统一使用「纯 Steam 原版」或「相同版本 ModLoader（且在【模组】界面禁用其他子Mod）」，重新建立房间后再开始游戏！"
+                    : $"检测到联机 Mod 版本或运行环境不一致！\n\n" +
+                      $"本机版本：{localDisp}\n" +
+                      $"对端 ({peerLabel})：{remoteDisp}\n\n" +
+                      $"版本或环境不一致会导致市长候选不同、伤害/寻路计算分叉与严重不同步。\n" +
+                      $"请所有联机玩家保持完全相同的 TABCoopMod 版本与运行环境（纯原版，或同版本 ModLoader 且无外部子Mod）后再开始游戏！";
+                GameBridge.ShowTopBanner($"环境/版本不一致: {localDisp} != {remoteDisp}", Color.OrangeRed, 5000);
             }
             LobbyStateChanged?.Invoke();
         }
@@ -3653,6 +3808,11 @@ namespace TABCoopMod.Sync
             SyncedZombieDormancy = !TestHarnessConfig.DisableZombieDormancy;
             SyncedBehaviourLod = !TestHarnessConfig.DisableBehaviourLod;
             SyncedPhys1Bypass = !TestHarnessConfig.DisablePhys1Bypass;
+            SyncedOptWaveMetering = TestHarnessConfig.OptWaveMetering;
+            SyncedOptRoamerStagger = TestHarnessConfig.OptRoamerStagger;
+            SyncedOptFarKinematic = TestHarnessConfig.OptFarKinematic;
+            SyncedWaveActiveCap = Math.Max(4000, Math.Min(100000, TestHarnessConfig.WaveActiveCap));
+            SyncedFarKinematicMinActive = Math.Max(0, Math.Min(100000, TestHarnessConfig.FarKinematicMinActive));
             SyncedPhysicsPosQuantScale = Math.Max(0, Math.Min(32768, TestHarnessConfig.PhysicsQuantScale));
             SyncedPhysicsVelQuantScale = Math.Max(0, Math.Min(32768, TestHarnessConfig.PhysicsVelQuantScale));
         }
@@ -3674,6 +3834,12 @@ namespace TABCoopMod.Sync
                 | (SyncedBehaviourLod ? SessionStartProtoFlag_BehaviourLod : 0)
                 | (SyncedPhys1Bypass ? SessionStartProtoFlag_Phys1Bypass : 0)
                 | (!ResumeCountdownEnabled ? SessionStartProtoFlag_DisableResumeCountdown : 0));
+            byte swarmOptFlags = (byte)(
+                (SyncedOptWaveMetering ? 1 : 0)
+                | (SyncedOptFarKinematic ? 2 : 0)
+                | (SyncedOptRoamerStagger ? 4 : 0));
+            ushort waveCapDiv10 = (ushort)Math.Max(400, Math.Min(65535, SyncedWaveActiveCap / 10));
+            ushort farKinMinDiv10 = (ushort)Math.Max(0, Math.Min(65535, SyncedFarKinematicMinActive / 10));
 
             if (onlyPeerId == 0)
             {
@@ -3686,6 +3852,9 @@ namespace TABCoopMod.Sync
                 _lastSentSessionStartPosQuant = (ushort)SyncedPhysicsPosQuantScale;
                 _lastSentSessionStartVelQuant = (ushort)SyncedPhysicsVelQuantScale;
                 _lastSentSessionStartPreset = BalancePreset;
+                _lastSentSessionStartSwarmOptFlags = swarmOptFlags;
+                _lastSentSessionStartWaveCapDiv10 = waveCapDiv10;
+                _lastSentSessionStartFarKinMinDiv10 = farKinMinDiv10;
                 Transport.Broadcast(SendChannel.ReliableCommand, PacketType.SessionStart, w =>
                 {
                     w.Write(startTick);
@@ -3696,6 +3865,9 @@ namespace TABCoopMod.Sync
                     w.Write((ushort)SyncedPhysicsPosQuantScale);
                     w.Write((ushort)SyncedPhysicsVelQuantScale);
                     w.Write((byte)BalancePreset);
+                    w.Write(swarmOptFlags);
+                    w.Write(waveCapDiv10);
+                    w.Write(farKinMinDiv10);
                 });
             }
             else
@@ -3710,6 +3882,9 @@ namespace TABCoopMod.Sync
                     w.Write(_lastSentSessionStartPosQuant);
                     w.Write(_lastSentSessionStartVelQuant);
                     w.Write((byte)_lastSentSessionStartPreset);
+                    w.Write(_lastSentSessionStartSwarmOptFlags);
+                    w.Write(_lastSentSessionStartWaveCapDiv10);
+                    w.Write(_lastSentSessionStartFarKinMinDiv10);
                 });
             }
         }
@@ -3761,10 +3936,21 @@ namespace TABCoopMod.Sync
             BroadcastSessionStartPacket(startPaused);
             int startTick = DXGame.Current?.IAIterationInt ?? 0;
             long idCounter = LockstepClock.CurrentSyncedEntityIdCounter;
-            ModLogger.InfoImmediate($"[CoopSessionManager] Host+Client barrier satisfied; entered synced level and sent SessionStart at tick={startTick}, seed={CurrentSessionSeed}, inputDelay={InputDelayTicks}, physQuant={SyncedPhysicsPosQuantScale}/{SyncedPhysicsVelQuantScale}, preset={BalancePreset}!");
+            ModLogger.InfoImmediate($"[CoopSessionManager] Host+Client barrier satisfied; entered synced level and sent SessionStart at tick={startTick}, seed={CurrentSessionSeed}, inputDelay={InputDelayTicks}, physQuant={SyncedPhysicsPosQuantScale}/{SyncedPhysicsVelQuantScale}, preset={BalancePreset}, swarmOpt=(M5A={SyncedOptWaveMetering}@{SyncedWaveActiveCap},M5B={SyncedOptRoamerStagger},M6={SyncedOptFarKinematic}>={SyncedFarKinematicMinActive})!");
         }
 
-        private static void ApplySessionStart(int startTick, int seed, long idCounter, byte hostDelay, byte protoFlags, ushort posQuant, ushort velQuant, CoopBalancePreset balancePreset = CoopBalancePreset.Balanced)
+        private static void ApplySessionStart(
+            int startTick,
+            int seed,
+            long idCounter,
+            byte hostDelay,
+            byte protoFlags,
+            ushort posQuant,
+            ushort velQuant,
+            CoopBalancePreset balancePreset = CoopBalancePreset.Balanced,
+            byte swarmOptFlags = 7,
+            ushort waveCapDiv10 = 2500,
+            ushort farKinMinDiv10 = 1000)
         {
             ResetSyncTrackingState();
             BalancePreset = balancePreset;
@@ -3773,6 +3959,11 @@ namespace TABCoopMod.Sync
             SyncedZombieDormancy = (protoFlags & SessionStartProtoFlag_ZombieDormancy) != 0;
             SyncedBehaviourLod = (protoFlags & SessionStartProtoFlag_BehaviourLod) != 0;
             SyncedPhys1Bypass = (protoFlags & SessionStartProtoFlag_Phys1Bypass) != 0;
+            SyncedOptWaveMetering = (swarmOptFlags & 1) != 0;
+            SyncedOptFarKinematic = (swarmOptFlags & 2) != 0;
+            SyncedOptRoamerStagger = (swarmOptFlags & 4) != 0;
+            SyncedWaveActiveCap = Math.Max(4000, Math.Min(100000, (int)waveCapDiv10 * 10));
+            SyncedFarKinematicMinActive = Math.Max(0, Math.Min(100000, (int)farKinMinDiv10 * 10));
             ApplySyncedResumeCountdownEnabled(
                 (protoFlags & SessionStartProtoFlag_DisableResumeCountdown) == 0,
                 showBanner: false,
@@ -3782,7 +3973,7 @@ namespace TABCoopMod.Sync
             bool startPaused = (protoFlags & SessionStartProtoFlag_StartPaused) != 0;
             InputDelayTicks = Math.Max(MinInputDelayTicks, Math.Min(MaxInputDelayTicks, (int)hostDelay));
             EnterSyncedLevel(startPaused);
-            ModLogger.InfoImmediate($"[CoopSessionManager] Received SessionStart from Host (tick={startTick}, localTick={DXGame.Current?.IAIterationInt ?? 0}, seed={seed}, idCounter={idCounter}, inputDelay={InputDelayTicks}, compact={_useCompactWireProtocol}, physQuant={SyncedPhysicsPosQuantScale}/{SyncedPhysicsVelQuantScale}, mode={EffectiveResyncMode}). Unpausing in lockstep!");
+            ModLogger.InfoImmediate($"[CoopSessionManager] Received SessionStart from Host (tick={startTick}, localTick={DXGame.Current?.IAIterationInt ?? 0}, seed={seed}, idCounter={idCounter}, inputDelay={InputDelayTicks}, compact={_useCompactWireProtocol}, physQuant={SyncedPhysicsPosQuantScale}/{SyncedPhysicsVelQuantScale}, swarmOpt=(M5A={SyncedOptWaveMetering}@{SyncedWaveActiveCap},M5B={SyncedOptRoamerStagger},M6={SyncedOptFarKinematic}>={SyncedFarKinematicMinActive}), mode={EffectiveResyncMode}). Unpausing in lockstep!");
         }
 
         private static void OnLocalCommandCaptured(NetCommand cmd)
@@ -4751,7 +4942,10 @@ namespace TABCoopMod.Sync
                     _deferredSessionStartProtoFlags,
                     _deferredSessionStartPosQuant,
                     _deferredSessionStartVelQuant,
-                    _deferredSessionStartBalancePreset);
+                    _deferredSessionStartBalancePreset,
+                    _deferredSessionStartSwarmOptFlags,
+                    _deferredSessionStartWaveCapDiv10,
+                    _deferredSessionStartFarKinMinDiv10);
             }
         }
 
@@ -6888,6 +7082,9 @@ namespace TABCoopMod.Sync
                 {
                     if (!Transport.IsHost) break;
                     bool ready = r.ReadBoolean();
+                    RefreshLocalExternalModsConflict();
+                    if (ready && (HasVersionMismatch || HasLocalExternalModsConflict))
+                        ready = false;
                     foreach (var p in _lobbyRoster)
                     {
                         if (p.PlayerId == senderId)
@@ -7143,6 +7340,9 @@ namespace TABCoopMod.Sync
                         if (rawPreset <= (byte)CoopBalancePreset.BalancedPlus)
                             syncedPreset = (CoopBalancePreset)rawPreset;
                     }
+                    byte swarmOptFlags = r.BaseStream.Position < r.BaseStream.Length ? r.ReadByte() : (byte)7;
+                    ushort waveCapDiv10 = r.BaseStream.Position + 2 <= r.BaseStream.Length ? r.ReadUInt16() : (ushort)2500;
+                    ushort farKinMinDiv10 = r.BaseStream.Position + 2 <= r.BaseStream.Length ? r.ReadUInt16() : (ushort)1000;
                     if (_awaitingSnapshotLoad || LockstepClock.LoadingLevel || !string.IsNullOrEmpty(_pendingClientSnapshotLoadPath))
                     {
                         _deferredSessionStartPending = true;
@@ -7154,10 +7354,13 @@ namespace TABCoopMod.Sync
                         _deferredSessionStartPosQuant = posQuant;
                         _deferredSessionStartVelQuant = velQuant;
                         _deferredSessionStartBalancePreset = syncedPreset;
+                        _deferredSessionStartSwarmOptFlags = swarmOptFlags;
+                        _deferredSessionStartWaveCapDiv10 = waveCapDiv10;
+                        _deferredSessionStartFarKinMinDiv10 = farKinMinDiv10;
                         ModLogger.InfoImmediate($"[CoopSessionManager] Deferred SessionStart from Host (tick={startTick}, localTick={DXGame.Current?.IAIterationInt ?? 0}) while local snapshot load completes.");
                         break;
                     }
-                    ApplySessionStart(startTick, seed, idCounter, hostDelay, protoFlags, posQuant, velQuant, syncedPreset);
+                    ApplySessionStart(startTick, seed, idCounter, hostDelay, protoFlags, posQuant, velQuant, syncedPreset, swarmOptFlags, waveCapDiv10, farKinMinDiv10);
                     break;
                 }
 
@@ -8248,11 +8451,26 @@ namespace TABCoopMod.Sync
                         WoodProdRes = le.WoodProdRes,
                         StoneProdRes = le.StoneProdRes,
                         IronProdRes = le.IronProdRes,
-                        OilProdRes = le.OilProdRes
+                        OilProdRes = le.OilProdRes,
+                        Techs = CaptureSortedTechEntries(ledger.OnlyOneExecutedCommands)
                     });
                 }
                 if (list.Count > 0)
                     snap.Factions = list.ToArray();
+            }
+            else
+            {
+                snap.Techs = CaptureSortedTechEntries(GameBridge.GetLevelOnlyOneCommandsDict());
+            }
+
+            if (CoopTechManager.IsFeatureEnabled)
+            {
+                snap.HasCoopTechState = true;
+                CoopTechManager.GetAuthorityState(
+                    out snap.CoopTechWonderFlags,
+                    out snap.CoopTechMask1,
+                    out snap.CoopTechMask2,
+                    out snap.CoopTechMask3);
             }
 
             _tickEconCache[tick] = snap;
@@ -8268,6 +8486,137 @@ namespace TABCoopMod.Sync
                 _tickPosCache.Remove(old);
                 _tickEconCache.Remove(old);
                 _tickProdCache.Remove(old);
+            }
+        }
+
+        private static TechEntry[] CaptureSortedTechEntries(Dictionary<int, int> dict)
+        {
+            if (dict == null || dict.Count == 0) return null;
+            List<TechEntry> list = null;
+            foreach (var kv in dict)
+            {
+                if (kv.Key == 0 || kv.Value <= 0) continue;
+                (list ?? (list = new List<TechEntry>(dict.Count))).Add(new TechEntry { CommandId = kv.Key, Count = kv.Value });
+            }
+            if (list == null || list.Count == 0) return null;
+            if (list.Count > 1)
+                list.Sort((a, b) => a.CommandId.CompareTo(b.CommandId));
+            return list.ToArray();
+        }
+
+        private static void WriteTechEntries(BinaryWriter bw, TechEntry[] techs, bool compact)
+        {
+            int count = techs != null ? techs.Length : 0;
+            if (compact)
+                NetCommand.WriteVarUInt32(bw, (uint)count);
+            else
+                bw.Write(count);
+            for (int i = 0; i < count; i++)
+            {
+                if (compact)
+                {
+                    NetCommand.WriteZigZagVarInt32(bw, techs[i].CommandId);
+                    NetCommand.WriteZigZagVarInt32(bw, techs[i].Count);
+                }
+                else
+                {
+                    bw.Write(techs[i].CommandId);
+                    bw.Write(techs[i].Count);
+                }
+            }
+        }
+
+        private static TechEntry[] ReadTechEntries(BinaryReader br, bool compact)
+        {
+            int count = compact ? (int)NetCommand.ReadVarUInt32(br) : br.ReadInt32();
+            if (count <= 0) return null;
+            if (count > 8192) throw new InvalidDataException($"Invalid PosDriftSync tech count={count}");
+            var arr = new TechEntry[count];
+            for (int i = 0; i < count; i++)
+            {
+                arr[i] = new TechEntry
+                {
+                    CommandId = compact ? NetCommand.ReadZigZagVarInt32(br) : br.ReadInt32(),
+                    Count = compact ? NetCommand.ReadZigZagVarInt32(br) : br.ReadInt32()
+                };
+            }
+            return arr;
+        }
+
+        private static void WriteCoopTechAsyncState(BinaryWriter bw, in EconSnapshot snap)
+        {
+            if (!snap.HasCoopTechState)
+            {
+                bw.Write((byte)0);
+                return;
+            }
+            bw.Write((byte)(1 | ((snap.CoopTechWonderFlags & 0x03) << 1)));
+            bw.Write(snap.CoopTechMask1);
+            bw.Write(snap.CoopTechMask2);
+            bw.Write(snap.CoopTechMask3);
+        }
+
+        private static void ReadCoopTechAsyncState(BinaryReader br, ref EconSnapshot snap)
+        {
+            byte flags = br.ReadByte();
+            if ((flags & 1) == 0)
+            {
+                snap.HasCoopTechState = false;
+                return;
+            }
+            snap.HasCoopTechState = true;
+            snap.CoopTechWonderFlags = (byte)((flags >> 1) & 0x03);
+            snap.CoopTechMask1 = br.ReadByte();
+            snap.CoopTechMask2 = br.ReadByte();
+            snap.CoopTechMask3 = br.ReadByte();
+        }
+
+        private static void AppendTechDiffs(byte pid, TechEntry[] hostTechs, TechEntry[] clientTechs, ref List<TechFixItem> fixes)
+        {
+            int hi = 0, ci = 0;
+            int hLen = hostTechs != null ? hostTechs.Length : 0;
+            int cLen = clientTechs != null ? clientTechs.Length : 0;
+            while (hi < hLen || ci < cLen)
+            {
+                int hId = hi < hLen ? hostTechs[hi].CommandId : int.MaxValue;
+                int cId = ci < cLen ? clientTechs[ci].CommandId : int.MaxValue;
+                if (hId == cId)
+                {
+                    if (hostTechs[hi].Count != clientTechs[ci].Count)
+                    {
+                        (fixes ?? (fixes = new List<TechFixItem>(4))).Add(new TechFixItem
+                        {
+                            PlayerId = pid,
+                            CommandId = hId,
+                            ExpectedClientCount = clientTechs[ci].Count,
+                            HostCount = hostTechs[hi].Count
+                        });
+                    }
+                    hi++;
+                    ci++;
+                }
+                else if (hId < cId)
+                {
+                    (fixes ?? (fixes = new List<TechFixItem>(4))).Add(new TechFixItem
+                    {
+                        PlayerId = pid,
+                        CommandId = hId,
+                        ExpectedClientCount = 0,
+                        HostCount = hostTechs[hi].Count
+                    });
+                    hi++;
+                }
+                else
+                {
+                    (fixes ?? (fixes = new List<TechFixItem>(4))).Add(new TechFixItem
+                    {
+                        PlayerId = pid,
+                        CommandId = cId,
+                        ExpectedClientCount = clientTechs[ci].Count,
+                        HostCount = 0
+                    });
+                    ci++;
+                }
             }
         }
 
@@ -9228,6 +9577,57 @@ namespace TABCoopMod.Sync
                             ModLogger.Info(
                                 $"[AsyncEconAlign] Tick={item.Tick} applied deltas{(pushedP1 ? " (P1)" : "")}: Gold={item.DeltaGold:+#;-#;0} Wood={item.DeltaWood:+#;-#;0} Stone={item.DeltaStone:+#;-#;0} Iron={item.DeltaIron:+#;-#;0} Oil={item.DeltaOil:+#;-#;0} Resv(F={item.DeltaFoodRes:+#;-#;0},W={item.DeltaWorkRes:+#;-#;0},E={item.DeltaEngRes:+#;-#;0})");
                         }
+                    }
+                }
+
+                // Phase 2A-Tech: Authoritative OnlyOneExecutedCommands + CoopTech parity alignment
+                int techFixed = 0;
+                bool coopTechApplied = false;
+                if (game != null && ((item.TechFixes != null && item.TechFixes.Count > 0) || item.ApplyCoopTechAlign))
+                {
+                    if (item.TechFixes != null)
+                    {
+                        for (int i = 0; i < item.TechFixes.Count; i++)
+                        {
+                            var tf = item.TechFixes[i];
+                            if (tf.PlayerId >= 1 && tf.PlayerId <= 3 && isMultiActive)
+                            {
+                                if (FactionContextManager.ApplyAsyncTechDeltaForPlayer(tf.PlayerId, tf.CommandId, tf.ExpectedClientCount, tf.HostCount))
+                                    techFixed++;
+                            }
+                            else if (tf.PlayerId == 0 && !isMultiActive)
+                            {
+                                var dict = GameBridge.GetLevelOnlyOneCommandsDict();
+                                if (dict == null) continue;
+                                int liveCount = dict.TryGetValue(tf.CommandId, out int c) ? c : 0;
+                                if (liveCount != tf.ExpectedClientCount || liveCount == tf.HostCount)
+                                    continue;
+                                if (tf.HostCount > 0)
+                                    dict[tf.CommandId] = tf.HostCount;
+                                else
+                                    dict.Remove(tf.CommandId);
+                                techFixed++;
+                            }
+                        }
+                    }
+
+                    if (item.ApplyCoopTechAlign)
+                    {
+                        coopTechApplied = CoopTechManager.ApplyAuthoritativeStateFromAsync(
+                            item.HostCoopTechWonderFlags,
+                            item.HostCoopTechMask1,
+                            item.HostCoopTechMask2,
+                            item.HostCoopTechMask3);
+                    }
+
+                    if (techFixed > 0 || coopTechApplied)
+                    {
+                        CoopTechManager.SyncUnlockedMasksFromAuthority();
+                        if (isMultiActive)
+                            FactionContextManager.RecalculateAllFactions();
+                        GameBridge.RefreshCommandPanel();
+                        CommandExecutor.RequestCommandPanelRefresh();
+                        ModLogger.Info($"[AsyncTechAlign] Tick={item.Tick} aligned {techFixed} tech entry/entries (coopTech={coopTechApplied}).");
                     }
                 }
 
@@ -10579,8 +10979,8 @@ namespace TABCoopMod.Sync
                         using (var rawMs = new MemoryStream(estCap))
                         using (var bw = new BinaryWriter(rawMs))
                         {
-                            bw.Write((ushort)0x0000); // v5 compact sentinel (sentMask is always non-zero)
-                            bw.Write((byte)5);
+                            bw.Write((ushort)0x0000); // v6 compact sentinel (sentMask is always non-zero)
+                            bw.Write((byte)6);
                             bw.Write(sentMask);
                             bw.Write(flags);
                             bw.Write(seq);
@@ -10677,6 +11077,7 @@ namespace TABCoopMod.Sync
                                 NetCommand.WriteZigZagVarInt32(bw, econSnap.StoneProdRes);
                                 NetCommand.WriteZigZagVarInt32(bw, econSnap.IronProdRes);
                                 NetCommand.WriteZigZagVarInt32(bw, econSnap.OilProdRes);
+                                WriteTechEntries(bw, econSnap.Techs, compact: true);
                                 byte fCount = econSnap.Factions != null ? (byte)econSnap.Factions.Length : (byte)0;
                                 bw.Write(fCount);
                                 for (int fi = 0; fi < fCount; fi++)
@@ -10695,7 +11096,9 @@ namespace TABCoopMod.Sync
                                     NetCommand.WriteZigZagVarInt32(bw, fe.StoneProdRes);
                                     NetCommand.WriteZigZagVarInt32(bw, fe.IronProdRes);
                                     NetCommand.WriteZigZagVarInt32(bw, fe.OilProdRes);
+                                    WriteTechEntries(bw, fe.Techs, compact: true);
                                 }
+                                WriteCoopTechAsyncState(bw, in econSnap);
                             }
                             if (hasProd)
                             {
@@ -10775,6 +11178,7 @@ namespace TABCoopMod.Sync
                                 bw.Write(econSnap.StoneProdRes);
                                 bw.Write(econSnap.IronProdRes);
                                 bw.Write(econSnap.OilProdRes);
+                                WriteTechEntries(bw, econSnap.Techs, compact: false);
                                 byte fCount = econSnap.Factions != null ? (byte)econSnap.Factions.Length : (byte)0;
                                 bw.Write(fCount);
                                 for (int fi = 0; fi < fCount; fi++)
@@ -10793,7 +11197,9 @@ namespace TABCoopMod.Sync
                                     bw.Write(fe.StoneProdRes);
                                     bw.Write(fe.IronProdRes);
                                     bw.Write(fe.OilProdRes);
+                                    WriteTechEntries(bw, fe.Techs, compact: false);
                                 }
+                                WriteCoopTechAsyncState(bw, in econSnap);
                             }
                             if (hasProd)
                             {
@@ -10967,6 +11373,7 @@ namespace TABCoopMod.Sync
                     bool flagHasSpawnMeta;
                     bool hasSampleKind = false;
                     bool hasInfectedSet = false;
+                    bool hasTechPayload = false;
                     bool flagIdCounterDrifted = false;
                     ulong hostGlobalMaxId = 0UL;
                     int decodedChunkSeq = 0;
@@ -10987,9 +11394,10 @@ namespace TABCoopMod.Sync
                         if (firstU16 == 0)
                         {
                             byte ver = br.ReadByte();
-                            if (ver < 2 || ver > 5) throw new InvalidDataException($"Unsupported PosDriftSync v{ver}");
+                            if (ver < 2 || ver > 6) throw new InvalidDataException($"Unsupported PosDriftSync v{ver}");
                             hasSampleKind = ver >= 3;
                             hasInfectedSet = ver >= 5;
+                            hasTechPayload = ver >= 6;
                             hostMask = br.ReadUInt16();
                             byte flags = br.ReadByte();
                             flagApplyLife = (flags & 1) != 0;
@@ -11161,7 +11569,8 @@ namespace TABCoopMod.Sync
                                     WoodProdRes = NetCommand.ReadZigZagVarInt32(br),
                                     StoneProdRes = NetCommand.ReadZigZagVarInt32(br),
                                     IronProdRes = NetCommand.ReadZigZagVarInt32(br),
-                                    OilProdRes = NetCommand.ReadZigZagVarInt32(br)
+                                    OilProdRes = NetCommand.ReadZigZagVarInt32(br),
+                                    Techs = hasTechPayload ? ReadTechEntries(br, compact: true) : null
                                 };
                                 byte fCount = br.ReadByte();
                                 if (fCount > 0)
@@ -11183,11 +11592,14 @@ namespace TABCoopMod.Sync
                                             WoodProdRes = NetCommand.ReadZigZagVarInt32(br),
                                             StoneProdRes = NetCommand.ReadZigZagVarInt32(br),
                                             IronProdRes = NetCommand.ReadZigZagVarInt32(br),
-                                            OilProdRes = NetCommand.ReadZigZagVarInt32(br)
+                                            OilProdRes = NetCommand.ReadZigZagVarInt32(br),
+                                            Techs = hasTechPayload ? ReadTechEntries(br, compact: true) : null
                                         };
                                     }
                                     hostEcon.Factions = fList;
                                 }
+                                if (hasTechPayload)
+                                    ReadCoopTechAsyncState(br, ref hostEcon);
                             }
                             if (flagHasProd)
                             {
@@ -11258,7 +11670,8 @@ namespace TABCoopMod.Sync
                                     WoodProdRes = br.ReadInt32(),
                                     StoneProdRes = br.ReadInt32(),
                                     IronProdRes = br.ReadInt32(),
-                                    OilProdRes = br.ReadInt32()
+                                    OilProdRes = br.ReadInt32(),
+                                    Techs = ReadTechEntries(br, compact: false)
                                 };
                                 byte fCount = br.ReadByte();
                                 if (fCount > 0)
@@ -11280,11 +11693,13 @@ namespace TABCoopMod.Sync
                                             WoodProdRes = br.ReadInt32(),
                                             StoneProdRes = br.ReadInt32(),
                                             IronProdRes = br.ReadInt32(),
-                                            OilProdRes = br.ReadInt32()
+                                            OilProdRes = br.ReadInt32(),
+                                            Techs = ReadTechEntries(br, compact: false)
                                         };
                                     }
                                     hostEcon.Factions = fList;
                                 }
+                                ReadCoopTechAsyncState(br, ref hostEcon);
                             }
                             if (flagHasProd)
                             {
@@ -11702,6 +12117,8 @@ namespace TABCoopMod.Sync
                     int deltaFoodRes = 0, deltaWorkRes = 0, deltaEngRes = 0;
                     int deltaWoodProdRes = 0, deltaStoneProdRes = 0, deltaIronProdRes = 0, deltaOilProdRes = 0;
                     FactionEconEntry[] mfDeltas = null;
+                    List<TechFixItem> techFixes = null;
+                    bool applyCoopTechAlign = false;
                     if (apply && flagHasEcon && hasClientEcon)
                     {
                         deltaGold = hostEcon.Gold - clientEcon.Gold;
@@ -11738,6 +12155,7 @@ namespace TABCoopMod.Sync
                                     }
                                 }
                                 if (!matched) continue;
+                                AppendTechDiffs(hf.PlayerId, hf.Techs, cf.Techs, ref techFixes);
                                 var d = new FactionEconEntry
                                 {
                                     PlayerId = hf.PlayerId,
@@ -11767,6 +12185,20 @@ namespace TABCoopMod.Sync
                             }
                             if (fdList.Count > 0)
                                 mfDeltas = fdList.ToArray();
+                        }
+                        else if (hostEcon.Factions == null && clientEcon.Factions == null)
+                        {
+                            AppendTechDiffs(0, hostEcon.Techs, clientEcon.Techs, ref techFixes);
+                        }
+
+                        if (hostEcon.HasCoopTechState
+                            && (!clientEcon.HasCoopTechState
+                                || hostEcon.CoopTechWonderFlags != clientEcon.CoopTechWonderFlags
+                                || hostEcon.CoopTechMask1 != clientEcon.CoopTechMask1
+                                || hostEcon.CoopTechMask2 != clientEcon.CoopTechMask2
+                                || hostEcon.CoopTechMask3 != clientEcon.CoopTechMask3))
+                        {
+                            applyCoopTechAlign = true;
                         }
                     }
 
@@ -12012,6 +12444,12 @@ namespace TABCoopMod.Sync
                         DeltaIronProdRes = deltaIronProdRes,
                         DeltaOilProdRes = deltaOilProdRes,
                         MultiFactionEconDeltas = mfDeltas,
+                        TechFixes = techFixes,
+                        ApplyCoopTechAlign = applyCoopTechAlign,
+                        HostCoopTechWonderFlags = hostEcon.CoopTechWonderFlags,
+                        HostCoopTechMask1 = hostEcon.CoopTechMask1,
+                        HostCoopTechMask2 = hostEcon.CoopTechMask2,
+                        HostCoopTechMask3 = hostEcon.CoopTechMask3,
                         ProdQueueFixes = prodQueueFixes,
                         StructBuilds = structBuilds,
                         StructDestroys = structDestroys,

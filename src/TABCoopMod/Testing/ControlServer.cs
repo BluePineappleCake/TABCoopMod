@@ -270,6 +270,25 @@ namespace TABCoopMod.Testing
                     return RingBenchTool(args);
                 case "test_vlan_multipath":
                     return TestVlanMultipathTool();
+                case "swarm_opt_config":
+                    return SwarmOptConfigTool(args);
+                case "set_show_all_meters":
+                    return new Dictionary<string, object>
+                    {
+                        ["ok"] = GameBridge.TrySetShowAllHealthBarsForTest(GetBool(args, "show", false))
+                    };
+                case "meter_diag":
+                {
+                    ulong eid = GetULong(args, "entityId", 0);
+                    var ent = eid != 0UL ? DXGame.Current?.GetEntityByID(eid) : null;
+                    return GameBridge.InspectEntityMeterDiagnostic(ent);
+                }
+                case "tower_garrison":
+                    return ExecuteTowerGarrisonTool(args);
+                case "tower_ungarrison":
+                    return ExecuteTowerUngarrisonTool(args);
+                case "get_tower_slots":
+                    return GetTowerSlotsTool(args);
                 default: throw new InvalidOperationException($"unknown tool '{tool}'");
             }
         }
@@ -2192,7 +2211,7 @@ namespace TABCoopMod.Testing
                 {
                     object lifeComp = GameBridge.TypeCLife != null ? GameBridge.FindComponent(target, GameBridge.TypeCLife) : null;
                     var fPendingDelta = lifeComp != null
-                        ? GameBridge.TypeCLife.GetField("#=zVVJ6r$Bt0NyK", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                        ? GameBridge.TypeCLife.GetField(ObfuscatedSymbols.Field_CLife_PendingDelta, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
                         : null;
                     int pendingBefore = fPendingDelta != null ? (int)fPendingDelta.GetValue(lifeComp) : 0;
                     int before = GameBridge.GetLifeValue(target) + pendingBefore;
@@ -2309,6 +2328,44 @@ namespace TABCoopMod.Testing
                 default:
                     throw new ArgumentException($"Unknown ring_bench action '{action}'");
             }
+        }
+
+        private static object SwarmOptConfigTool(Dictionary<string, object> args)
+        {
+            string preset = GetStr(args, "preset");
+            if (!string.IsNullOrWhiteSpace(preset))
+            {
+                TestHarnessConfig.ApplyRuntimeSwarmOptPreset(preset);
+            }
+
+            bool? m1 = args != null && args.ContainsKey("m1") ? (bool?)GetBool(args, "m1", TestHarnessConfig.OptPhys1uReject) : null;
+            bool? m2 = args != null && args.ContainsKey("m2") ? (bool?)GetBool(args, "m2", TestHarnessConfig.OptPhysBridgePar) : null;
+            bool? m3 = args != null && args.ContainsKey("m3") ? (bool?)GetBool(args, "m3", TestHarnessConfig.OptFlatMarch) : null;
+            bool? m4 = args != null && args.ContainsKey("m4") ? (bool?)GetBool(args, "m4", TestHarnessConfig.OptHumanWatchPar) : null;
+            bool? m4Pre = args != null && args.ContainsKey("m4Precomp") ? (bool?)GetBool(args, "m4Precomp", TestHarnessConfig.OptHumanWatchPrecomp) : null;
+            bool? m5 = args != null && args.ContainsKey("m5") ? (bool?)GetBool(args, "m5", TestHarnessConfig.OptWaveMetering) : null;
+            bool? m5Stag = args != null && args.ContainsKey("m5RoamerStagger") ? (bool?)GetBool(args, "m5RoamerStagger", TestHarnessConfig.OptRoamerStagger) : null;
+            bool? m6 = args != null && args.ContainsKey("m6") ? (bool?)GetBool(args, "m6", TestHarnessConfig.OptFarKinematic) : null;
+            int? cap = args != null && args.ContainsKey("waveActiveCap") ? (int?)GetInt(args, "waveActiveCap", TestHarnessConfig.WaveActiveCap) : null;
+            int? farKinMin = args != null && args.ContainsKey("farKinematicMinActive") ? (int?)GetInt(args, "farKinematicMinActive", TestHarnessConfig.FarKinematicMinActive) : null;
+
+            if (m1.HasValue || m2.HasValue || m3.HasValue || m4.HasValue || m4Pre.HasValue || m5.HasValue || m5Stag.HasValue || m6.HasValue || cap.HasValue || farKinMin.HasValue)
+            {
+                TestHarnessConfig.ApplyRuntimeSwarmOptOverrides(m1, m2, m3, m4, m5, m6, cap, m4Pre, m5Stag, farKinMin);
+            }
+
+            if ((GetBool(args, "flushKinematic", false) || !Determinism.SwarmAlgorithmicOptManager.OptFarKinematicActive)
+                && !Determinism.LockstepClock.InPhysicsStep)
+            {
+                Determinism.SwarmAlgorithmicOptManager.FlushAllKinematicBodiesToPhysics();
+            }
+
+            if (GetBool(args, "resetCounters", false))
+            {
+                Determinism.SwarmAlgorithmicOptManager.ResetPerfCounters();
+            }
+
+            return Determinism.SwarmAlgorithmicOptManager.CollectDiagnostics();
         }
 
         private static string GetStr(Dictionary<string, object> d, string key)
@@ -2581,6 +2638,87 @@ namespace TABCoopMod.Testing
                 r += n;
             }
             return commitAck[4] == 1;
+        }
+
+        private static object ExecuteTowerGarrisonTool(Dictionary<string, object> args)
+        {
+            bool onePerEmpty = GetBool(args, "onePerEmpty", false);
+            bool shift = GetBool(args, "shift", false);
+            float? radius = args != null && args.ContainsKey("radius") ? (float?)GetFloat(args, "radius") : null;
+            ulong[] unitIds = args != null && args.ContainsKey("unitIds") ? GetULongArray(args, "unitIds") : null;
+            ulong[] towerIds = args != null && args.ContainsKey("towerIds") ? GetULongArray(args, "towerIds") : null;
+
+            var res = TowerGarrisonManager.ExecuteAutoGarrison(onePerEmpty, shift, radius, unitIds, towerIds);
+            return new Dictionary<string, object>
+            {
+                ["handled"] = res.Handled,
+                ["mode"] = res.Mode ?? "none",
+                ["assignedOwnTowers"] = res.AssignedOwnTowers,
+                ["assignedAllyTowers"] = res.AssignedAllyTowers,
+                ["totalAssigned"] = res.TotalAssigned,
+                ["commandsDispatched"] = res.CommandsDispatched
+            };
+        }
+
+        private static object ExecuteTowerUngarrisonTool(Dictionary<string, object> args)
+        {
+            float? radius = args != null && args.ContainsKey("radius") ? (float?)GetFloat(args, "radius") : null;
+            ulong[] towerIds = args != null && args.ContainsKey("towerIds") ? GetULongArray(args, "towerIds") : null;
+            PointF? center = (args != null && args.ContainsKey("x") && args.ContainsKey("y"))
+                ? (PointF?)new PointF(GetFloat(args, "x"), GetFloat(args, "y"))
+                : null;
+
+            var res = TowerGarrisonManager.ExecuteAutoUngarrison(radius, towerIds, center);
+            return new Dictionary<string, object>
+            {
+                ["handled"] = res.Handled,
+                ["scope"] = res.Scope ?? "none",
+                ["extractedFromOwnTowers"] = res.ExtractedFromOwnTowers,
+                ["extractedFromAllyTowers"] = res.ExtractedFromAllyTowers,
+                ["totalExtracted"] = res.TotalExtracted,
+                ["commandsDispatched"] = res.CommandsDispatched
+            };
+        }
+
+        private static object GetTowerSlotsTool(Dictionary<string, object> args)
+        {
+            ulong towerId = GetULong(args, "towerId", 0);
+            if (towerId == 0UL) throw new ArgumentException("towerId is required");
+
+            var tower = DXGame.Current?.GetEntityByID(towerId);
+            if (tower == null || tower.Disposed)
+                return new Dictionary<string, object> { ["found"] = false, ["towerId"] = towerId };
+
+            if (!GameBridge.TryGetUnitsHolderInfo(tower, out _, out int totalSlots, out int usedSlots))
+                return new Dictionary<string, object> { ["found"] = true, ["isUnitsHolder"] = false, ["towerId"] = towerId };
+
+            var slots = new List<Dictionary<string, object>>(totalSlots);
+            for (int i = 0; i < totalSlots; i++)
+            {
+                DXEntity u = GameBridge.GetUnitsHolderSlotEntity(tower, i);
+                slots.Add(new Dictionary<string, object>
+                {
+                    ["slot"] = i,
+                    ["occupied"] = u != null && !u.Disposed,
+                    ["unitId"] = (u != null && !u.Disposed) ? u.ID : 0UL,
+                    ["unitType"] = (u != null && !u.Disposed) ? u.GetType().Name : string.Empty,
+                    ["unitOwner"] = (u != null && !u.Disposed && CoopSessionManager.IsMultiFactionActive)
+                        ? (int)FactionOwnershipTracker.PeekOwnerReadOnly(u)
+                        : 0
+                });
+            }
+
+            return new Dictionary<string, object>
+            {
+                ["found"] = true,
+                ["isUnitsHolder"] = true,
+                ["towerId"] = towerId,
+                ["towerType"] = tower.GetType().Name,
+                ["towerOwner"] = CoopSessionManager.IsMultiFactionActive ? (int)FactionOwnershipTracker.PeekOwnerReadOnly(tower) : 0,
+                ["totalSlots"] = totalSlots,
+                ["usedSlots"] = usedSlots,
+                ["slots"] = slots
+            };
         }
     }
 }

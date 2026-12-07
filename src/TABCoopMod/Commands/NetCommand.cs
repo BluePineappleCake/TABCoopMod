@@ -723,8 +723,18 @@ namespace TABCoopMod.Commands
             foreach (ulong entityId in netCmd.ExecutorEntityIds)
             {
                 object executor = DXGame.Current?.GetEntityByID(entityId);
-                if (!IsLiveExecutableEntityForPlayer(executor, netCmd.PlayerId))
+                bool isSlotExtract = slotSensitive
+                    && (string.Equals(netCmd.BuildingTypeName, "ZX.Commands.ExtractFromUnitHolderSlot", StringComparison.Ordinal)
+                        || netCmd.BuildingTypeName.StartsWith("ZX.Commands.ExtractFromUnitHolderSlot|", StringComparison.Ordinal));
+                if (isSlotExtract)
+                {
+                    if (!CanPlayerExecuteSlotExtraction(executor, netCmd.PlayerId, netCmd.BuildingTypeName, netCmd.QueueSlotIndex))
+                        continue;
+                }
+                else if (!IsLiveExecutableEntityForPlayer(executor, netCmd.PlayerId))
+                {
                     continue;
+                }
 
                 object cmd = slotSensitive
                     ? GameBridge.ResolveReplayCommand(netCmd.CommandId, netCmd.BuildingTypeName, netCmd.QueueSlotIndex, executor, out _)
@@ -916,7 +926,7 @@ namespace TABCoopMod.Commands
                     string errReason = null;
                     try
                     {
-                        var errField = GameBridge.TypeZXCommand?.GetField("#=z4gwFgFCco_Z9",
+                        var errField = GameBridge.TypeZXCommand?.GetField(ObfuscatedSymbols.Field_ZXCommand_ErrorMsg,
                             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
                         errReason = errField?.GetValue(buildCmd) as string;
                         if (string.IsNullOrEmpty(errReason))
@@ -1073,6 +1083,36 @@ namespace TABCoopMod.Commands
             if (!IsLiveExecutableEntity(entity)) return false;
             if (!TABCoopMod.Sync.CoopSessionManager.IsMultiFactionActive) return true;
             return TABCoopMod.Sync.FactionOwnershipTracker.CanPlayerControl(playerId, entity as DXEntity);
+        }
+
+        private static bool CanPlayerExecuteSlotExtraction(object executor, byte playerId, string tag, byte slotIndex)
+        {
+            if (!IsLiveExecutableEntity(executor)) return false;
+            if (!TABCoopMod.Sync.CoopSessionManager.IsMultiFactionActive) return true;
+
+            var towerEnt = executor as DXEntity;
+            if (towerEnt == null) return false;
+
+            int sep = tag != null ? tag.IndexOf('|') : -1;
+            if (sep >= 0 && sep + 1 < tag.Length
+                && ulong.TryParse(tag.Substring(sep + 1), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out ulong expectedUnitId)
+                && expectedUnitId != 0UL)
+            {
+                if (!GameBridge.TryFindUnitSlotInHolder(towerEnt, expectedUnitId, out _, out DXEntity targetUnit)
+                    || targetUnit == null || targetUnit.Disposed)
+                {
+                    return false;
+                }
+                return TABCoopMod.Sync.FactionOwnershipTracker.CanPlayerControl(playerId, towerEnt)
+                    || TABCoopMod.Sync.FactionOwnershipTracker.CanPlayerControl(playerId, targetUnit);
+            }
+
+            if (TABCoopMod.Sync.FactionOwnershipTracker.CanPlayerControl(playerId, towerEnt))
+                return true;
+
+            DXEntity slotUnit = GameBridge.GetUnitsHolderSlotEntity(towerEnt, slotIndex);
+            return slotUnit != null && !slotUnit.Disposed
+                && TABCoopMod.Sync.FactionOwnershipTracker.CanPlayerControl(playerId, slotUnit);
         }
 
         public static object BuildCommandTarget(NetCommand netCmd)
