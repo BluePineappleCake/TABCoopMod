@@ -167,6 +167,7 @@ namespace TABCoopMod.Core
         private static PropertyInfo _propCBuildableFactor;
         private static PropertyInfo _propCBuildableMode;
         private static PropertyInfo _propStructureIsBeingBuilt;
+        private static PropertyInfo _propStructureIsBeingRepaired;
         private static MethodInfo _methodBuildingRecalcResources;
         private static MethodInfo _methodStructureUpdateEnabled;
         private static MethodInfo _methodLevelStateRecordEntityCreated;
@@ -174,8 +175,14 @@ namespace TABCoopMod.Core
         private static MethodInfo _methodLevelSysMarkSelectionChanged;
         private static PropertyInfo _propEntityTeam;
         private static PropertyInfo _propEntityRelation;
+        private static PropertyInfo _propZxEntityBodyCollisionMask;
+        private static PropertyInfo _propZxEntityLastTimeAttacked;
+        private static PropertyInfo _propCLifeHasFullLife;
         private static PropertyInfo _propMovableTargetPosProp;
         private static PropertyInfo _propMovablePath;
+        private static PropertyInfo _propMovableIsJumping;
+        private static PropertyInfo _propMovableJumpDestiny;
+        private static FieldInfo _fieldMovableMovementMode;
         private static FieldInfo _fieldMovablePendingPath;
         private static FieldInfo _fieldMovablePendingPathResult;
         private static FieldInfo _fieldMovableLastEvaluatedTarget;
@@ -224,6 +231,7 @@ namespace TABCoopMod.Core
         private static MethodInfo _mCurCmd;
         private static MethodInfo _mCancelCur;
         private static MethodInfo _mCancelSlot;
+        private static MethodInfo _mAdvanceCmdQueue;
 
         private static FieldInfo _fieldSelectedList;
         private static MethodInfo _mPrimarySel;
@@ -652,10 +660,14 @@ namespace TABCoopMod.Core
                 _mCurCmd = AccessTools.Method(typeof(CCommandable), ObfuscatedSymbols.Method_CCommandable_GetCurrentCmd, Type.EmptyTypes);
                 _mCancelCur = AccessTools.Method(typeof(CCommandable), ObfuscatedSymbols.Method_CCommandable_CancelCurrent, Type.EmptyTypes);
                 _mCancelSlot = AccessTools.Method(typeof(CCommandable), ObfuscatedSymbols.Method_CCommandable_CancelQueueAt, new[] { typeof(int) });
+                _mAdvanceCmdQueue = TypeCCommandable != null
+                    ? AccessTools.Method(TypeCCommandable, ObfuscatedSymbols.Method_CCommandable_AdvanceQueue, Type.EmptyTypes)
+                    : null;
 
                 Check(_mCurCmd, "CCommandable.GetCurrentCommand");
                 Check(_mCancelCur, "CCommandable.CancelCurrentCommand");
                 Check(_mCancelSlot, "CCommandable.CancelQueueSlot");
+                Check(_mAdvanceCmdQueue, "CCommandable.AdvanceQueue");
 
                 // 7. Selection Helpers
                 _fieldSelectedList = AccessTools.Field(typeof(CSelectable), ObfuscatedSymbols.Field_CSelectable_SelectedList);
@@ -826,6 +838,7 @@ namespace TABCoopMod.Core
                     _propCBuildableMode = _typeCBuildable.GetProperty("BuildMode", BindingFlags.Public | BindingFlags.Instance);
                 }
                 _propStructureIsBeingBuilt = TypeStructure?.GetProperty("IsBeingBuilt", BindingFlags.Public | BindingFlags.Instance);
+                _propStructureIsBeingRepaired = TypeStructure?.GetProperty("IsBeingRepaired", BindingFlags.Public | BindingFlags.Instance);
                 _methodBuildingRecalcResources = TypeBuilding != null
                     ? AccessTools.Method(TypeBuilding, ObfuscatedSymbols.Method_Building_RecalcResources, Type.EmptyTypes)
                     : null;
@@ -841,10 +854,15 @@ namespace TABCoopMod.Core
                     : null;
                 _propEntityTeam = TypeZXEntity?.GetProperty("Team", BindingFlags.Public | BindingFlags.Instance);
                 _propEntityRelation = TypeZXEntity?.GetProperty("Relation", BindingFlags.Public | BindingFlags.Instance);
+                _propZxEntityBodyCollisionMask = TypeZXEntity?.GetProperty("BodyCollisionMask", BindingFlags.Public | BindingFlags.Instance);
+                _propZxEntityLastTimeAttacked = TypeZXEntity?.GetProperty("LastTimeAttacked", BindingFlags.Public | BindingFlags.Instance);
                 if (TypeCMovable != null)
                 {
                     _propMovableTargetPosProp = TypeCMovable.GetProperty("TargetPosition", BindingFlags.Public | BindingFlags.Instance);
                     _propMovablePath = TypeCMovable.GetProperty("Path", BindingFlags.Public | BindingFlags.Instance);
+                    _propMovableIsJumping = TypeCMovable.GetProperty("IsJumping", BindingFlags.Public | BindingFlags.Instance);
+                    _propMovableJumpDestiny = TypeCMovable.GetProperty("JumpDestiny", BindingFlags.Public | BindingFlags.Instance);
+                    _fieldMovableMovementMode = TypeCMovable.GetField(ObfuscatedSymbols.Field_CMovable_MovementMode, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
                     _fieldMovablePendingPath = TypeCMovable.GetField(ObfuscatedSymbols.Field_CMovable_PendingPathRequest, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
                     _fieldMovablePendingPathResult = TypeCMovable.GetField(ObfuscatedSymbols.Field_CMovable_PendingPathResult, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
                     _fieldMovableLastEvaluatedTarget = TypeCMovable.GetField(ObfuscatedSymbols.Field_CMovable_LastEvaluatedTarget, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
@@ -1017,6 +1035,7 @@ namespace TABCoopMod.Core
                     : null;
                 TypeCNeutralJoinable = GameAssembly.GetType(ObfuscatedSymbols.Type_CNeutralJoinable);
                 TypeCLife = GameAssembly.GetType(ObfuscatedSymbols.Type_CLife);
+                _propCLifeHasFullLife = TypeCLife?.GetProperty("HasFullLife", BindingFlags.Public | BindingFlags.Instance);
                 TypeOEntityMeter = GameAssembly.GetType(ObfuscatedSymbols.Type_OEntityMeter);
                 MethodCLifeUpdateSceneObjParallel = TypeCLife != null
                     ? AccessTools.Method(TypeCLife, ObfuscatedSymbols.Method_CLife_UpdateSceneObjectParallel, Type.EmptyTypes)
@@ -1420,6 +1439,7 @@ namespace TABCoopMod.Core
                 Check(_propCBuildableFactor, "CBuildable.BuildingFactor");
                 Check(_propCBuildableMode, "CBuildable.BuildMode");
                 Check(_propStructureIsBeingBuilt, "Structure.IsBeingBuilt");
+                Check(_propStructureIsBeingRepaired, "Structure.IsBeingRepaired");
                 Check(_methodBuildingRecalcResources, "Building.RecalcResources");
                 Check(_methodStructureUpdateEnabled, "Structure.UpdateEnabled");
                 Check(_methodLevelStateRecordEntityCreated, "ZXLevelState.RecordEntityCreated");
@@ -1427,7 +1447,13 @@ namespace TABCoopMod.Core
                 Check(_methodLevelSysMarkSelectionChanged, "ZXSystemGameLevel.MarkSelectionChanged");
                 Check(_propEntityTeam, "ZXEntity.Team");
                 Check(_propEntityRelation, "ZXEntity.Relation");
+                Check(_propZxEntityBodyCollisionMask, "ZXEntity.BodyCollisionMask");
+                Check(_propZxEntityLastTimeAttacked, "ZXEntity.LastTimeAttacked");
+                Check(_propCLifeHasFullLife, "CLife.HasFullLife");
                 Check(_propMovableTargetPosProp, "CMovable.TargetPosition");
+                Check(_propMovableIsJumping, "CMovable.IsJumping");
+                Check(_propMovableJumpDestiny, "CMovable.JumpDestiny");
+                Check(_fieldMovableMovementMode, "CMovable.MovementMode");
                 Check(_propMovablePath, "CMovable.Path");
                 Check(_fieldMovablePendingPath, "CMovable.PendingPathRequest");
                 Check(_fieldMovablePendingPathResult, "CMovable.PendingPathResult");
@@ -5152,6 +5178,7 @@ namespace TABCoopMod.Core
                     return false;
 
                 ent.ID = hostEntityId;
+                Determinism.LockstepClock.AdvanceCausalBucketWatermark(hostEntityId);
                 if (Sync.CoopSessionManager.IsMultiFactionActive && ownerPlayerId != 0)
                     Sync.FactionOwnershipTracker.SetOwner(hostEntityId, ownerPlayerId);
                 if (_propEntityRelation != null)
@@ -5418,6 +5445,8 @@ namespace TABCoopMod.Core
                         _propMovableTargetPosProp.SetValue(movable, nextTarget);
                         (_propMovablePath?.GetValue(movable) as IList)?.Clear();
                         _fieldMovablePendingPath?.SetValue(movable, null);
+                        if (!hostHasMove && IsZombieMidJump(entity))
+                            ResetZombieJumpAndVelocityAfterTeleport(entity);
                         changed = true;
                     }
                 }
@@ -5590,6 +5619,101 @@ namespace TABCoopMod.Core
             catch { }
         }
 
+        public static bool IsZombieMidJump(DXEntity entity)
+        {
+            if (entity == null || entity.Disposed || _mGetEntityMovable == null || !_mGetEntityMovable.DeclaringType.IsInstanceOfType(entity))
+                return false;
+            try
+            {
+                object movable = _mGetEntityMovable.Invoke(entity, null);
+                if (movable == null) return false;
+                if (_propMovableIsJumping != null && (bool)_propMovableIsJumping.GetValue(movable))
+                    return true;
+                if (_propMovableJumpDestiny != null && _propMovableJumpDestiny.GetValue(movable) != null)
+                    return true;
+                if (_fieldMovableMovementMode != null && Convert.ToInt32(_fieldMovableMovementMode.GetValue(movable)) == 3)
+                    return true;
+            }
+            catch { }
+            return false;
+        }
+
+        public static bool IsZombieEngagedOrDamaged(DXEntity entity, int curGameTimeMs)
+        {
+            if (entity == null || entity.Disposed)
+                return false;
+            try
+            {
+                object lifeObj = GetLifeObject(entity);
+                if (lifeObj != null && _propCLifeHasFullLife != null && !(bool)_propCLifeHasFullLife.GetValue(lifeObj))
+                    return true;
+                if (_propZxEntityLastTimeAttacked != null && TypeZXEntity != null && TypeZXEntity.IsInstanceOfType(entity))
+                {
+                    int lastAtk = Convert.ToInt32(_propZxEntityLastTimeAttacked.GetValue(entity));
+                    if (lastAtk > 0 && curGameTimeMs >= lastAtk && (curGameTimeMs - lastAtk) <= 2500)
+                        return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        /// <summary>
+        /// Safely resets physics velocity/force, pathing scratch state, and any interrupted Harpy jump
+        /// state (JumpDestiny, TMovementMode.Jump, H, Z_Offset, and Body.CollisionMask == 0u) when a
+        /// zombie is teleported by async position alignment or player-favorable outward snap.
+        /// </summary>
+        public static void ResetZombieJumpAndVelocityAfterTeleport(DXEntity entity)
+        {
+            if (entity == null || entity.Disposed)
+                return;
+            try
+            {
+                if (_mGetEntityMovable != null && _mGetEntityMovable.DeclaringType.IsInstanceOfType(entity))
+                {
+                    object movable = _mGetEntityMovable.Invoke(entity, null);
+                    if (movable != null)
+                    {
+                        (_propMovablePath?.GetValue(movable) as IList)?.Clear();
+                        _fieldMovablePendingPathResult?.SetValue(movable, null);
+                        _fieldMovablePendingPath?.SetValue(movable, null);
+                        _fieldMovableDirectPathFlag?.SetValue(movable, false);
+                        _fieldMovableLastEvaluatedTarget?.SetValue(movable, new PointF(float.NaN, float.NaN));
+
+                        bool wasJumping = (_propMovableIsJumping != null && (bool)_propMovableIsJumping.GetValue(movable))
+                            || (_propMovableJumpDestiny != null && _propMovableJumpDestiny.GetValue(movable) != null)
+                            || (_fieldMovableMovementMode != null && Convert.ToInt32(_fieldMovableMovementMode.GetValue(movable)) == 3);
+                        if (wasJumping)
+                        {
+                            _propMovableJumpDestiny?.SetValue(movable, null);
+                            if (_fieldMovableMovementMode != null)
+                                _fieldMovableMovementMode.SetValue(movable, Enum.ToObject(_fieldMovableMovementMode.FieldType, 2)); // Run = 2
+                            entity.H = 0f;
+                            entity.Z_Offset = 0;
+                            var b = entity.Body;
+                            if (b != null && b.Handle != IntPtr.Zero && _propZxEntityBodyCollisionMask != null
+                                && TypeZXEntity != null && TypeZXEntity.IsInstanceOfType(entity))
+                            {
+                                uint restoreMask = Convert.ToUInt32(_propZxEntityBodyCollisionMask.GetValue(entity));
+                                if (restoreMask != 0u)
+                                    b.CollisionMask = restoreMask;
+                            }
+                        }
+                    }
+                }
+
+                var body = entity.Body;
+                if (body != null && body.Handle != IntPtr.Zero)
+                {
+                    var zero = new PointF(0f, 0f);
+                    body.PhysicVelocity = zero;
+                    body.Velocity = zero;
+                    body.PhysicForce = zero;
+                }
+            }
+            catch { }
+        }
+
         public static bool TryCaptureDynamicSpawnMeta(DXEntity entity, out ulong templateId, out byte teamRaw, out ulong targetId)
         {
             templateId = 0UL;
@@ -5634,6 +5758,7 @@ namespace TABCoopMod.Core
                 if (ent == null) return false;
 
                 ent.ID = hostEntityId;
+                Determinism.LockstepClock.AdvanceCausalBucketWatermark(hostEntityId);
                 if (Sync.CoopSessionManager.IsMultiFactionActive && ownerPlayerId != 0)
                     Sync.FactionOwnershipTracker.SetOwner(hostEntityId, ownerPlayerId);
                 if (_propEntityTeam != null)
@@ -6962,11 +7087,12 @@ namespace TABCoopMod.Core
                     return false;
 
                 bool isTechnology = TypeTechnology != null && TypeTechnology.IsInstanceOfType(command);
-                int maxGoldBridge = isTechnology ? 500 : 80;
-                int maxWoodBridge = isTechnology ? 150 : 20;
-                int maxStoneBridge = isTechnology ? 150 : 20;
-                int maxIronBridge = isTechnology ? 150 : 15;
-                int maxOilBridge = isTechnology ? 150 : 15;
+                bool asyncAlignActive = Sync.CoopSessionManager.EnableAsyncPosAlign && !Sync.CoopSessionManager.IsStrictMode;
+                int maxGoldBridge = isTechnology ? 500 : (asyncAlignActive ? 350 : 80);
+                int maxWoodBridge = isTechnology ? 150 : (asyncAlignActive ? 100 : 20);
+                int maxStoneBridge = isTechnology ? 150 : (asyncAlignActive ? 100 : 20);
+                int maxIronBridge = isTechnology ? 150 : (asyncAlignActive ? 100 : 15);
+                int maxOilBridge = isTechnology ? 150 : (asyncAlignActive ? 100 : 15);
                 if (needGold > maxGoldBridge || needWood > maxWoodBridge || needStone > maxStoneBridge || needIron > maxIronBridge || needOil > maxOilBridge)
                     return false;
 
@@ -9753,6 +9879,28 @@ namespace TABCoopMod.Core
             try { return _methodEntityGetDefaultParams.Invoke(entity, null); } catch { return null; }
         }
 
+        private static PropertyInfo _propZxCurrentAttackRange;
+
+        public static object GetEntityDefaultParamsObject(DXEntity entity) => GetEntityDefaultParamsBoxed(entity);
+
+        public static float GetEntityAttackRangeApprox(DXEntity entity)
+        {
+            if (entity == null || entity.Disposed) return 1.5f;
+            try
+            {
+                if (_propZxCurrentAttackRange == null && TypeZXEntity != null)
+                    _propZxCurrentAttackRange = AccessTools.Property(TypeZXEntity, "CurrentAttackRange");
+                if (_propZxCurrentAttackRange != null && TypeZXEntity != null && TypeZXEntity.IsInstanceOfType(entity))
+                {
+                    float r = Convert.ToSingle(_propZxCurrentAttackRange.GetValue(entity, null));
+                    if (!float.IsNaN(r) && !float.IsInfinity(r) && r > 0.1f)
+                        return r;
+                }
+            }
+            catch { }
+            return TypeZombieGiant != null && TypeZombieGiant.IsInstanceOfType(entity) ? 1.8f : 1.4f;
+        }
+
         public static bool IsCommandCenterTelescopeEnabled(DXEntity cc)
         {
             if (cc == null || _pCcTelescopeEnabled == null) return false;
@@ -11537,6 +11685,7 @@ namespace TABCoopMod.Core
                 object cmdComp = GetCommandableObject(cc);
                 if (cmdComp != null)
                 {
+                    AbortActiveRepairOnBuildingInfection(cc);
                     CancelCurrentOrderObject(cmdComp);
                     _mCCommandableClearQueue?.Invoke(cmdComp, null);
                 }
@@ -11719,6 +11868,8 @@ namespace TABCoopMod.Core
                         }
                     }
 
+                    AbortActiveRepairOnBuildingInfection(building);
+
                     if (!hasInfComp)
                     {
                         var comp = Activator.CreateInstance(TypeCInfected) as DXComponent;
@@ -11756,6 +11907,155 @@ namespace TABCoopMod.Core
             {
                 Determinism.LockstepClock.ExitVisualVfxContext();
             }
+        }
+
+        public static bool IsRepairCommand(object cmd)
+        {
+            return cmd != null && TypeRepair != null && TypeRepair.IsInstanceOfType(cmd);
+        }
+
+        /// <summary>
+        /// Deterministically cleans up an in-progress non-infected Repair when a building becomes infected.
+        /// Vanilla CInfected calls CCommandable.CancelCurrentOrder(), which skips Repair because
+        /// Repair.Cancelable == false, risking an orphaned IsBeingRepaired=true state if CBuilder or
+        /// CCommandable later desyncs or resets.
+        /// </summary>
+        public static bool AbortActiveRepairOnBuildingInfection(DXEntity building)
+        {
+            if (building == null || building.Disposed || TypeStructure == null || !TypeStructure.IsInstanceOfType(building))
+                return false;
+
+            try
+            {
+                if (_typeCBuilderCached == null)
+                    _typeCBuilderCached = GameAssembly?.GetType("ZX.Components.CBuilder");
+
+                bool isBeingRepaired = _propStructureIsBeingRepaired != null && (bool)_propStructureIsBeingRepaired.GetValue(building);
+                object cmdComp = GetCommandableObject(building);
+                object curCmd = cmdComp != null ? GetCurrentCommandObject(cmdComp) : null;
+                bool isRepairCmd = IsRepairCommand(curCmd);
+                bool hasCBuilder = _typeCBuilderCached != null && FindComponent(building, _typeCBuilderCached) != null;
+
+                if (!isBeingRepaired && !isRepairCmd)
+                    return false;
+
+                if (hasCBuilder && building.Components != null)
+                {
+                    for (int ci = building.Components.Count - 1; ci >= 0; ci--)
+                    {
+                        var comp = building.Components[ci];
+                        if (comp != null && _typeCBuilderCached.IsInstanceOfType(comp))
+                            building.RemoveComponent(comp);
+                    }
+                }
+
+                if (isBeingRepaired && _propStructureIsBeingRepaired != null)
+                    _propStructureIsBeingRepaired.SetValue(building, false);
+
+                if (isRepairCmd && cmdComp != null && _mAdvanceCmdQueue != null)
+                {
+                    bool prevAuto = Patches.CommandInterceptor.InQueueAutoAdvance;
+                    Patches.CommandInterceptor.InQueueAutoAdvance = true;
+                    try { _mAdvanceCmdQueue.Invoke(cmdComp, null); }
+                    finally { Patches.CommandInterceptor.InQueueAutoAdvance = prevAuto; }
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Warn($"[GameBridge] AbortActiveRepairOnBuildingInfection(ID={building.ID}) failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Deterministically heals orphaned Structure.IsBeingRepaired == true states where either
+        /// CCommandable.CurrentCommand is no longer Repair or CBuilder is detached (in which case
+        /// ZXCommand.HasFinished returns false forever and Repair.Cancelable == false prevents manual cancel,
+        /// permanently locking the structure even across snapshot reloads).
+        /// </summary>
+        public static bool NormalizeOrphanedStructureRepairState(DXEntity structure)
+        {
+            if (structure == null || structure.Disposed || TypeStructure == null || _propStructureIsBeingRepaired == null)
+                return false;
+            if (!TypeStructure.IsInstanceOfType(structure))
+                return false;
+
+            try
+            {
+                bool isBeingRepaired = (bool)_propStructureIsBeingRepaired.GetValue(structure);
+                if (!isBeingRepaired)
+                    return false;
+
+                if (_typeCBuilderCached == null)
+                    _typeCBuilderCached = GameAssembly?.GetType("ZX.Components.CBuilder");
+
+                object cmdComp = GetCommandableObject(structure);
+                object curCmd = cmdComp != null ? GetCurrentCommandObject(cmdComp) : null;
+                bool isRepairCmd = IsRepairCommand(curCmd);
+                bool hasCBuilder = _typeCBuilderCached != null && FindComponent(structure, _typeCBuilderCached) != null;
+
+                if (isRepairCmd && hasCBuilder)
+                    return false;
+
+                if (hasCBuilder && structure.Components != null)
+                {
+                    for (int ci = structure.Components.Count - 1; ci >= 0; ci--)
+                    {
+                        var comp = structure.Components[ci];
+                        if (comp != null && _typeCBuilderCached.IsInstanceOfType(comp))
+                            structure.RemoveComponent(comp);
+                    }
+                }
+
+                _propStructureIsBeingRepaired.SetValue(structure, false);
+
+                if (isRepairCmd && cmdComp != null && _mAdvanceCmdQueue != null)
+                {
+                    bool prevAuto = Patches.CommandInterceptor.InQueueAutoAdvance;
+                    Patches.CommandInterceptor.InQueueAutoAdvance = true;
+                    try { _mAdvanceCmdQueue.Invoke(cmdComp, null); }
+                    finally { Patches.CommandInterceptor.InQueueAutoAdvance = prevAuto; }
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Warn($"[GameBridge] NormalizeOrphanedStructureRepairState(ID={structure.ID}) failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        public static int NormalizeAllStructuresRepairState(DXGame game)
+        {
+            if (game == null || TypeStructure == null || _propStructureIsBeingRepaired == null)
+                return 0;
+
+            int healed = 0;
+            try
+            {
+                IEnumerable<DXEntity> structs = game.EntitiesOfType(TypeStructure);
+                if (structs == null) return 0;
+
+                foreach (var s in structs)
+                {
+                    if (s != null && !s.Disposed && NormalizeOrphanedStructureRepairState(s))
+                        healed++;
+                }
+
+                if (healed > 0)
+                {
+                    RefreshCommandPanel();
+                    ModLogger.Info($"[RepairSelfHeal] Cleared orphaned IsBeingRepaired lock on {healed} structure(s).");
+                }
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Warn($"[GameBridge] NormalizeAllStructuresRepairState failed: {ex.Message}");
+            }
+            return healed;
         }
 
         public static Dictionary<string, object> InspectEntityCommandsDiagnostic(DXEntity entity)

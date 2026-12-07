@@ -64,6 +64,7 @@ namespace TABCoopMod.Networking
         L2ManualResyncAdvisory = 0x3A,
         HostBossFastSync = 0x3B,
         MultipathCmdEnvelope = 0x3C,
+        WorldSpawnTriggerNotify = 0x3D,
         AllyCursorAndCamera = 0x40,
         TacticalPing = 0x41,
         RttPing = 0x42,

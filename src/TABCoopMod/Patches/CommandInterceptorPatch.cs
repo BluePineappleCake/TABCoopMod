@@ -227,9 +227,13 @@ namespace TABCoopMod.Patches
             lock (_pendingBuildsSync)
             {
                 _recentLocalBuilds.Clear();
+                _recentLocalRepairsByEntity.Clear();
             }
             AllyOverlayRenderer.ClearPendingBuildGhosts();
         }
+
+        private static readonly Dictionary<ulong, (int Tick, double TimestampMs)> _recentLocalRepairsByEntity =
+            new Dictionary<ulong, (int Tick, double TimestampMs)>();
 
         public static MethodBase TargetMethod()
         {
@@ -434,6 +438,26 @@ namespace TABCoopMod.Patches
                 extraSlotIndex = (byte)Math.Max(0, Math.Min(255, mercSlot));
                 isMercenary = true;
                 resolvedOrderEntityType = mercEntityType;
+            }
+
+            if (GameBridge.IsRepairCommand(__instance) && TABCoopMod.Sync.CoopSessionManager.IsSessionActive && TABCoopMod.Sync.CoopSessionManager.IsInSyncedLevel)
+            {
+                double nowRepairMs = DXHelper_Environment.Ticks;
+                bool pausedRepair = LockstepClock.PausedBySession || (DXGame.Current != null && DXGame.Current.Paused);
+                int debounceTicks = Math.Max(3, TABCoopMod.Sync.CoopSessionManager.InputDelayTicks + 2);
+                lock (_pendingBuildsSync)
+                {
+                    if (_recentLocalRepairsByEntity.Count > 256)
+                        _recentLocalRepairsByEntity.Clear();
+                    if (_recentLocalRepairsByEntity.TryGetValue(executor.ID, out var prevRep))
+                    {
+                        bool recentByTick = !pausedRepair && curTick >= prevRep.Tick && (curTick - prevRep.Tick) <= debounceTicks;
+                        bool recentByWall = nowRepairMs >= prevRep.TimestampMs && (nowRepairMs - prevRep.TimestampMs) <= (pausedRepair ? 250.0 : debounceTicks * 36.0);
+                        if (recentByTick || recentByWall)
+                            return false;
+                    }
+                    _recentLocalRepairsByEntity[executor.ID] = (curTick, nowRepairMs);
+                }
             }
 
             var netCmd = new NetCommand

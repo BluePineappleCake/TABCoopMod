@@ -514,10 +514,92 @@ namespace TABCoopMod.Determinism
         public const ulong SpawnerScopedGuidPrefix = 0x6000000000000000UL;
         public const ulong SpawnerScopedGuidMask   = 0xE000000000000000UL;
         private const int MaxSpawnerGuidScopeDepth = 8;
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, int> _spawnerIdCounters =
-            new System.Collections.Concurrent.ConcurrentDictionary<ulong, int>();
+        private static readonly object _causalBucketSync = new object();
+        private static readonly Dictionary<ulong, int> _causalBucketCounters = new Dictionary<ulong, int>(4096);
+        private static readonly Dictionary<ulong, int> _entityBirthSimTicks = new Dictionary<ulong, int>(16384);
         [ThreadStatic] private static ulong[] _spawnerGuidScopeStack;
         [ThreadStatic] private static int _spawnerGuidScopeDepth;
+        [ThreadStatic] private static int _syncedGuidGrantDepth;
+        [ThreadStatic] public static ulong AmbientUpdatingEntityId;
+        [ThreadStatic] public static ulong AmbientDamagedEntityId;
+        [ThreadStatic] public static int CurrentTickCommandOrdinal;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void EnterSyncedGuidGrant() => _syncedGuidGrantDepth++;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ExitSyncedGuidGrant()
+        {
+            if (_syncedGuidGrantDepth > 0)
+                _syncedGuidGrantDepth--;
+        }
+
+        public static bool IsInSyncedGuidGrant => _syncedGuidGrantDepth > 0;
+
+        public static bool IsCausalScopedGuid(ulong id) => (id & SpawnerScopedGuidMask) == SpawnerScopedGuidPrefix;
+
+        public static bool TryDecodeCausalGuid(ulong id, out ulong bucket33, out int seq28)
+        {
+            if ((id & SpawnerScopedGuidMask) == SpawnerScopedGuidPrefix)
+            {
+                bucket33 = ((id >> 28) & 0x1FFFFFFFFUL) & ~0x8UL;
+                if (bucket33 == 0UL) bucket33 = 1UL;
+                seq28 = (int)(id & 0x0FFFFFFFUL);
+                return true;
+            }
+            bucket33 = 0UL;
+            seq28 = 0;
+            return false;
+        }
+
+        public static int GetCausalBucketWatermark(ulong bucket33)
+        {
+            ulong clean = (bucket33 & 0x1FFFFFFFFUL) & ~0x8UL;
+            if (clean == 0UL) clean = 1UL;
+            lock (_causalBucketSync)
+            {
+                return _causalBucketCounters.TryGetValue(clean, out int cur) ? cur : 0;
+            }
+        }
+
+        public static void AdvanceCausalBucketWatermark(ulong id)
+        {
+            if (!TryDecodeCausalGuid(id, out ulong bucket33, out int seq28) || seq28 <= 0)
+                return;
+            lock (_causalBucketSync)
+            {
+                if (!_causalBucketCounters.TryGetValue(bucket33, out int cur) || seq28 > cur)
+                    _causalBucketCounters[bucket33] = seq28;
+            }
+        }
+
+        public static void RecordEntityBirthTick(ulong id, int simTick)
+        {
+            if (id == 0UL || (id & 0x8000000000000000UL) != 0UL || (id & SpawnerScopedGuidMask) == 0x4000000000000000UL)
+                return;
+            lock (_causalBucketSync)
+            {
+                _entityBirthSimTicks[id] = simTick;
+            }
+        }
+
+        public static void RemoveEntityBirthTick(ulong id)
+        {
+            if (id == 0UL || (id & 0x8000000000000000UL) != 0UL)
+                return;
+            lock (_causalBucketSync)
+            {
+                _entityBirthSimTicks.Remove(id);
+            }
+        }
+
+        public static bool TryGetEntityBirthTick(ulong id, out int birthTick)
+        {
+            lock (_causalBucketSync)
+            {
+                return _entityBirthSimTicks.TryGetValue(id, out birthTick);
+            }
+        }
 
         internal static ulong FoldSpawnerBucket33(ulong spawnerEntityId)
         {
@@ -529,6 +611,26 @@ namespace TABCoopMod.Determinism
             return b != 0UL ? b : 1UL;
         }
 
+        internal static ulong FoldLevelEventGuidBucket(int eventId, int simTick)
+        {
+            ulong z = 0x4C56455654424B54UL ^ ((ulong)(uint)eventId * 0x9E3779B97F4A7C15UL) ^ (uint)simTick;
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+            z ^= z >> 31;
+            ulong b = (z & 0x1FFFFFFFFUL) & ~0x8UL;
+            return b != 0UL ? b : 1UL;
+        }
+
+        internal static ulong FoldSystemTickGuidBucket(int simTick)
+        {
+            ulong z = 0x5359535449434B31UL ^ ((ulong)(uint)simTick * 0x9E3779B97F4A7C15UL);
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+            z ^= z >> 31;
+            ulong b = (z & 0x1FFFFFFFFUL) & ~0x8UL;
+            return b != 0UL ? b : 1UL;
+        }
+
         /// <summary>
         /// Folds a synchronized player/system command's deterministic parameters into a 33-bit
         /// SpawnerScopedGuid bucket (with Bit 3 cleared so GUID Bit 31 == 0). Isolating command
@@ -536,12 +638,12 @@ namespace TABCoopMod.Determinism
         /// into a per-command bucket prevents a rejected command on one peer (e.g. a 1-gold race
         /// or local terrain obstruction) from shifting _syncedEntityIdCounter for all future spawns.
         /// </summary>
-        internal static ulong FoldCommandGuidBucket(int targetTick, byte playerId, byte cmdType, int cmdId, System.Drawing.PointF pos, ulong firstExecId)
+        internal static ulong FoldCommandGuidBucket(int targetTick, byte playerId, byte cmdType, int cmdId, System.Drawing.PointF pos, ulong firstExecId, int cmdOrdinalInTick = 0)
         {
             int qx = float.IsNaN(pos.X) || float.IsInfinity(pos.X) ? 0 : (int)Math.Round(pos.X * 16.0f);
             int qy = float.IsNaN(pos.Y) || float.IsInfinity(pos.Y) ? 0 : (int)Math.Round(pos.Y * 16.0f);
             ulong z = 0x434D444755494431UL;
-            z ^= (ulong)(uint)targetTick * 0x9E3779B97F4A7C15UL;
+            z ^= (((ulong)(uint)targetTick << 16) | (ushort)cmdOrdinalInTick) * 0x9E3779B97F4A7C15UL;
             z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
             z ^= ((ulong)playerId << 40) | ((ulong)cmdType << 32) | (uint)cmdId;
             z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
@@ -556,12 +658,30 @@ namespace TABCoopMod.Determinism
         {
             get
             {
+                if (InVisualVfxContext || InAudioContext || LoadingLevel)
+                    return 0UL;
+
                 int depth = _spawnerGuidScopeDepth;
                 var stack = _spawnerGuidScopeStack;
-                if (depth <= 0 || stack == null || InVisualVfxContext || InAudioContext || LoadingLevel)
-                    return 0UL;
-                int idx = depth <= MaxSpawnerGuidScopeDepth ? depth - 1 : MaxSpawnerGuidScopeDepth - 1;
-                return stack[idx];
+                if (depth > 0 && stack != null)
+                {
+                    int idx = depth <= MaxSpawnerGuidScopeDepth ? depth - 1 : MaxSpawnerGuidScopeDepth - 1;
+                    if (stack[idx] != 0UL)
+                        return stack[idx];
+                }
+
+                ulong ambientEnt = AmbientUpdatingEntityId;
+                if (ambientEnt != 0UL && (ambientEnt & 0x8000000000000000UL) == 0UL)
+                    return FoldSpawnerBucket33(ambientEnt);
+
+                ulong damagedEnt = AmbientDamagedEntityId;
+                if (damagedEnt != 0UL && (damagedEnt & 0x8000000000000000UL) == 0UL)
+                    return FoldSpawnerBucket33(damagedEnt);
+
+                if (Sync.CoopSessionManager.IsInSyncedLevel || Testing.DeterministicReplayVerifier.IsRunning)
+                    return FoldSystemTickGuidBucket(CurrentSimTick);
+
+                return 0UL;
             }
         }
 
@@ -596,17 +716,41 @@ namespace TABCoopMod.Determinism
                 _spawnerGuidScopeStack[depth] = 0UL;
         }
 
+        internal static ulong AllocateCausalGuidInBucket(ulong bucket33)
+        {
+            ulong clean = (bucket33 & 0x1FFFFFFFFUL) & ~0x8UL;
+            if (clean == 0UL) clean = 1UL;
+            var game = DXGame.Current;
+            lock (_causalBucketSync)
+            {
+                _causalBucketCounters.TryGetValue(clean, out int cur);
+                for (int attempt = 0; attempt < 64; attempt++)
+                {
+                    cur++;
+                    if ((uint)cur > 0x0FFFFFFFu)
+                    {
+                        _causalBucketCounters[clean] = cur;
+                        return NextSyncedGuid();
+                    }
+                    ulong candidate = SpawnerScopedGuidPrefix | (clean << 28) | (uint)cur;
+                    if (game == null || game.GetEntityByID(candidate) == null)
+                    {
+                        _causalBucketCounters[clean] = cur;
+                        return candidate;
+                    }
+                }
+                _causalBucketCounters[clean] = cur;
+            }
+            return NextSyncedGuid();
+        }
+
         internal static bool TryNextSpawnerScopedGuid(out ulong guid)
         {
             ulong bucket = CurrentSpawnerGuidBucket;
             if (bucket != 0UL)
             {
-                int seq = _spawnerIdCounters.AddOrUpdate(bucket, 1, (_, prev) => prev + 1);
-                if ((uint)seq <= 0x0FFFFFFFu)
-                {
-                    guid = SpawnerScopedGuidPrefix | (bucket << 28) | (uint)seq;
-                    return true;
-                }
+                guid = AllocateCausalGuidInBucket(bucket);
+                return true;
             }
             guid = 0UL;
             return false;
@@ -986,33 +1130,42 @@ namespace TABCoopMod.Determinism
         {
             long maxId = 100000L;
             long maxProjId = 100000L;
-            _spawnerIdCounters.Clear();
-            if (DXGame.Current?.Entities != null)
+            int loadedTick = DXGame.Current?.IAIterationInt ?? 0;
+            lock (_causalBucketSync)
             {
-                foreach (var ent in DXGame.Current.Entities)
+                _causalBucketCounters.Clear();
+                _entityBirthSimTicks.Clear();
+                if (DXGame.Current?.Entities != null)
                 {
-                    if (ent == null) continue;
-                    ulong hiBits = ent.ID & 0xC000000000000000UL;
-                    if (hiBits == 0)
+                    foreach (var ent in DXGame.Current.Entities)
                     {
-                        if ((long)ent.ID > maxId)
-                            maxId = (long)ent.ID;
-                    }
-                    else if ((ent.ID & SpawnerScopedGuidMask) == 0x4000000000000000UL)
-                    {
-                        long rawProj = (long)(ent.ID & 0x1FFFFFFFFFFFFFFFUL);
-                        if (rawProj > maxProjId)
-                            maxProjId = rawProj;
-                    }
-                    else if ((ent.ID & SpawnerScopedGuidMask) == SpawnerScopedGuidPrefix)
-                    {
-                        ulong bucket33 = ((ent.ID >> 28) & 0x1FFFFFFFFUL) & ~0x8UL;
-                        if (bucket33 == 0UL) bucket33 = 1UL;
-                        int seq28 = (int)(ent.ID & 0x0FFFFFFFUL);
-                        if (seq28 < 0x0FFFFFFF - 1024)
+                        if (ent == null) continue;
+                        ulong hiBits = ent.ID & 0xC000000000000000UL;
+                        if ((ent.ID & 0x8000000000000000UL) == 0UL && (ent.ID & SpawnerScopedGuidMask) != 0x4000000000000000UL)
+                            _entityBirthSimTicks[ent.ID] = loadedTick;
+
+                        if (hiBits == 0)
                         {
-                            int nextStart = seq28 + 64;
-                            _spawnerIdCounters.AddOrUpdate(bucket33, nextStart, (_, prev) => Math.Max(prev, nextStart));
+                            if ((long)ent.ID > maxId)
+                                maxId = (long)ent.ID;
+                        }
+                        else if ((ent.ID & SpawnerScopedGuidMask) == 0x4000000000000000UL)
+                        {
+                            long rawProj = (long)(ent.ID & 0x1FFFFFFFFFFFFFFFUL);
+                            if (rawProj > maxProjId)
+                                maxProjId = rawProj;
+                        }
+                        else if ((ent.ID & SpawnerScopedGuidMask) == SpawnerScopedGuidPrefix)
+                        {
+                            ulong bucket33 = ((ent.ID >> 28) & 0x1FFFFFFFFUL) & ~0x8UL;
+                            if (bucket33 == 0UL) bucket33 = 1UL;
+                            int seq28 = (int)(ent.ID & 0x0FFFFFFFUL);
+                            if (seq28 < 0x0FFFFFFF - 1024)
+                            {
+                                int nextStart = seq28 + 64;
+                                if (!_causalBucketCounters.TryGetValue(bucket33, out int prev) || nextStart > prev)
+                                    _causalBucketCounters[bucket33] = nextStart;
+                            }
                         }
                     }
                 }
@@ -1084,6 +1237,7 @@ namespace TABCoopMod.Determinism
             LoadingLevel = false;
 
             NormalizeGarrisonedUnits();
+            GameBridge.NormalizeAllStructuresRepairState(DXGame.Current);
             GameBridge.SortEntitiesById(rebuildDynamicBodies: true);
             ResetColonistSystem();
             NormalizeMovablesAndPhysicsState();
@@ -3003,9 +3157,14 @@ namespace TABCoopMod.Determinism
             if (DiagPerfSamplingActive)
                 System.Threading.Interlocked.Increment(ref DiagGuidCalls);
 
-            // During (async) save loading or pure-visual VFX particle creation, generated IDs belong
-            // to local/transient objects and must never consume the shared synced ID counter.
-            if (LockstepClock.InVisualVfxContext || LockstepClock.LoadingLevel)
+            bool inSyncedGameplay = Sync.CoopSessionManager.IsInSyncedLevel || Testing.DeterministicReplayVerifier.IsRunning;
+
+            // During (async) save loading, pure-visual VFX particle creation, or non-entity auxiliary
+            // DXGuid.New() calls outside an explicit entity/wave allocation window during synced gameplay,
+            // generated IDs belong to local/transient objects and must never consume any synced ID stream.
+            if (LockstepClock.InVisualVfxContext
+                || LockstepClock.LoadingLevel
+                || (inSyncedGameplay && !LockstepClock.IsInSyncedGuidGrant))
             {
                 __result = LockstepClock.NextLocalUiGuid();
                 return false;
@@ -3030,7 +3189,7 @@ namespace TABCoopMod.Determinism
             // on a background worker thread and must allocate clean low-bit deterministic IDs so
             // vanilla DXGuid.New()'s upper bits and NextLocalUiGuid() never hide gameplay entities
             // from StateHasher and CalibrateEntityIdCounterFromLoadedLevel.
-            if (Sync.CoopSessionManager.IsInSyncedLevel || Testing.DeterministicReplayVerifier.IsRunning)
+            if (inSyncedGameplay)
             {
                 __result = LockstepClock.NextLocalUiGuid();
                 return false;
@@ -4907,9 +5066,11 @@ namespace TABCoopMod.Determinism
             return false;
         }
 
-        public static void RecordVisualSnapOffset(ulong entityId, float offsetX, float offsetY)
+        public static void RecordVisualSnapOffset(ulong entityId, float offsetX, float offsetY, float maxClampCells = MaxVisualSnapOffsetCells)
         {
             if (entityId == 0) return;
+            if (maxClampCells < MaxVisualSnapOffsetCells)
+                maxClampCells = MaxVisualSnapOffsetCells;
             long nowTs = System.Diagnostics.Stopwatch.GetTimestamp();
             if (_visualSnapOffsets.TryGetValue(entityId, out var prev))
             {
@@ -4924,9 +5085,9 @@ namespace TABCoopMod.Determinism
 
             float magSq = offsetX * offsetX + offsetY * offsetY;
             if (magSq < 0.0025f) return;
-            if (magSq > MaxVisualSnapOffsetCells * MaxVisualSnapOffsetCells)
+            if (magSq > maxClampCells * maxClampCells)
             {
-                float scale = MaxVisualSnapOffsetCells / (float)Math.Sqrt(magSq);
+                float scale = maxClampCells / (float)Math.Sqrt(magSq);
                 offsetX *= scale;
                 offsetY *= scale;
             }
@@ -9176,7 +9337,7 @@ namespace TABCoopMod.Determinism
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, byte> _entityGuidKindCache =
             new System.Collections.Concurrent.ConcurrentDictionary<Type, byte>();
 
-        // 0 = normal synced entity, 1 = projectile (0x4000...), 2 = transient visual/ambient (0x8000... in synced level)
+        // 0 = normal synced entity, 1 = projectile/explosion transient (0x4000...), 2 = transient visual/ambient (0x8000... in synced level)
         internal static byte ClassifyEntityGuidKind(DXEntity ent)
         {
             if (ent == null) return 0;
@@ -9188,11 +9349,14 @@ namespace TABCoopMod.Determinism
             byte kind = 0;
             if (t == typeof(DXEntity)
                 || string.Equals(name, "Raven", StringComparison.Ordinal)
+                || string.Equals(name, "Rat", StringComparison.Ordinal)
+                || string.Equals(name, "Fire", StringComparison.Ordinal)
                 || Core.GameBridge.IsColonistType(t))
             {
                 kind = 2;
             }
-            else if (name.IndexOf("Proyectile", StringComparison.OrdinalIgnoreCase) >= 0
+            else if (string.Equals(name, "ZXExplosion", StringComparison.Ordinal)
+                || name.IndexOf("Proyectile", StringComparison.OrdinalIgnoreCase) >= 0
                 || name.IndexOf("Projectile", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 kind = 1;
@@ -9228,6 +9392,7 @@ namespace TABCoopMod.Determinism
                     byte kind = ClassifyEntityGuidKind(__instance);
                     if (kind == 1)
                     {
+                        LockstepClock.EnterSyncedGuidGrant();
                         LockstepClock.EnterProjectileGuidContext();
                         __state = 1;
                     }
@@ -9235,6 +9400,11 @@ namespace TABCoopMod.Determinism
                     {
                         LockstepClock.EnterVisualVfxContext();
                         __state = 2;
+                    }
+                    else
+                    {
+                        LockstepClock.EnterSyncedGuidGrant();
+                        __state = 3;
                     }
                 }
             }
@@ -9244,16 +9414,25 @@ namespace TABCoopMod.Determinism
         public static void Finalizer(byte __state)
         {
             if (__state == 1)
+            {
                 LockstepClock.ExitProjectileGuidContext();
+                LockstepClock.ExitSyncedGuidGrant();
+            }
             else if (__state == 2)
+            {
                 LockstepClock.ExitVisualVfxContext();
+            }
+            else if (__state == 3)
+            {
+                LockstepClock.ExitSyncedGuidGrant();
+            }
         }
     }
 
     /// <summary>
-    /// Isolates DXEntity base constructor DXGuid.New() calls for all Projectile/Proyectile subclasses
-    /// (0x4000...) and transient bare DXEntity / Raven / Colonist objects (0x8000...) so combat blood
-    /// splatters, venom/arrow pool misses, and ambient citizens never shift _syncedEntityIdCounter.
+    /// Isolates DXEntity base constructor DXGuid.New() calls for all Projectile/Proyectile/ZXExplosion
+    /// subclasses (0x4000...) and transient bare DXEntity / Raven / Rat / Fire / Colonist objects (0x8000...),
+    /// while granting causal 0x6000... synced GUIDs only to true gameplay entities.
     /// </summary>
     [HarmonyPatch]
     public static class ProjectileCtorGuidIsolationPatch
@@ -9273,6 +9452,7 @@ namespace TABCoopMod.Determinism
             byte kind = DXEntityOnPoolNewPatch.ClassifyEntityGuidKind(__instance);
             if (kind == 1)
             {
+                LockstepClock.EnterSyncedGuidGrant();
                 LockstepClock.EnterProjectileGuidContext();
                 __state = 1;
             }
@@ -9281,15 +9461,29 @@ namespace TABCoopMod.Determinism
                 LockstepClock.EnterVisualVfxContext();
                 __state = 2;
             }
+            else
+            {
+                LockstepClock.EnterSyncedGuidGrant();
+                __state = 3;
+            }
         }
 
         [HarmonyFinalizer]
         public static void Finalizer(byte __state)
         {
             if (__state == 1)
+            {
                 LockstepClock.ExitProjectileGuidContext();
+                LockstepClock.ExitSyncedGuidGrant();
+            }
             else if (__state == 2)
+            {
                 LockstepClock.ExitVisualVfxContext();
+            }
+            else if (__state == 3)
+            {
+                LockstepClock.ExitSyncedGuidGrant();
+            }
         }
     }
 
@@ -9325,9 +9519,14 @@ namespace TABCoopMod.Determinism
             byte kind = DXEntityOnPoolNewPatch.ClassifyEntityGuidKind(cloned);
             if (kind == 1)
             {
+                LockstepClock.EnterSyncedGuidGrant();
                 LockstepClock.EnterProjectileGuidContext();
                 try { cloned.ID = DXGuid.New(); }
-                finally { LockstepClock.ExitProjectileGuidContext(); }
+                finally
+                {
+                    LockstepClock.ExitProjectileGuidContext();
+                    LockstepClock.ExitSyncedGuidGrant();
+                }
             }
             else if (kind == 2 && (Sync.CoopSessionManager.IsInSyncedLevel || Testing.DeterministicReplayVerifier.IsRunning))
             {
@@ -9337,7 +9536,9 @@ namespace TABCoopMod.Determinism
             }
             else
             {
-                cloned.ID = DXGuid.New();
+                LockstepClock.EnterSyncedGuidGrant();
+                try { cloned.ID = DXGuid.New(); }
+                finally { LockstepClock.ExitSyncedGuidGrant(); }
             }
         }
 
@@ -9522,6 +9723,25 @@ namespace TABCoopMod.Determinism
             TryAdd("ZX.Entities.DoomBuildingSmall", "get_EntitiesToCreateOnDestroy", Type.EmptyTypes, list);
             TryAdd("ZX.Entities.ZXEntity", Core.ObfuscatedSymbols.Method_ZXEntity_SpawnInfectedUnits, Type.EmptyTypes, list);
 
+            var tZxEnt = Core.GameBridge.TypeZXEntity ?? asm.GetType("ZX.Entities.ZXEntity");
+            if (tZxEnt != null)
+            {
+                Type[] allTypes;
+                try { allTypes = asm.GetTypes(); }
+                catch (ReflectionTypeLoadException rtle) { allTypes = rtle.Types; }
+                if (allTypes != null)
+                {
+                    for (int i = 0; i < allTypes.Length; i++)
+                    {
+                        var st = allTypes[i];
+                        if (st == null || !tZxEnt.IsAssignableFrom(st)) continue;
+                        var mOnDestroy = AccessTools.DeclaredMethod(st, "get_EntitiesToCreateOnDestroy", Type.EmptyTypes);
+                        if (mOnDestroy != null && !mOnDestroy.IsAbstract && seen.Add(mOnDestroy))
+                            list.Add(mOnDestroy);
+                    }
+                }
+            }
+
             foreach (var m in list)
                 yield return m;
         }
@@ -9591,6 +9811,25 @@ namespace TABCoopMod.Determinism
             TryAdd("ZX.Entities.DoomBuildingMedium", "get_EntitiesToCreateOnDestroy", Type.EmptyTypes, list);
             TryAdd("ZX.Entities.DoomBuildingSmall", "get_EntitiesToCreateOnDestroy", Type.EmptyTypes, list);
             TryAdd("ZX.Entities.ZXEntity", Core.ObfuscatedSymbols.Method_ZXEntity_SpawnInfectedUnits, Type.EmptyTypes, list);
+
+            var tZxEnt = Core.GameBridge.TypeZXEntity ?? asm.GetType("ZX.Entities.ZXEntity");
+            if (tZxEnt != null)
+            {
+                Type[] allTypes;
+                try { allTypes = asm.GetTypes(); }
+                catch (ReflectionTypeLoadException rtle) { allTypes = rtle.Types; }
+                if (allTypes != null)
+                {
+                    for (int i = 0; i < allTypes.Length; i++)
+                    {
+                        var st = allTypes[i];
+                        if (st == null || !tZxEnt.IsAssignableFrom(st)) continue;
+                        var mOnDestroy = AccessTools.DeclaredMethod(st, "get_EntitiesToCreateOnDestroy", Type.EmptyTypes);
+                        if (mOnDestroy != null && !mOnDestroy.IsAbstract && seen.Add(mOnDestroy))
+                            list.Add(mOnDestroy);
+                    }
+                }
+            }
 
             foreach (var m in list)
                 yield return m;
@@ -9735,9 +9974,9 @@ namespace TABCoopMod.Determinism
         }
 
         [HarmonyPrefix]
-        public static void Prefix(object __0, object __1, out bool __state)
+        public static void Prefix(object __0, object __1, out (bool PushedRng, ulong PrevDamagedId) __state)
         {
-            __state = false;
+            __state = (false, LockstepClock.AmbientDamagedEntityId);
             if (!LockstepClock.IsDeterministicModeActive)
                 return;
 
@@ -9746,6 +9985,12 @@ namespace TABCoopMod.Determinism
             if ((execId & 0x8000000000000000UL) != 0UL) execId = 0UL;
             if ((tgtId & 0x8000000000000000UL) != 0UL) tgtId = 0UL;
 
+            if (tgtId != 0UL)
+            {
+                LockstepClock.AmbientDamagedEntityId = tgtId;
+                Patches.WorldSpawnScheduler.NotifyClientBossDamagedIfUnalerted(__1 as DXEntity, __0 as DXEntity);
+            }
+
             ulong scopeId = (execId * 0x9E3779B97F4A7C15UL) ^ tgtId;
             if (scopeId == 0UL)
                 scopeId = execId != 0UL ? execId : tgtId;
@@ -9753,13 +9998,14 @@ namespace TABCoopMod.Determinism
                 return;
 
             LockstepClock.PushRngScope(scopeId, LockstepClock.RngDomainTag.CommandDamage);
-            __state = true;
+            __state.PushedRng = true;
         }
 
         [HarmonyFinalizer]
-        public static void Finalizer(bool __state)
+        public static void Finalizer((bool PushedRng, ulong PrevDamagedId) __state)
         {
-            if (__state)
+            LockstepClock.AmbientDamagedEntityId = __state.PrevDamagedId;
+            if (__state.PushedRng)
                 LockstepClock.PopRngScope();
         }
     }
@@ -9830,9 +10076,9 @@ namespace TABCoopMod.Determinism
         }
 
         [HarmonyPrefix]
-        public static void Prefix(object __instance, out bool __state)
+        public static void Prefix(object __instance, out byte __state)
         {
-            __state = false;
+            __state = 0;
             if (!LockstepClock.IsDeterministicModeActive || __instance == null)
                 return;
 
@@ -9844,13 +10090,26 @@ namespace TABCoopMod.Determinism
 
             ulong scopeId = 0x4C45565400000000UL | unchecked((uint)evtId);
             LockstepClock.PushRngScope(scopeId, LockstepClock.RngDomainTag.SystemUpdate);
-            __state = true;
+            __state |= 1;
+
+            if (!LockstepClock.LoadingLevel
+                && (Sync.CoopSessionManager.IsInSyncedLevel || Testing.DeterministicReplayVerifier.IsRunning))
+            {
+                LockstepClock.PushSpawnerGuidBucket(LockstepClock.FoldLevelEventGuidBucket(evtId, LockstepClock.CurrentSimTick));
+                LockstepClock.EnterSyncedGuidGrant();
+                __state |= 2;
+            }
         }
 
         [HarmonyFinalizer]
-        public static void Finalizer(bool __state)
+        public static void Finalizer(byte __state)
         {
-            if (__state)
+            if ((__state & 2) != 0)
+            {
+                LockstepClock.ExitSyncedGuidGrant();
+                LockstepClock.PopSpawnerGuidScope();
+            }
+            if ((__state & 1) != 0)
                 LockstepClock.PopRngScope();
         }
     }
@@ -11571,6 +11830,41 @@ namespace TABCoopMod.Determinism
     [HarmonyPatch(typeof(DXGame), "AddEntityToList", new[] { typeof(DXEntity) })]
     public static class GameAddEntityToListPatch
     {
+        [HarmonyPrefix]
+        public static void Prefix(DXGame __instance, DXEntity entity)
+        {
+            if (!LockstepClock.IsDeterministicModeActive || entity == null || __instance == null)
+                return;
+
+            // Guard against vanilla DXGame.AddEntityToList's broken catch block: when _EntitiesByID.Add
+            // throws on a duplicate ID, vanilla assigns a new DXGuid.New() WITHOUT re-inserting into
+            // _EntitiesByID, making GetEntityByID(entity.ID) return null forever.
+            DXEntity existing = entity.ID != 0UL ? __instance.GetEntityByID(entity.ID) : null;
+            if (entity.ID == 0UL || (existing != null && !ReferenceEquals(existing, entity)))
+            {
+                byte kind = DXEntityOnPoolNewPatch.ClassifyEntityGuidKind(entity);
+                if (kind == 1)
+                {
+                    entity.ID = LockstepClock.NextSyncedProjectileGuid();
+                }
+                else if (kind == 2 && (Sync.CoopSessionManager.IsInSyncedLevel || Testing.DeterministicReplayVerifier.IsRunning))
+                {
+                    entity.ID = LockstepClock.NextLocalUiGuid();
+                }
+                else if (LockstepClock.TryNextSpawnerScopedGuid(out ulong causalId))
+                {
+                    entity.ID = causalId;
+                }
+                else
+                {
+                    entity.ID = LockstepClock.NextSyncedGuid();
+                }
+            }
+
+            if (!LockstepClock.LoadingLevel)
+                LockstepClock.RecordEntityBirthTick(entity.ID, __instance.IAIterationInt);
+        }
+
         [HarmonyPostfix]
         public static void Postfix(DXEntity entity)
         {
@@ -11585,6 +11879,8 @@ namespace TABCoopMod.Determinism
         [HarmonyPostfix]
         public static void Postfix(DXEntity entity)
         {
+            if (entity != null)
+                LockstepClock.RemoveEntityBirthTick(entity.ID);
             ActiveUpdateEntityManager.OnEntityRemoved(entity);
         }
     }
@@ -12740,11 +13036,20 @@ namespace TABCoopMod.Determinism
         }
 
         [HarmonyPrefix]
-        public static void Prefix(DXEntity __0)
+        public static void Prefix(DXEntity __0, out ulong __state)
         {
+            __state = LockstepClock.AmbientDamagedEntityId;
+            if (__0 != null && (__0.ID & 0x8000000000000000UL) == 0UL)
+                LockstepClock.AmbientDamagedEntityId = __0.ID;
             if (PrecomputedPerceptionManager.InWatchWindow)
                 PrecomputedPerceptionManager.NotifyEntityGridOrMaskMutated(__0);
             Sync.CoopSessionManager.OnSyncedEntityDied(__0);
+        }
+
+        [HarmonyFinalizer]
+        public static void Finalizer(ulong __state)
+        {
+            LockstepClock.AmbientDamagedEntityId = __state;
         }
     }
 

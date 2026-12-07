@@ -1045,7 +1045,16 @@ namespace TABCoopMod.Determinism
         private static void InvokeEntityUpdate(DXEntity entity)
         {
             if (_fastEntityUpdate == null) EnsureMeta();
-            _fastEntityUpdate?.Invoke(entity);
+            ulong prevUpdating = LockstepClock.AmbientUpdatingEntityId;
+            LockstepClock.AmbientUpdatingEntityId = entity.ID;
+            try
+            {
+                _fastEntityUpdate?.Invoke(entity);
+            }
+            finally
+            {
+                LockstepClock.AmbientUpdatingEntityId = prevUpdating;
+            }
         }
 
         /// <summary>

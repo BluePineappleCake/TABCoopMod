@@ -29,7 +29,9 @@ namespace TABCoopMod.Commands
         PickupItem = 14,              // Idempotent lockstep PickableItem consumption across peers
         SyncEntityIdCounter = 15,     // Lockstep forward-alignment of _syncedEntityIdCounter across all peers
         SyncPhysicsIterations = 16,   // Host-authoritative lockstep cpSpace->iterations tier sync (10/7/6)
-        SyncCommandCenterState = 17   // Host-authoritative CommandCenter infection/destruction/repair state sync
+        SyncCommandCenterState = 17,  // Host-authoritative CommandCenter infection/destruction/repair state sync
+        ScheduledWorldSpawn = 18,     // Host-scheduled planned-tick deterministic world spawn (nests, holes, infected buildings)
+        ScheduledBossIntent = 19      // Host-scheduled planned-tick Boss wake/retarget/melee-engage alignment
     }
 
     /// <summary>
@@ -461,7 +463,13 @@ namespace TABCoopMod.Commands
                     && netCmd.Type != NetCommandType.SetGameSpeed)
                 {
                     ulong cmdBucket = LockstepClock.FoldCommandGuidBucket(
-                        netCmd.TargetSimTick, netCmd.PlayerId, (byte)netCmd.Type, netCmd.CommandId, netCmd.TargetPosition, firstExecId);
+                        netCmd.TargetSimTick,
+                        netCmd.PlayerId,
+                        (byte)netCmd.Type,
+                        netCmd.CommandId,
+                        netCmd.TargetPosition,
+                        firstExecId,
+                        LockstepClock.CurrentTickCommandOrdinal);
                     LockstepClock.PushSpawnerGuidBucket(cmdBucket);
                     pushedCmdGuidScope = true;
                 }
@@ -668,6 +676,14 @@ namespace TABCoopMod.Commands
                     case NetCommandType.SyncCommandCenterState:
                         TABCoopMod.Sync.FactionOwnershipTracker.ApplySyncedCommandCenterState(netCmd.TargetEntityId, netCmd.MayorOptionIndex);
                         break;
+
+                    case NetCommandType.ScheduledWorldSpawn:
+                        TABCoopMod.Patches.WorldSpawnScheduler.ExecuteScheduledWorldSpawn(netCmd);
+                        break;
+
+                    case NetCommandType.ScheduledBossIntent:
+                        TABCoopMod.Patches.WorldSpawnScheduler.ExecuteScheduledBossIntent(netCmd);
+                        break;
                 }
             }
             catch (Exception ex)
@@ -744,6 +760,9 @@ namespace TABCoopMod.Commands
                     LogRejected($"slot:{netCmd.BuildingTypeName}", $"[CommandExecutor] Rejected stale/unavailable slot command {netCmd.BuildingTypeName} (slot={netCmd.QueueSlotIndex}) on {entityId}.");
                     continue;
                 }
+
+                if (GameBridge.IsRepairCommand(cmd) && executor is DXEntity repairExecEnt)
+                    GameBridge.NormalizeOrphanedStructureRepairState(repairExecEnt);
 
                 if (GameBridge.IsResourceSpendingCommand(cmd, executor) && !GameBridge.CanExecuteCommandOnEntity(cmd, executor))
                 {

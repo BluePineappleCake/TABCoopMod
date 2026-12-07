@@ -922,8 +922,14 @@ namespace TABCoopMod.Patches
         public static bool Prefix(DXComponent __instance)
         {
             var cc = __instance?.Entity;
-            if (cc == null || cc.Disposed || !GameBridge.IsCommandCenter(cc))
+            if (cc == null || cc.Disposed)
                 return true;
+
+            if (!GameBridge.IsCommandCenter(cc))
+            {
+                GameBridge.AbortActiveRepairOnBuildingInfection(cc);
+                return true;
+            }
 
             // Client never autonomously infects or ends the match on a CommandCenter: wait for Host's
             // lockstep SyncCommandCenterState (repairable infection) or LevelEnd (final defeat).
