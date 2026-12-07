@@ -638,7 +638,12 @@ namespace TABCoopMod.Patches
             var baseMethod = AccessTools.Method(tEntity, ObfuscatedSymbols.Method_ZXEntity_TransferUpgradeState, new[] { tEntity });
             if (baseMethod != null) yield return baseMethod;
 
-            foreach (Type t in GameBridge.GameAssembly.GetTypes())
+            Type[] types;
+            try { types = GameBridge.GameAssembly.GetTypes(); }
+            catch (ReflectionTypeLoadException rtle) { types = rtle.Types; }
+            if (types == null) yield break;
+
+            foreach (Type t in types)
             {
                 if (t == null || t == tEntity || !t.IsSubclassOf(tEntity)) continue;
                 var m = t.GetMethod(
