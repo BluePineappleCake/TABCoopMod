@@ -302,6 +302,7 @@ namespace TABCoopMod.Sync
         private static readonly HashSet<string> _versionMismatchAlertedKeys = new HashSet<string>();
         private static string _pendingVersionMismatchAlert;
         private static bool _externalModsBannerLogged;
+        private static double _lastExternalModsAuditTicks = -100000.0;
         public static string SteamLobbyError { get; private set; } = string.Empty;
         private static string _pendingSteamLobbyErrorAlert;
 

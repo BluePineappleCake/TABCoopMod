@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using TABCoopMod.Core;
+using TABCoopMod.Determinism;
 using TABCoopMod.Networking;
 using TABCoopMod.Patches;
 using TABCoopMod.Sync;
@@ -164,6 +165,93 @@ namespace TABCoopMod.Tests
             Assert.Equal(112, fail.Run1TickAtDivergence);
             Assert.Contains("res(", fail.Detail);
             Assert.Contains("pos", fail.Detail);
+        }
+
+        [Fact]
+        public void HostBackpressure_AppliesGentleEarlyRateMatchBeforeHardHold()
+        {
+            double baseStep = LockstepClock.MsPerLogicTick;
+
+            // Slow client (45ms MSPT vs 33.3ms step) at lag=2 starts smooth rate matching without waiting for lag=3 burst.
+            CoopSessionManager.ComputeHostBackpressureAdjustment(
+                gameSpeed: 1.0,
+                netLagTicks: 2,
+                slowPeerMspt: 45.0,
+                peerFrameMs: 45.0,
+                slowTickRegime: true,
+                out double earlyPace,
+                out int earlyMaxTicks);
+            Assert.True(earlyPace > 1.25 && earlyPace <= 1.85);
+            Assert.Equal(3, earlyMaxTicks);
+
+            // Fast client at lag=2 sees zero slowdown.
+            CoopSessionManager.ComputeHostBackpressureAdjustment(
+                gameSpeed: 1.0,
+                netLagTicks: 2,
+                slowPeerMspt: baseStep * 0.5,
+                peerFrameMs: 20.0,
+                slowTickRegime: false,
+                out double fastPace,
+                out int fastMaxTicks);
+            Assert.Equal(1.0, fastPace);
+            Assert.Equal(3, fastMaxTicks);
+
+            // Hitting holdNetLag hard-stops simulation until Client drains.
+            CoopSessionManager.ComputeHostBackpressureAdjustment(
+                gameSpeed: 1.0,
+                netLagTicks: 14,
+                slowPeerMspt: 45.0,
+                peerFrameMs: 45.0,
+                slowTickRegime: true,
+                out _,
+                out int holdMaxTicks);
+            Assert.Equal(0, holdMaxTicks);
+        }
+
+        [Fact]
+        public void ModLoaderSubModAuditor_FastCacheHitsRepeatQueries_AndDetectsNewDatFile()
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "TABCoopMod_AuditorCacheTests_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempRoot);
+            try
+            {
+                File.WriteAllText(Path.Combine(tempRoot, "ModInfo.json"), "{ \"name\": \"Fast Cache Probe\" }");
+
+                SubModAuditRecord first = ModLoaderSubModAuditor.AuditMod(
+                    id: "test.fastcache",
+                    displayName: "Fast Cache Probe",
+                    version: "1.0.0",
+                    isCampaign: false,
+                    modPath: tempRoot,
+                    primaryModAssembly: null);
+                Assert.Equal(SubModSyncSafety.ClientSafe, first.Safety);
+
+                SubModAuditRecord second = ModLoaderSubModAuditor.AuditMod(
+                    id: "test.fastcache",
+                    displayName: "Fast Cache Probe",
+                    version: "1.0.0",
+                    isCampaign: false,
+                    modPath: tempRoot,
+                    primaryModAssembly: null);
+                Assert.Same(first, second);
+
+                // Modifying the directory (adding ZXRules.dat) must invalidate fast cache cleanly.
+                File.WriteAllBytes(Path.Combine(tempRoot, "ZXRules.dat"), new byte[] { 0x50, 0x4B, 0x03, 0x04 });
+                Directory.SetLastWriteTimeUtc(tempRoot, DateTime.UtcNow.AddSeconds(2));
+
+                SubModAuditRecord third = ModLoaderSubModAuditor.AuditMod(
+                    id: "test.fastcache",
+                    displayName: "Fast Cache Probe",
+                    version: "1.0.0",
+                    isCampaign: false,
+                    modPath: tempRoot,
+                    primaryModAssembly: null);
+                Assert.Equal(SubModSyncSafety.SyncAffecting, third.Safety);
+            }
+            finally
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            }
         }
     }
 }

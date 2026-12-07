@@ -53,12 +53,26 @@ namespace TABCoopMod.Sync
         public static bool CanHostStartGame =>
             IsSessionActive && Transport.IsHost && AreAllClientsReady && !HasVersionMismatch && !HasLocalExternalModsConflict;
 
+        public static void RefreshLocalExternalModsConflictIfDue()
+        {
+            if (!ModLoaderCompat.IsModLoaderRuntime)
+            {
+                RefreshLocalExternalModsConflict();
+                return;
+            }
+            double now = DXHelper_Environment.Ticks;
+            if (now >= _lastExternalModsAuditTicks && (now - _lastExternalModsAuditTicks) < 2000.0)
+                return;
+            RefreshLocalExternalModsConflict();
+        }
+
         /// <summary>
         /// Re-evaluates active third-party TABModLoader sub-mods via two-stage static sync auditing:
         /// pure ClientSafe QoL sub-mods are allowed automatically, while SyncAffecting sub-mods lock ready/start.
         /// </summary>
         public static void RefreshLocalExternalModsConflict()
         {
+            _lastExternalModsAuditTicks = DXHelper_Environment.Ticks;
             if (!ModLoaderCompat.IsModLoaderRuntime)
             {
                 HasLocalExternalModsConflict = false;
@@ -922,6 +936,7 @@ namespace TABCoopMod.Sync
             _versionMismatchAlertedKeys.Clear();
             _pendingVersionMismatchAlert = null;
             _externalModsBannerLogged = false;
+            _lastExternalModsAuditTicks = -100000.0;
             RefreshLocalExternalModsConflict();
             SteamLobbyError = string.Empty;
             _pendingSteamLobbyErrorAlert = null;

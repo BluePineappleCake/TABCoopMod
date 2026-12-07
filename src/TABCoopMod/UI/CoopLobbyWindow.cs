@@ -994,7 +994,7 @@ namespace TABCoopMod.UI
         {
             if (_window == null || _isClosing) return;
 
-            CoopSessionManager.RefreshLocalExternalModsConflict();
+            CoopSessionManager.RefreshLocalExternalModsConflictIfDue();
             bool inSession = CoopSessionManager.IsSessionActive;
             RefreshHeaderAndConnections(inSession);
 

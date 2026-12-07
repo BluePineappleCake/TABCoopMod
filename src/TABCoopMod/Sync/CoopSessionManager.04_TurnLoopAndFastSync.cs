@@ -1351,7 +1351,9 @@ namespace TABCoopMod.Sync
                     double peerRttMs = IsFastLocalPath ? 0.0 : Math.Max(0.0, ResolveHostSidePeerRtt(p.PlayerId, now));
                     int transitTicks = (int)Math.Round((peerRttMs + Math.Min(ageMs, 65.0)) / effTickMs);
                     transitTicks = Math.Max(0, Math.Min(8, transitTicks));
-                    int preSyncCushion = (EnableAsyncPosAlign && !IsStrictMode) ? Math.Min(4, InputDelayTicks + 1) : 0;
+                    int preSyncCushion = (EnableAsyncPosAlign && !IsStrictMode)
+                        ? (IsFastLocalPath ? 1 : Math.Min(4, InputDelayTicks + 1))
+                        : 0;
                     int netLag = Math.Max(0, rawLag - transitTicks - preSyncCushion);
                     _peerSmoothedMsptMs.TryGetValue(p.PlayerId, out double peerMspt);
 
@@ -1378,23 +1380,20 @@ namespace TABCoopMod.Sync
         /// per-peer RTT + report transit ticks) and smoothed Client MSPT rate matching, avoiding false
         /// slowdowns on Virtual LAN / WAN links and eliminating sawtooth 9t hard-stop stalls.
         /// </summary>
-        internal static void GetHostPaceAdjustment(out double paceMultiplier, out int maxTicks)
+        internal static void ComputeHostBackpressureAdjustment(
+            double gameSpeed,
+            int netLagTicks,
+            double slowPeerMspt,
+            double peerFrameMs,
+            bool slowTickRegime,
+            out double paceMultiplier,
+            out int maxTicks)
         {
             paceMultiplier = 1.0;
-            double gameSpeed = DXGame.Current?.GameSpeed ?? 1.0;
             int speedCeil = gameSpeed > 1.05 ? Math.Max(2, (int)Math.Ceiling(gameSpeed)) : 1;
             maxTicks = speedCeil > 1 ? Math.Min(16, speedCeil + 2) : 3;
 
-            if (!IsSessionActive || !IsInSyncedLevel || Transport == null || !Transport.IsHost)
-                return;
-            if (LockstepClock.PausedBySession || _awaitingClientSnapshotAck || _hostWaitingOwnReload
-                || Testing.DeterministicReplayVerifier.IsRunning)
-                return;
-            if (!TryGetSlowestClientLagInfo(out byte slowPid, out int netLagTicks, out _, out _, out double slowPeerMspt))
-                return;
-
             double baseStepMs = LockstepClock.MsPerLogicTick / Math.Max(0.1, gameSpeed);
-            bool slowTickRegime = DeterministicSandboxPatches.DiagAvgTickLogicMs > 30.0 || slowPeerMspt > 34.0;
             int holdNetLag = speedCeil > 1
                 ? Math.Max(12, speedCeil * 4 + 4)
                 : (slowTickRegime ? 14 : 11);
@@ -1415,7 +1414,7 @@ namespace TABCoopMod.Sync
                 double peerEffectiveStepMs = slowPeerMspt;
                 double clientSmoothTicksPerFrame = speedCeil > 1 ? Math.Max(2.0, speedCeil) : 2.0;
                 if (netLagTicks >= 5
-                    && _peerSmoothedFrameMs.TryGetValue(slowPid, out double peerFrameMs)
+                    && peerFrameMs > 0.0
                     && (peerFrameMs / clientSmoothTicksPerFrame) > peerEffectiveStepMs)
                 {
                     double frameStepMs = peerFrameMs / clientSmoothTicksPerFrame;
@@ -1434,6 +1433,42 @@ namespace TABCoopMod.Sync
                     ? Math.Max(1, (speedCeil + 1) / 2)
                     : (netLagTicks >= holdNetLag - 2 ? 1 : 2);
             }
+            else if (netLagTicks >= Math.Max(2, startBackpressureLag - 1)
+                     && slowPeerMspt > baseStepMs * 1.08
+                     && baseStepMs > 1.0)
+            {
+                // Early gentle rate matching when smoothed peer MSPT already exceeds the tick budget,
+                // preventing 0 -> startBackpressureLag sawtooth bursts into holdNetLag.
+                double gentleRateMult = Math.Min(1.85, (slowPeerMspt * 1.01) / baseStepMs);
+                paceMultiplier = Math.Max(1.0, gentleRateMult);
+            }
+        }
+
+        internal static void GetHostPaceAdjustment(out double paceMultiplier, out int maxTicks)
+        {
+            paceMultiplier = 1.0;
+            double gameSpeed = DXGame.Current?.GameSpeed ?? 1.0;
+            int speedCeil = gameSpeed > 1.05 ? Math.Max(2, (int)Math.Ceiling(gameSpeed)) : 1;
+            maxTicks = speedCeil > 1 ? Math.Min(16, speedCeil + 2) : 3;
+
+            if (!IsSessionActive || !IsInSyncedLevel || Transport == null || !Transport.IsHost)
+                return;
+            if (LockstepClock.PausedBySession || _awaitingClientSnapshotAck || _hostWaitingOwnReload
+                || Testing.DeterministicReplayVerifier.IsRunning)
+                return;
+            if (!TryGetSlowestClientLagInfo(out byte slowPid, out int netLagTicks, out _, out _, out double slowPeerMspt))
+                return;
+
+            bool slowTickRegime = DeterministicSandboxPatches.DiagAvgTickLogicMs > 30.0 || slowPeerMspt > 34.0;
+            _peerSmoothedFrameMs.TryGetValue(slowPid, out double peerFrameMs);
+            ComputeHostBackpressureAdjustment(
+                gameSpeed,
+                netLagTicks,
+                slowPeerMspt,
+                peerFrameMs,
+                slowTickRegime,
+                out paceMultiplier,
+                out maxTicks);
         }
 
         private static void LogPeriodicLatencyStats()

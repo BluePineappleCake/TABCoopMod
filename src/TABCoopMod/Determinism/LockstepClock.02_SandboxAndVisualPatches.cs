@@ -538,6 +538,51 @@ namespace TABCoopMod.Determinism
         //    (e.g. two windows side-by-side) or GameSpeed > 1x, outer UpdateGameLogic_Prefix steps
         //    up to 8 sequential single-tick passes per frame, running physics + turn flush + hashing
         //    + PostMethods between every tick to preserve bit-identical interleaving.
+        internal const int ClientCushionMode_Normal = 0;
+        internal const int ClientCushionMode_SoftPace = 1;
+        internal const int ClientCushionMode_HoldCushion = 2;
+        internal const int ClientCushionMode_HoldGate = 3;
+
+        internal static int EvaluateClientCushionPacing(
+            int readyAhead,
+            int preSyncCushion,
+            out int maxTicksCap,
+            out double paceMultiplier,
+            out bool markGateBlocked)
+        {
+            if (readyAhead < 0)
+            {
+                maxTicksCap = 0;
+                paceMultiplier = 1.0;
+                markGateBlocked = true;
+                return ClientCushionMode_HoldGate;
+            }
+
+            int effectiveAhead = readyAhead - preSyncCushion;
+            if (effectiveAhead == -1 && preSyncCushion >= 1)
+            {
+                // 1 tick shy of ideal pre-sync cushion while readyAhead >= 0: gently slow consumption
+                // instead of zero-tick stalling & wiping the monotonic pacing accumulator.
+                maxTicksCap = 1;
+                paceMultiplier = 1.30;
+                markGateBlocked = false;
+                return ClientCushionMode_SoftPace;
+            }
+
+            if (effectiveAhead < 0)
+            {
+                maxTicksCap = 0;
+                paceMultiplier = 1.0;
+                markGateBlocked = false;
+                return ClientCushionMode_HoldCushion;
+            }
+
+            maxTicksCap = 1;
+            paceMultiplier = 1.0;
+            markGateBlocked = false;
+            return ClientCushionMode_Normal;
+        }
+
         [HarmonyPatch(typeof(DXGame), "UpdateGameLogic")]
         [HarmonyPrefix]
         public static bool UpdateGameLogic_Prefix(DXGame __instance)
@@ -656,10 +701,6 @@ namespace TABCoopMod.Determinism
 
             int maxTicksThisFrame = 1;
             bool isHost = inCoop && Sync.CoopSessionManager.Transport != null && Sync.CoopSessionManager.Transport.IsHost;
-            bool isHeavySingleTick = __instance.GameSpeed <= 1.05
-                && !Testing.TestHarnessConfig.DisableAsyncTick
-                && !Testing.DeterministicReplayVerifier.IsRunning
-                && (DiagAvgTickLogicMs >= 15.0 || (DiagAvgTickLogicMs + DiagAvgPhysicsMs * 0.4) >= 16.0);
             if (inCoop)
             {
                 if (isHost)
@@ -690,16 +731,28 @@ namespace TABCoopMod.Determinism
                         : 1;
                     int preSyncCushion = Sync.CoopSessionManager.GetClientPreLogicPhysicsCushionTicks(curTick);
                     int effectiveAhead = readyAhead - preSyncCushion;
-                    if (readyAhead < 0)
+                    int cushionMode = EvaluateClientCushionPacing(
+                        readyAhead,
+                        preSyncCushion,
+                        out int cushionCap,
+                        out double cushionPace,
+                        out bool markGateBlocked);
+                    if (cushionMode == ClientCushionMode_HoldGate)
                     {
-                        LastClientNetGateBlockTs = System.Diagnostics.Stopwatch.GetTimestamp();
+                        if (markGateBlocked)
+                            LastClientNetGateBlockTs = System.Diagnostics.Stopwatch.GetTimestamp();
                         maxTicksThisFrame = 0;
                     }
-                    else if (effectiveAhead < 0)
+                    else if (cushionMode == ClientCushionMode_SoftPace)
                     {
-                        // Soft pre-sync cushion: hold Client InputDelayTicks+1 behind ReadyThrough so Host's
-                        // ZombieMidpointSync + collided-body pre-sync packets arrive BEFORE UpdateGameLogic executes.
-                        LockstepClock.ResetHostTickPacing();
+                        maxTicksThisFrame = LockstepClock.ConsumeHostRealTimeTicks(
+                            __instance.GameSpeed,
+                            maxTicks: cushionCap,
+                            paceMultiplier: cushionPace);
+                    }
+                    else if (cushionMode == ClientCushionMode_HoldCushion)
+                    {
+                        // Hold briefly for collided-body pre-sync without resetting _nextHostRealTickMs.
                         maxTicksThisFrame = 0;
                     }
                     else
@@ -1588,6 +1641,18 @@ namespace TABCoopMod.Determinism
         // DXSystem.OnFinishFrame() and ProcessInputEvents(false) (mouse clicks/moves/hotkeys, command UI
         // CanExecute/IsVisible, Structure diagonal/EntitiesOfType checks, OCellAreaCursor). Flush any in-flight
         // async tick BEFORE FinishFrame touches simulation collections, FactionContextManager, or templates.
+        internal static double ComputeCatchupFrameBudgetMs(
+            double gameSpeed,
+            double estSingleTickMs,
+            bool isClientCatchingUp)
+        {
+            if (gameSpeed > 1.05)
+                return Math.Min(120.0, 28.0 * Math.Min(5.0, gameSpeed));
+            if (isClientCatchingUp)
+                return 76.0;
+            return estSingleTickMs >= 26.0 ? 52.0 : 62.0;
+        }
+
         private static void RunBoundedPostRenderCatchupTicks(DXGame game, int requestedExtraTicks, double frameEntryMs)
         {
             if (requestedExtraTicks <= 0 || game == null || game.Disposing) return;
@@ -1614,22 +1679,12 @@ namespace TABCoopMod.Determinism
             double swFreqMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             double estSingleTickMs = Math.Max(4.0, DiagAvgTickLogicMs + DiagAvgPhysicsMs * 0.4);
 
-            // Preserve >=12-13 FPS camera/UI responsiveness at 1x while allowing full multi-tick catchup
-            // across VSync boundaries, slow GPU render frames, and >1x fast-forward speeds.
-            double maxFrameTotalMs;
-            if (game.GameSpeed > 1.05)
-            {
-                maxFrameTotalMs = Math.Min(185.0, 32.0 * Math.Min(6.0, game.GameSpeed));
-            }
-            else if (!isHost && inCoop && LockstepClock.TickGate is TurnInputTickGate cGate
-                     && (cGate.ReadyThrough - game.IAIterationInt - Sync.CoopSessionManager.InputDelayTicks) >= 4)
-            {
-                maxFrameTotalMs = 92.0;
-            }
-            else
-            {
-                maxFrameTotalMs = 78.0;
-            }
+            // Preserve camera/UI smoothness while allowing multi-tick catchup across VSync boundaries,
+            // Client lag, and fast-forward speeds. When CPU MSPT is already near/past 33ms at 1x, avoid
+            // chaining extra synchronous MainThread ticks that halve render FPS without raising TPS.
+            bool clientCatchingUp = !isHost && inCoop && LockstepClock.TickGate is TurnInputTickGate cGate
+                && (cGate.ReadyThrough - game.IAIterationInt - Sync.CoopSessionManager.InputDelayTicks) >= 4;
+            double maxFrameTotalMs = ComputeCatchupFrameBudgetMs(game.GameSpeed, estSingleTickMs, clientCatchingUp);
 
             int extraRan = 0;
             for (int step = 0; step < requestedExtraTicks; step++)
@@ -2468,26 +2523,27 @@ namespace TABCoopMod.Determinism
             if (scene == null)
                 return;
 
+            bool isVisibleMeter = meter.Scene != null
+                || (_fastIsShowAllMeters != null && _fastIsShowAllMeters() && scene.CameraArea.Width <= 100f)
+                || (_fastGetMouseEntity != null && ReferenceEquals(_fastGetMouseEntity(), ent));
+            if (!isVisibleMeter)
+                return;
+
             int renderIter = scene.Render_Iteration;
             int epoch = Volatile.Read(ref _meterCacheEpoch);
+            PointF worldPos = _fastGetRawPos != null ? _fastGetRawPos(ent) : ent.Position;
             if (meter.TagInternal is MeterVisualPosCache existing)
             {
-                existing.WorldPos = _fastGetRawPos != null ? _fastGetRawPos(ent) : ent.Position;
+                existing.WorldPos = worldPos;
                 existing.Epoch = epoch;
                 Volatile.Write(ref existing.FrameId, renderIter);
                 return;
             }
 
-            bool shouldAttach = meter.Scene != null
-                || (_fastIsShowAllMeters != null && _fastIsShowAllMeters() && scene.CameraArea.Width <= 100f)
-                || (_fastGetMouseEntity != null && ReferenceEquals(_fastGetMouseEntity(), ent));
-            if (!shouldAttach)
-                return;
-
             var created = new MeterVisualPosCache
             {
                 Epoch = epoch,
-                WorldPos = _fastGetRawPos != null ? _fastGetRawPos(ent) : ent.Position,
+                WorldPos = worldPos,
                 FrameId = renderIter
             };
             _fastSetTagInternal(meter, created);

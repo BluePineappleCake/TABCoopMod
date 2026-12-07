@@ -1459,6 +1459,30 @@ namespace TABCoopMod.Determinism
             }
         }
 
+        internal static int ComputeEffectivePhys1WorkerCount(
+            int sliceTotal,
+            int activeUpdateCount,
+            bool hasActiveUpdateCount,
+            int dormantCount,
+            int parkedKinematicCount,
+            int configuredWorkers)
+        {
+            if (sliceTotal < 512 || configuredWorkers <= 1)
+                return 1;
+
+            // DXPhysicWorld.Bodies includes static buildings/walls, sensors, dormant zombies,
+            // and parked kinematic bodies. Estimate actual awake moving bodies so early/mid-game
+            // scenes with lots of walls don't pay Parallel.For + ThreadPool contention overhead.
+            int estAwake = hasActiveUpdateCount
+                ? Math.Min(sliceTotal, Math.Max(0, activeUpdateCount - dormantCount - parkedKinematicCount))
+                : Math.Max(0, sliceTotal - dormantCount - parkedKinematicCount);
+            if (estAwake < 512)
+                return 1;
+            if (estAwake < 1200)
+                return Math.Min(configuredWorkers, 2);
+            return Math.Min(MaxWorkers, configuredWorkers);
+        }
+
         internal static bool TryRunParallelStartUpdatePhysics(int start, int end)
         {
             if (!OptPhysBridgeParActive) return false;
@@ -1473,10 +1497,14 @@ namespace TABCoopMod.Determinism
             ApplyPendingKinematicTransitions();
 
             int total = end - start;
-            if (total < 512)
-                return false;
-
-            int workerCount = Math.Min(MaxWorkers, Math.Max(1, TestHarnessConfig.ParallelWorkers));
+            bool hasActive = ActiveUpdateEntityManager.TryGetActiveSnapshot(out _, out int activeUpdateCount);
+            int workerCount = ComputeEffectivePhys1WorkerCount(
+                total,
+                activeUpdateCount,
+                hasActive,
+                ZombieSimulationLodManager.CurrentOrLastDormantZombieCount,
+                _kinematicCount,
+                Math.Min(MaxWorkers, Math.Max(1, TestHarnessConfig.ParallelWorkers)));
             if (workerCount <= 1)
                 return false;
 
@@ -2419,6 +2447,8 @@ namespace TABCoopMod.Determinism
             public uint OrigCollisionMask;
         }
 
+        private const int MaxParksPerPhysicsStep = 384;
+
         private struct PendingKinematicOp
         {
             public DXEntity Entity;
@@ -2428,15 +2458,22 @@ namespace TABCoopMod.Determinism
         private static readonly object _kinematicStagingLock = new object();
         private static readonly Dictionary<DXEntity, bool> _stagedKinematicDesired =
             new Dictionary<DXEntity, bool>(4096);
+        // Lock-free O(1) state mirror indexed by DXEntity._Index storing Entity.ID (IntPtr on x64)
+        // when staged for parking, or IntPtr.Zero otherwise. Survives pooled _Index reuse cleanly.
+        private static IntPtr[] _stagedDesiredIdByRawIdx = new IntPtr[65536];
         private static readonly List<PendingKinematicOp> _pendingKinematicOps =
             new List<PendingKinematicOp>(1024);
+        private static readonly List<DXEntity> _deferredParkOps =
+            new List<DXEntity>(1024);
+        private static int _deferredParkHead;
         private static volatile int _pendingKinematicOpCount;
 
         private static readonly Dictionary<DXEntity, ParkedKinematicBody> _kinematicByEntity =
             new Dictionary<DXEntity, ParkedKinematicBody>(4096);
-        private static readonly List<DXEntity> _kinematicOrdered = new List<DXEntity>(4096);
+        private static List<DXEntity> _kinematicOrdered = new List<DXEntity>(4096);
+        private static List<DXEntity> _kinematicMergeScratch = new List<DXEntity>(4096);
+        private static readonly List<DXEntity> _newlyParkedBatch = new List<DXEntity>(512);
         private static volatile int _kinematicCount;
-        private static bool _kinematicOrderDirty;
         private static volatile bool _farKinematicEngaged;
         private static byte[] _crowdCellCount = Array.Empty<byte>();
         private static byte[] _farZone10Mask = new byte[128 * 128]; // 1 when Chebyshev <= 10 tiles (40 cells) from player
@@ -2530,6 +2567,123 @@ namespace TABCoopMod.Determinism
             return _kinematicCount > 0 && ent != null && _kinematicByEntity.ContainsKey(ent);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool TryReadFastDesiredPark(DXEntity entity, int rawIndex, out bool desired)
+        {
+            desired = false;
+            if (IntPtr.Size != 8 || rawIndex < 0 || entity == null)
+                return false;
+            ulong id = entity.ID;
+            if (id == 0UL)
+                return false;
+            IntPtr[] arr = Volatile.Read(ref _stagedDesiredIdByRawIdx);
+            if ((uint)rawIndex >= (uint)arr.Length)
+                return false;
+            desired = Volatile.Read(ref arr[rawIndex]) == new IntPtr(unchecked((long)id));
+            return true;
+        }
+
+        private static void WriteStagedDesiredIdLocked(DXEntity entity, int rawIndex, bool desired)
+        {
+            if (IntPtr.Size != 8 || entity == null)
+                return;
+            if (rawIndex < 0 && _fastGetRawIndex != null)
+                rawIndex = _fastGetRawIndex(entity);
+            if (rawIndex < 0)
+                return;
+
+            IntPtr[] arr = _stagedDesiredIdByRawIdx;
+            if (rawIndex >= arr.Length)
+            {
+                if (!desired)
+                    return;
+                int newLen = Math.Max(rawIndex + 4096, arr.Length * 2);
+                var next = new IntPtr[newLen];
+                Array.Copy(arr, next, arr.Length);
+                Volatile.Write(ref _stagedDesiredIdByRawIdx, next);
+                arr = next;
+            }
+            IntPtr val = desired && entity.ID != 0UL ? new IntPtr(unchecked((long)entity.ID)) : IntPtr.Zero;
+            Volatile.Write(ref arr[rawIndex], val);
+        }
+
+        private static readonly Comparer<DXEntity> _kinematicIdComparer =
+            Comparer<DXEntity>.Create(CompareEntityIdsForKinematic);
+
+        private static int CompareEntityIdsForKinematic(DXEntity a, DXEntity b)
+        {
+            ulong idA = a != null ? a.ID : ulong.MaxValue;
+            ulong idB = b != null ? b.ID : ulong.MaxValue;
+            return idA.CompareTo(idB);
+        }
+
+        internal static void MergeSortedEntitiesById(
+            ref List<DXEntity> existingSorted,
+            List<DXEntity> newlyParked,
+            ref List<DXEntity> mergeScratch)
+        {
+            if (newlyParked == null || newlyParked.Count == 0)
+                return;
+            if (newlyParked.Count > 1)
+                newlyParked.Sort(_kinematicIdComparer);
+
+            if (existingSorted.Count == 0)
+            {
+                existingSorted.AddRange(newlyParked);
+                return;
+            }
+
+            DXEntity lastExisting = existingSorted[existingSorted.Count - 1];
+            DXEntity firstNew = newlyParked[0];
+            if (lastExisting != null && firstNew != null && lastExisting.ID <= firstNew.ID)
+            {
+                existingSorted.AddRange(newlyParked);
+                return;
+            }
+
+            int n = existingSorted.Count;
+            int k = newlyParked.Count;
+            if (mergeScratch == null)
+                mergeScratch = new List<DXEntity>(n + k);
+            else
+            {
+                mergeScratch.Clear();
+                if (mergeScratch.Capacity < n + k)
+                    mergeScratch.Capacity = n + k;
+            }
+
+            int i = 0, j = 0;
+            while (i < n && j < k)
+            {
+                DXEntity a = existingSorted[i];
+                DXEntity b = newlyParked[j];
+                ulong idA = a != null ? a.ID : ulong.MaxValue;
+                ulong idB = b != null ? b.ID : ulong.MaxValue;
+                if (idA <= idB)
+                {
+                    mergeScratch.Add(a);
+                    i++;
+                }
+                else
+                {
+                    mergeScratch.Add(b);
+                    j++;
+                }
+            }
+            while (i < n) mergeScratch.Add(existingSorted[i++]);
+            while (j < k) mergeScratch.Add(newlyParked[j++]);
+
+            var tmp = existingSorted;
+            existingSorted = mergeScratch;
+            mergeScratch = tmp;
+            mergeScratch.Clear();
+        }
+
+        private static void MergeNewlyParkedIntoOrdered(List<DXEntity> newlyParked)
+        {
+            MergeSortedEntitiesById(ref _kinematicOrdered, newlyParked, ref _kinematicMergeScratch);
+        }
+
         internal static void UpdateZombieKinematicEligibility(
             DXEntity entity,
             int rawIndex,
@@ -2557,22 +2711,32 @@ namespace TABCoopMod.Determinism
             else if ((uint)tileIdx < (uint)_farZone10Mask.Length && _farZone10Mask[tileIdx] == 0)
             {
                 var body = entity.Body;
-                shouldPark = body != null && body.Handle != IntPtr.Zero && entity.PhysicalType == DXBodyType.Dynamic;
+                shouldPark = body != null && body.Handle != IntPtr.Zero && entity.PhysicalType == DXBodyType.Dynamic && entity.ID != 0UL;
             }
             else
             {
                 return; // Inside hysteresis band (35..40 cells): keep current state
             }
 
+            if (TryReadFastDesiredPark(entity, rawIndex, out bool fastDesired) && fastDesired == shouldPark)
+                return;
+
             lock (_kinematicStagingLock)
             {
                 if (_stagedKinematicDesired.TryGetValue(entity, out bool curDesired) && curDesired == shouldPark)
+                {
+                    WriteStagedDesiredIdLocked(entity, rawIndex, shouldPark);
                     return;
+                }
                 if (!shouldPark && !_stagedKinematicDesired.ContainsKey(entity))
+                {
+                    WriteStagedDesiredIdLocked(entity, rawIndex, false);
                     return;
+                }
                 _stagedKinematicDesired[entity] = shouldPark;
+                WriteStagedDesiredIdLocked(entity, rawIndex, shouldPark);
                 _pendingKinematicOps.Add(new PendingKinematicOp { Entity = entity, ShouldPark = shouldPark });
-                _pendingKinematicOpCount = _pendingKinematicOps.Count;
+                _pendingKinematicOpCount = _pendingKinematicOps.Count + (_deferredParkOps.Count - _deferredParkHead);
             }
         }
 
@@ -2580,13 +2744,21 @@ namespace TABCoopMod.Determinism
         {
             if (entity == null) return;
             if (_kinematicCount == 0 && _pendingKinematicOpCount == 0) return;
+            int rawIdx = _fastGetRawIndex != null ? _fastGetRawIndex(entity) : -1;
+            if (TryReadFastDesiredPark(entity, rawIdx, out bool fastDesired) && !fastDesired)
+                return;
+
             lock (_kinematicStagingLock)
             {
                 if (!_stagedKinematicDesired.TryGetValue(entity, out bool curDesired) || !curDesired)
+                {
+                    WriteStagedDesiredIdLocked(entity, rawIdx, false);
                     return;
+                }
                 _stagedKinematicDesired[entity] = false;
+                WriteStagedDesiredIdLocked(entity, rawIdx, false);
                 _pendingKinematicOps.Add(new PendingKinematicOp { Entity = entity, ShouldPark = false });
-                _pendingKinematicOpCount = _pendingKinematicOps.Count;
+                _pendingKinematicOpCount = _pendingKinematicOps.Count + (_deferredParkOps.Count - _deferredParkHead);
             }
         }
 
@@ -2601,8 +2773,10 @@ namespace TABCoopMod.Determinism
             if (_pendingKinematicOpCount == 0)
                 return;
 
+            _newlyParkedBatch.Clear();
             lock (_kinematicStagingLock)
             {
+                int addedParks = 0;
                 for (int i = 0; i < _pendingKinematicOps.Count; i++)
                 {
                     var op = _pendingKinematicOps[i];
@@ -2611,28 +2785,75 @@ namespace TABCoopMod.Determinism
                     if (op.ShouldPark && !ent.Disposed)
                     {
                         if (_stagedKinematicDesired.TryGetValue(ent, out bool want) && want)
-                            ParkKinematicBodyOnPhysicsThread(ent);
+                        {
+                            _deferredParkOps.Add(ent);
+                            addedParks++;
+                        }
                     }
                     else
                     {
                         UnparkKinematicBodyOnPhysicsThread(ent);
                         _stagedKinematicDesired.Remove(ent);
+                        WriteStagedDesiredIdLocked(ent, -1, false);
                     }
                 }
                 _pendingKinematicOps.Clear();
-                _pendingKinematicOpCount = 0;
+
+                if (addedParks > 0 && (_deferredParkOps.Count - _deferredParkHead) > MaxParksPerPhysicsStep)
+                {
+                    _deferredParkOps.Sort(_deferredParkHead, _deferredParkOps.Count - _deferredParkHead, _kinematicIdComparer);
+                }
+
+                int parksDone = 0;
+                while (_deferredParkHead < _deferredParkOps.Count)
+                {
+                    DXEntity ent = _deferredParkOps[_deferredParkHead];
+                    if (ent == null || ent.Disposed || !_stagedKinematicDesired.TryGetValue(ent, out bool want) || !want)
+                    {
+                        _deferredParkHead++;
+                        continue;
+                    }
+                    if (parksDone >= MaxParksPerPhysicsStep)
+                        break;
+
+                    _deferredParkHead++;
+                    if (ParkKinematicBodyOnPhysicsThread(ent))
+                    {
+                        _newlyParkedBatch.Add(ent);
+                        parksDone++;
+                    }
+                }
+
+                if (_deferredParkHead >= _deferredParkOps.Count)
+                {
+                    _deferredParkOps.Clear();
+                    _deferredParkHead = 0;
+                }
+                else if (_deferredParkHead >= 1024)
+                {
+                    _deferredParkOps.RemoveRange(0, _deferredParkHead);
+                    _deferredParkHead = 0;
+                }
+
+                _pendingKinematicOpCount = _deferredParkOps.Count - _deferredParkHead;
+            }
+
+            if (_newlyParkedBatch.Count > 0)
+            {
+                MergeNewlyParkedIntoOrdered(_newlyParkedBatch);
+                _newlyParkedBatch.Clear();
             }
         }
 
-        private static void ParkKinematicBodyOnPhysicsThread(DXEntity entity)
+        private static bool ParkKinematicBodyOnPhysicsThread(DXEntity entity)
         {
             if (_kinematicByEntity.ContainsKey(entity))
-                return;
+                return false;
             var body = entity.Body;
             if (body == null || body.Handle == IntPtr.Zero || entity.PhysicalType != DXBodyType.Dynamic)
-                return;
+                return false;
             if (System.Runtime.InteropServices.Marshal.ReadIntPtr(body.Handle, 0x88) == IntPtr.Zero)
-                return;
+                return false;
 
             uint col = body.CollisionMask;
             // Keep CategoryMask intact so spatial queries (Space_BBQuery / Space_RayCast) stay 100% consistent!
@@ -2647,9 +2868,8 @@ namespace TABCoopMod.Determinism
                 Body = body,
                 OrigCollisionMask = col != 0u ? col : entity.BodyCollisionMask
             };
-            _kinematicOrdered.Add(entity);
-            _kinematicOrderDirty = true;
             _kinematicCount = _kinematicByEntity.Count;
+            return true;
         }
 
         private static void UnparkKinematicBodyOnPhysicsThread(DXEntity entity)
@@ -2683,9 +2903,13 @@ namespace TABCoopMod.Determinism
             lock (_kinematicStagingLock)
             {
                 _pendingKinematicOps.Clear();
+                _deferredParkOps.Clear();
+                _deferredParkHead = 0;
                 _pendingKinematicOpCount = 0;
                 _stagedKinematicDesired.Clear();
+                Array.Clear(_stagedDesiredIdByRawIdx, 0, _stagedDesiredIdByRawIdx.Length);
             }
+            _newlyParkedBatch.Clear();
             if (_kinematicCount == 0) return;
             for (int i = 0; i < _kinematicOrdered.Count; i++)
             {
@@ -2695,8 +2919,8 @@ namespace TABCoopMod.Determinism
             }
             _kinematicByEntity.Clear();
             _kinematicOrdered.Clear();
+            _kinematicMergeScratch.Clear();
             _kinematicCount = 0;
-            _kinematicOrderDirty = false;
             _farKinematicEngaged = false;
         }
 
@@ -2704,17 +2928,6 @@ namespace TABCoopMod.Determinism
         {
             if (_kinematicCount == 0 || !IsFarKinematicEngaged || _fastGetKinematicInfo == null)
                 return;
-
-            if (_kinematicOrderDirty)
-            {
-                _kinematicOrdered.Sort((a, b) =>
-                {
-                    ulong idA = a != null ? a.ID : ulong.MaxValue;
-                    ulong idB = b != null ? b.ID : ulong.MaxValue;
-                    return idA.CompareTo(idB);
-                });
-                _kinematicOrderDirty = false;
-            }
 
             int nCells = DXWorldGrid.NCells;
             if (nCells <= 1) return;
@@ -2740,7 +2953,11 @@ namespace TABCoopMod.Determinism
                 if (!_fastGetKinematicInfo(ent, out PointF dest, out float speed, out uint pathMask, out bool hasWaypoints))
                 {
                     UnparkKinematicBodyOnPhysicsThread(ent);
-                    lock (_kinematicStagingLock) { _stagedKinematicDesired.Remove(ent); }
+                    lock (_kinematicStagingLock)
+                    {
+                        _stagedKinematicDesired.Remove(ent);
+                        WriteStagedDesiredIdLocked(ent, -1, false);
+                    }
                     writeIdx--;
                     continue;
                 }
@@ -2883,13 +3100,18 @@ namespace TABCoopMod.Determinism
             lock (_kinematicStagingLock)
             {
                 _pendingKinematicOps.Clear();
+                _deferredParkOps.Clear();
+                _deferredParkHead = 0;
                 _pendingKinematicOpCount = 0;
                 _stagedKinematicDesired.Clear();
+                Array.Clear(_stagedDesiredIdByRawIdx, 0, _stagedDesiredIdByRawIdx.Length);
             }
+            _newlyParkedBatch.Clear();
             _kinematicByEntity.Clear();
             _kinematicOrdered.Clear();
+            _kinematicMergeScratch.Clear();
             _kinematicCount = 0;
-            _kinematicOrderDirty = false;
+            _farKinematicEngaged = false;
             _farKinematicEngaged = false;
         }
 

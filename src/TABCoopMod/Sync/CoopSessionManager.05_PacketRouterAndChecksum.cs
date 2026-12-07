@@ -2517,6 +2517,8 @@ namespace TABCoopMod.Sync
                     }
                 }
             }
+            if (IsFastLocalPath)
+                return 1;
             return Math.Min(4, Math.Max(1, InputDelayTicks + 1));
         }
 

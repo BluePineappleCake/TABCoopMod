@@ -363,5 +363,100 @@ namespace TABCoopMod.Tests
             Assert.False(TABCoopMod.Core.GameBridge.IsEntityRefListResolvedAndNonEmpty(refList, _ => null));
             Assert.False(TABCoopMod.Core.GameBridge.IsEntityRefListResolvedAndNonEmpty(null, _ => null));
         }
+
+        [Fact]
+        public void SwarmOptM2AndM6_WorkerGatingAndIncrementalMerge_ScaleCleanly()
+        {
+            // Early/mid game with 900 physics bodies (walls/buildings/sensors) but <512 awake movers stays single-threaded.
+            Assert.Equal(1, SwarmAlgorithmicOptManager.ComputeEffectivePhys1WorkerCount(
+                sliceTotal: 900,
+                activeUpdateCount: 320,
+                hasActiveUpdateCount: true,
+                dormantCount: 140,
+                parkedKinematicCount: 0,
+                configuredWorkers: 4));
+
+            // Mid-size battle (512..1199 awake movers) caps at 2 workers so RenderFrame keeps ThreadPool headroom.
+            Assert.Equal(2, SwarmAlgorithmicOptManager.ComputeEffectivePhys1WorkerCount(
+                sliceTotal: 3200,
+                activeUpdateCount: 2800,
+                hasActiveUpdateCount: true,
+                dormantCount: 1600,
+                parkedKinematicCount: 400,
+                configuredWorkers: 4));
+
+            // Large/late-game swarm (>=1200 awake movers) engages full configured worker count.
+            Assert.Equal(4, SwarmAlgorithmicOptManager.ComputeEffectivePhys1WorkerCount(
+                sliceTotal: 15000,
+                activeUpdateCount: 14500,
+                hasActiveUpdateCount: true,
+                dormantCount: 2000,
+                parkedKinematicCount: 4000,
+                configuredWorkers: 4));
+
+            // Incremental sorted merge preserves ascending ID order on both append fast path and interleaved merge.
+            var existing = new List<DXVision.DXEntity>
+            {
+                new DXVision.DXEntity { ID = 10UL },
+                new DXVision.DXEntity { ID = 30UL },
+                new DXVision.DXEntity { ID = 50UL }
+            };
+            var scratch = new List<DXVision.DXEntity>();
+
+            var interleavedBatch = new List<DXVision.DXEntity>
+            {
+                new DXVision.DXEntity { ID = 40UL },
+                new DXVision.DXEntity { ID = 5UL },
+                new DXVision.DXEntity { ID = 25UL }
+            };
+            SwarmAlgorithmicOptManager.MergeSortedEntitiesById(ref existing, interleavedBatch, ref scratch);
+            Assert.Equal(new[] { 5UL, 10UL, 25UL, 30UL, 40UL, 50UL }, existing.ConvertAll(e => e.ID));
+
+            var appendBatch = new List<DXVision.DXEntity>
+            {
+                new DXVision.DXEntity { ID = 80UL },
+                new DXVision.DXEntity { ID = 60UL }
+            };
+            SwarmAlgorithmicOptManager.MergeSortedEntitiesById(ref existing, appendBatch, ref scratch);
+            Assert.Equal(new[] { 5UL, 10UL, 25UL, 30UL, 40UL, 50UL, 60UL, 80UL }, existing.ConvertAll(e => e.ID));
+        }
+
+        [Fact]
+        public void ClientCushionAndFrameBudget_EliminateSingleTickBrakeStalls()
+        {
+            Assert.Equal(
+                DeterministicSandboxPatches.ClientCushionMode_HoldGate,
+                DeterministicSandboxPatches.EvaluateClientCushionPacing(-1, 2, out int cap0, out _, out bool blocked0));
+            Assert.Equal(0, cap0);
+            Assert.True(blocked0);
+
+            // 1 tick shy of pre-sync cushion with readyAhead >= 1 uses smooth SoftPace instead of 0-tick freeze.
+            Assert.Equal(
+                DeterministicSandboxPatches.ClientCushionMode_SoftPace,
+                DeterministicSandboxPatches.EvaluateClientCushionPacing(1, 2, out int cap1, out double pace1, out bool blocked1));
+            Assert.Equal(1, cap1);
+            Assert.True(pace1 > 1.0 && pace1 < 1.5);
+            Assert.False(blocked1);
+
+            Assert.Equal(
+                DeterministicSandboxPatches.ClientCushionMode_HoldCushion,
+                DeterministicSandboxPatches.EvaluateClientCushionPacing(0, 2, out int cap2, out _, out bool blocked2));
+            Assert.Equal(0, cap2);
+            Assert.False(blocked2);
+
+            Assert.Equal(
+                DeterministicSandboxPatches.ClientCushionMode_Normal,
+                DeterministicSandboxPatches.EvaluateClientCushionPacing(2, 2, out int cap3, out double pace3, out bool blocked3));
+            Assert.Equal(1, cap3);
+            Assert.Equal(1.0, pace3);
+            Assert.False(blocked3);
+
+            // Post-render catchup budget avoids chaining synchronous heavy 1x ticks while supporting >1x speed.
+            Assert.Equal(52.0, DeterministicSandboxPatches.ComputeCatchupFrameBudgetMs(1.0, 30.0, isClientCatchingUp: false));
+            Assert.Equal(62.0, DeterministicSandboxPatches.ComputeCatchupFrameBudgetMs(1.0, 12.0, isClientCatchingUp: false));
+            Assert.Equal(76.0, DeterministicSandboxPatches.ComputeCatchupFrameBudgetMs(1.0, 30.0, isClientCatchingUp: true));
+            Assert.Equal(112.0, DeterministicSandboxPatches.ComputeCatchupFrameBudgetMs(4.0, 15.0, isClientCatchingUp: false));
+            Assert.Equal(120.0, DeterministicSandboxPatches.ComputeCatchupFrameBudgetMs(6.0, 15.0, isClientCatchingUp: false));
+        }
     }
 }

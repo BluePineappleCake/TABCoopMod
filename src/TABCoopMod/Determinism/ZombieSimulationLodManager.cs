@@ -111,6 +111,8 @@ namespace TABCoopMod.Determinism
         private static int _curTickZombieTotal;
         internal static int LastTickDormantZombieCount { get; private set; }
         internal static int LastTickTotalZombieCount { get; private set; }
+        internal static int CurrentOrLastDormantZombieCount =>
+            _curTickDormantCount > 0 ? _curTickDormantCount : LastTickDormantZombieCount;
 
         // Window diagnostics for [Perf] log
         internal static long DiagWindowDormantTicks;
