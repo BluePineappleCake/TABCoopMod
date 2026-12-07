@@ -1,0 +1,2056 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Reflection;
+using System.Reflection.Emit;
+using DXVision;
+using DXVision.GUI;
+using HarmonyLib;
+using ZX;
+using ZX.Commands;
+using ZX.Components;
+using ZX.Entities;
+using ZX.GUI;
+
+namespace TABCoopMod.Core
+{
+    public static partial class GameBridge
+    {
+        // ====================================================================
+        // Mayor selection (ZX.ZXMayor). Identify the chosen mayor by its string ID and apply that
+        // exact mayor on every peer — avoids re-running the male/female random pick per machine.
+        // ====================================================================
+        private static Type _typeZXMayor;
+        private static FieldInfo _mayorRegistryField;
+        private static PropertyInfo _mayorIdProp, _mayorNameProp, _mayorLevelProp, _mayorBonusEntitiesProp;
+        private static MethodInfo _mayorApplyMethod;
+        private static MethodInfo _levelStateIsChoosingMayorMethod;
+        private static MethodInfo _levelStateSetChoosingMayorMethod;
+        private static Type _typeZXWindow;
+        private static MethodInfo _windowCloseMethod;
+
+        private static void EnsureMayorMeta()
+        {
+            if (_typeZXMayor != null) return;
+            _typeZXMayor = GameAssembly?.GetType("ZX.ZXMayor");
+            if (_typeZXMayor != null)
+            {
+                const BindingFlags SF = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+                const BindingFlags IF = BindingFlags.Public | BindingFlags.Instance;
+                _mayorRegistryField = _typeZXMayor.GetField(ObfuscatedSymbols.Field_ZXMayor_Registry, SF);
+                _mayorIdProp = _typeZXMayor.GetProperty("ID", IF);
+                _mayorNameProp = _typeZXMayor.GetProperty("Name", IF);
+                _mayorLevelProp = _typeZXMayor.GetProperty("Level", IF);
+                _mayorBonusEntitiesProp = _typeZXMayor.GetProperty("IDBonusEntities", IF);
+                if (_pMayorNameProp == null) _pMayorNameProp = _mayorNameProp;
+                if (_pMayorIdProp == null) _pMayorIdProp = _mayorIdProp;
+                if (_pMayorLevelProp == null) _pMayorLevelProp = _mayorLevelProp;
+                if (_pMayorQuoteProp == null) _pMayorQuoteProp = _typeZXMayor.GetProperty("Quote", IF);
+                if (_pMayorActiveProp == null) _pMayorActiveProp = _typeZXMayor.GetProperty("Active", IF);
+                if (_pMayorCustomProp == null) _pMayorCustomProp = _typeZXMayor.GetProperty("Custom", IF);
+                if (_pMayorGenderProp == null) _pMayorGenderProp = _typeZXMayor.GetProperty("Gender", IF);
+                if (_pMayorFeaturesProp == null) _pMayorFeaturesProp = _typeZXMayor.GetProperty("Features", IF);
+                _mayorApplyMethod = AccessTools.Method(_typeZXMayor, ObfuscatedSymbols.Method_ZXMayor_Apply, new[] { LevelStateType });
+                if (_mayorApplyMethod == null)
+                {
+                    foreach (var m in AccessTools.GetDeclaredMethods(_typeZXMayor))
+                    {
+                        if (m.Name == ObfuscatedSymbols.Method_ZXMayor_Apply && m.GetParameters().Length == 1)
+                        { _mayorApplyMethod = m; break; }
+                    }
+                }
+            }
+
+            if (LevelStateType != null)
+            {
+                _levelStateIsChoosingMayorMethod = AccessTools.Method(LevelStateType, ObfuscatedSymbols.Method_ZXLevelState_IsChoosingMayor, Type.EmptyTypes);
+                _levelStateSetChoosingMayorMethod = AccessTools.Method(LevelStateType, ObfuscatedSymbols.Method_ZXLevelState_SetChoosingMayor, new[] { typeof(bool) });
+            }
+
+            _typeZXWindow = GameAssembly?.GetType("ZX.GUI.ZXWindow");
+            if (_typeZXWindow != null)
+            {
+                _windowCloseMethod = AccessTools.Method(_typeZXWindow, ObfuscatedSymbols.Method_ZXWindow_CloseWindow, new[] { typeof(Action) });
+            }
+        }
+
+        public static List<Dictionary<string, object>> GetMayorList(int levelFilter)
+        {
+            EnsureMayorMeta();
+            var result = new List<Dictionary<string, object>>();
+            var dict = _mayorRegistryField?.GetValue(null) as IDictionary;
+            if (dict == null) return result;
+            foreach (DictionaryEntry kv in dict)
+            {
+                object mayor = kv.Value;
+                if (mayor == null) continue;
+                int lvl = _mayorLevelProp != null ? Convert.ToInt32(_mayorLevelProp.GetValue(mayor)) : 0;
+                if (levelFilter > 0 && lvl != levelFilter) continue;
+                var techNames = new List<string>();
+                if (_pMayorBonusTechs?.GetValue(mayor) is IEnumerable bTechs)
+                {
+                    foreach (object tc in bTechs)
+                    {
+                        if (tc != null) techNames.Add(tc.GetType().FullName);
+                    }
+                }
+                result.Add(new Dictionary<string, object>
+                {
+                    ["id"] = _mayorIdProp != null ? Convert.ToString(_mayorIdProp.GetValue(mayor)) : Convert.ToString(kv.Key),
+                    ["name"] = _mayorNameProp != null ? Convert.ToString(_mayorNameProp.GetValue(mayor)) : "?",
+                    ["quote"] = _pMayorQuoteProp != null ? (Convert.ToString(_pMayorQuoteProp.GetValue(mayor)) ?? string.Empty) : string.Empty,
+                    ["features"] = _pMayorFeaturesProp != null ? (Convert.ToString(_pMayorFeaturesProp.GetValue(mayor)) ?? string.Empty) : string.Empty,
+                    ["active"] = _pMayorActiveProp != null && Convert.ToBoolean(_pMayorActiveProp.GetValue(mayor)),
+                    ["level"] = lvl,
+                    ["bonusEntities"] = _mayorBonusEntitiesProp != null ? (Convert.ToString(_mayorBonusEntitiesProp.GetValue(mayor)) ?? string.Empty) : string.Empty,
+                    ["bonusTechs"] = techNames,
+                    ["extraGold"] = _pMayorExtraGold != null ? (int)_pMayorExtraGold.GetValue(mayor) : 0,
+                    ["extraWood"] = _pMayorExtraWood != null ? (int)_pMayorExtraWood.GetValue(mayor) : 0,
+                    ["extraStone"] = _pMayorExtraStone != null ? (int)_pMayorExtraStone.GetValue(mayor) : 0,
+                    ["extraIron"] = _pMayorExtraIron != null ? (int)_pMayorExtraIron.GetValue(mayor) : 0,
+                    ["extraOil"] = _pMayorExtraOil != null ? (int)_pMayorExtraOil.GetValue(mayor) : 0
+                });
+            }
+            return result;
+        }
+
+        public static int GetMayorLevel(object mayorObj)
+        {
+            EnsureMayorMeta();
+            if (mayorObj == null || _mayorLevelProp == null) return 0;
+            try { return Convert.ToInt32(_mayorLevelProp.GetValue(mayorObj)); }
+            catch { return 0; }
+        }
+
+        public static string GetMayorNameById(string mayorId)
+        {
+            EnsureMayorMeta();
+            if (string.IsNullOrEmpty(mayorId) || _mayorNameProp == null) return null;
+            var dict = _mayorRegistryField?.GetValue(null) as IDictionary;
+            if (dict == null || !dict.Contains(mayorId)) return null;
+            try { return _mayorNameProp.GetValue(dict[mayorId]) as string; }
+            catch { return null; }
+        }
+
+        public static bool IsChoosingMayor()
+        {
+            EnsureMayorMeta();
+            object ls = CurrentLevelState;
+            if (ls == null || _levelStateIsChoosingMayorMethod == null) return false;
+            try { return (bool)_levelStateIsChoosingMayorMethod.Invoke(ls, null); }
+            catch { return false; }
+        }
+
+        public static void SetChoosingMayor(bool choosing)
+        {
+            EnsureMayorMeta();
+            object ls = CurrentLevelState;
+            if (ls == null || _levelStateSetChoosingMayorMethod == null) return;
+            try { _levelStateSetChoosingMayorMethod.Invoke(ls, new object[] { choosing }); }
+            catch (Exception ex) { ModLogger.Warn($"[GameBridge] SetChoosingMayor({choosing}) failed: {ex.Message}"); }
+        }
+
+        public static bool IsZXWindow(object obj)
+        {
+            EnsureMayorMeta();
+            return obj != null && _typeZXWindow != null && _typeZXWindow.IsInstanceOfType(obj);
+        }
+
+        public static bool CloseZXWindow(object window, Action onClosed = null)
+        {
+            EnsureMayorMeta();
+            if (window == null || _windowCloseMethod == null) return false;
+            try
+            {
+                _windowCloseMethod.Invoke(window, new object[] { onClosed });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Warn($"[GameBridge] CloseZXWindow failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        // ====================================================================
+        // Lobby Window & MainMenu Reuse Reflection Bridges (Iron Law #3 Safe)
+        // ====================================================================
+        private static Type _typeZXButtonSteam;
+        private static Type _typeZXComboBox;
+        private static Type _typeZXWindowTypeEnum;
+        private static Type _typeZXWindowBtnPosEnum;
+        private static Type _typeZXWindowAnimEnum;
+        private static Type _typeZXFontCatalogFonts;
+        private static FieldInfo _fieldMapLayersEnergyInitDone;
+        private static FieldInfo _fieldMapLayersEnergyLock;
+        private static PropertyInfo _propMapLayersNEnergyChanges;
+        private static PropertyInfo _propMapLayersLayerEnergyUpdated;
+        private static MethodInfo _methodMapLayersHasPathToAnyCC;
+        private static MethodInfo _methodMapLayersHasPathBetween;
+        private static MethodInfo _methodEnergyTransfererUpdateGrid;
+        private static FieldInfo _fieldEnergyTransfererLastCell;
+        private static FieldInfo _fieldEnergyTransfererIsActive;
+        private static FieldInfo _fieldBuildingHasEnergyConn;
+        private static MethodInfo _methodBuildingRefreshEnergy;
+        private static MethodInfo _methodLevelSysIsCellPlayableForEnergy;
+        private static PropertyInfo _windowContentProp;
+        private static PropertyInfo _windowTitleProp;
+        private static MethodInfo _windowShowMethod;
+        private static MethodInfo _windowAddBottomBtnMethod;
+        private static PropertyInfo _btnSteamTextProp;
+        private static PropertyInfo _btnSteamOBarProp;
+        private static PropertyInfo _btnSteamKeysProp;
+        private static PropertyInfo _btnSteamSmallFontProp;
+        private static FieldInfo _btnSteamLabelField;
+        private static ConstructorInfo _btnSteamTextCtor;
+        private static MethodInfo _methodReturnToMainMenu;
+        private static MethodInfo _methodMainMenuLoadSave;
+        private static MethodInfo _methodMainMenuNewSurvival;
+        private static MethodInfo _methodMainMenuCustomMap;
+        private static FieldInfo _fieldMainMenuContinueBtn;
+        private static FieldInfo _fieldMainMenuReadyForInput;
+
+        private static void EnsureLobbyUiMeta()
+        {
+            if (_typeZXButtonSteam != null) return;
+            EnsureMayorMeta();
+
+            _typeZXButtonSteam = GameAssembly?.GetType("ZX.GUI.ZXButtonSteam");
+            _typeZXComboBox = GameAssembly?.GetType("ZX.GUI.ZXComboBox");
+            if (_typeZXButtonSteam != null)
+            {
+                _btnSteamTextProp = AccessTools.Property(_typeZXButtonSteam, "Text");
+                _btnSteamOBarProp = AccessTools.Property(_typeZXButtonSteam, "OBar");
+                _btnSteamKeysProp = AccessTools.Property(_typeZXButtonSteam, "Keys");
+                _btnSteamSmallFontProp = AccessTools.Property(_typeZXButtonSteam, "UseSmallFontStyle");
+                _btnSteamLabelField = AccessTools.Field(_typeZXButtonSteam, ObfuscatedSymbols.Field_ZXButtonSteam_Label);
+                foreach (var c in _typeZXButtonSteam.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+                {
+                    var ps = c.GetParameters();
+                    if (ps.Length == 2 && ps[0].ParameterType == typeof(string))
+                    {
+                        _btnSteamTextCtor = c;
+                        break;
+                    }
+                }
+            }
+
+            if (_typeZXWindow != null)
+            {
+                _windowContentProp = AccessTools.Property(_typeZXWindow, "OContent");
+                _windowTitleProp = AccessTools.Property(_typeZXWindow, "Title");
+                _windowShowMethod = AccessTools.Method(_typeZXWindow, ObfuscatedSymbols.Method_ZXWindow_ShowWindow);
+                _windowAddBottomBtnMethod = AccessTools.Method(_typeZXWindow, ObfuscatedSymbols.Method_ZXWindow_AddBottomButton);
+                _typeZXWindowTypeEnum = _typeZXWindow.GetNestedType("TWindowType", BindingFlags.Public | BindingFlags.NonPublic);
+                _typeZXWindowBtnPosEnum = _typeZXWindow.GetNestedType("TButtonPosition", BindingFlags.Public | BindingFlags.NonPublic);
+                if (_windowShowMethod != null)
+                {
+                    var ps = _windowShowMethod.GetParameters();
+                    if (ps.Length >= 2) _typeZXWindowAnimEnum = ps[1].ParameterType;
+                }
+            }
+
+            if (TypeZXGame != null)
+            {
+                _methodReturnToMainMenu = AccessTools.Method(TypeZXGame, ObfuscatedSymbols.Method_ZXGame_ReturnToMainMenu, new[] { typeof(Action), typeof(bool) });
+            }
+
+            if (TypeZXSystemMainMenu != null)
+            {
+                _methodMainMenuLoadSave = AccessTools.Method(TypeZXSystemMainMenu, ObfuscatedSymbols.Method_MainMenu_OnContinueLoad, new[] { typeof(DXButton) });
+                _methodMainMenuNewSurvival = AccessTools.Method(TypeZXSystemMainMenu, ObfuscatedSymbols.Method_MainMenu_OnNewSurvival, new[] { typeof(DXButton) });
+                _methodMainMenuCustomMap = AccessTools.Method(TypeZXSystemMainMenu, ObfuscatedSymbols.Method_MainMenu_OnCustomMap, new[] { typeof(DXButton) });
+                _fieldMainMenuContinueBtn = AccessTools.Field(TypeZXSystemMainMenu, ObfuscatedSymbols.Field_MainMenu_ContinueButton);
+                _fieldMainMenuReadyForInput = AccessTools.Field(TypeZXSystemMainMenu, ObfuscatedSymbols.Field_MainMenu_ReadyForInput);
+            }
+
+            _typeZXFontCatalogFonts = GameAssembly?.GetType(ObfuscatedSymbols.Type_ZXFontCatalogFonts);
+        }
+
+        public static bool IsOnMainMenu()
+        {
+            return MainMenuInstance != null;
+        }
+
+        public static bool IsAnyModalOpen()
+        {
+            try { return DXModalScreen.IsInModal; }
+            catch { return false; }
+        }
+
+        public static bool HasAnySaveGames()
+        {
+            EnsureLobbyUiMeta();
+            try
+            {
+                var menu = MainMenuInstance;
+                if (menu != null && _fieldMainMenuContinueBtn != null)
+                {
+                    var btn = _fieldMainMenuContinueBtn.GetValue(menu) as DXButton;
+                    if (btn != null) return btn.Enabled;
+                }
+                string savesDir = GetSavesDirectory();
+                return !string.IsNullOrEmpty(savesDir) && System.IO.Directory.Exists(savesDir) && System.IO.Directory.GetFiles(savesDir, "*.zxsav").Length > 0;
+            }
+            catch { return false; }
+        }
+
+        public static bool OpenMainMenuLoadSave()
+        {
+            return InvokeMainMenuAction(_methodMainMenuLoadSave, "OpenMainMenuLoadSave");
+        }
+
+        public static bool OpenMainMenuNewSurvival()
+        {
+            return InvokeMainMenuAction(_methodMainMenuNewSurvival, "OpenMainMenuNewSurvival");
+        }
+
+        public static bool OpenMainMenuCustomMap()
+        {
+            return InvokeMainMenuAction(_methodMainMenuCustomMap, "OpenMainMenuCustomMap");
+        }
+
+        private static bool InvokeMainMenuAction(MethodInfo method, string label)
+        {
+            EnsureLobbyUiMeta();
+            try
+            {
+                var menu = MainMenuInstance;
+                if (menu == null || method == null)
+                {
+                    ModLogger.Warn($"[GameBridge] {label}: menu or method unavailable.");
+                    return false;
+                }
+                if (_fieldMainMenuReadyForInput != null)
+                    _fieldMainMenuReadyForInput.SetValue(menu, true);
+                method.Invoke(menu, new object[] { null });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Error($"[GameBridge] {label} failed", ex);
+                return false;
+            }
+        }
+
+        public static bool ReturnToMainMenu()
+        {
+            EnsureLobbyUiMeta();
+            try
+            {
+                var game = _mZXGameCurrent?.Invoke(null, null);
+                if (game == null || _methodReturnToMainMenu == null) return false;
+                _methodReturnToMainMenu.Invoke(game, new object[] { null, true });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Error("[GameBridge] ReturnToMainMenu failed", ex);
+                return false;
+            }
+        }
+
+        /// <summary>Returns ZXLevelState.EndStatus as integer (0=Playing, 1=Won, 2=Lost).</summary>
+        public static int GetLevelEndStatus()
+        {
+            try
+            {
+                object ls = CurrentLevelState;
+                if (ls == null || _propLevelStateEndStatus == null) return 0;
+                object val = _propLevelStateEndStatus.GetValue(ls);
+                return val != null ? Convert.ToInt32(val) : 0;
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
+        /// <summary>True when either ZXLevelState.EndStatus != Playing or ZXSystemGameLevel.GameEndedFlag is set.</summary>
+        public static bool IsLevelEnded()
+        {
+            if (CurrentLevelState == null) return false;
+            if (GetLevelEndStatus() != 0) return true;
+            try
+            {
+                object lvlSys = LevelSystemInstance;
+                if (lvlSys != null && _fieldLevelSysGameEnded != null)
+                {
+                    object f = _fieldLevelSysGameEnded.GetValue(lvlSys);
+                    if (f is bool b && b) return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static bool IsCurrentLevelSystemEnabled()
+        {
+            try
+            {
+                var sys = CurrentGameSystem as DXSystem;
+                return sys != null && sys.Enabled;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static void ClearScreenTransitionEffect()
+        {
+            try
+            {
+                _fieldLevelSysScreenAnim?.SetValue(null, null);
+            }
+            catch { }
+        }
+
+        public static bool TriggerGameEnd(bool won)
+        {
+            try
+            {
+                object lvlSys = LevelSystemInstance;
+                if (lvlSys == null || _methodLevelSysTriggerGameEnd == null) return false;
+                _methodLevelSysTriggerGameEnd.Invoke(lvlSys, new object[] { won });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Error("[GameBridge] TriggerGameEnd failed", ex);
+                return false;
+            }
+        }
+
+        public static bool ShowSyncedGameEnd(bool won)
+        {
+            try
+            {
+                object ls = CurrentLevelState;
+                object lvlSys = LevelSystemInstance;
+                if (ls == null || lvlSys == null) return false;
+                if (IsLevelEnded()) return false;
+
+                if (_propLevelStateEndStatus != null)
+                {
+                    object endVal = Enum.ToObject(_propLevelStateEndStatus.PropertyType, won ? 1 : 2);
+                    _propLevelStateEndStatus.SetValue(ls, endVal);
+                }
+                _fieldLevelSysGameEnded?.SetValue(lvlSys, true);
+
+                bool isCampaign = false;
+                try
+                {
+                    var campaignCur = AccessTools.Method(typeof(ZXCampaign), ObfuscatedSymbols.Method_GetCurrentSingleton, Type.EmptyTypes)?.Invoke(null, null);
+                    isCampaign = campaignCur != null;
+                }
+                catch { }
+
+                MethodInfo showMethod = isCampaign ? _methodLevelSysShowCampaignEnd : _methodLevelSysShowSurvivalEnd;
+                if (showMethod == null) return false;
+                showMethod.Invoke(lvlSys, new object[] { won, true });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Error("[GameBridge] ShowSyncedGameEnd failed", ex);
+                return false;
+            }
+        }
+
+        public static bool TriggerMayorPopup()
+        {
+            try
+            {
+                object game = _mZXGameCurrent?.Invoke(null, null);
+                if (game == null || CurrentLevelState == null || _methodGameShowMayorSelection == null) return false;
+                SetChoosingMayor(true);
+                _methodGameShowMayorSelection.Invoke(game, null);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Error("[GameBridge] TriggerMayorPopup failed", ex);
+                return false;
+            }
+        }
+
+        public static bool TriggerSelectedMayorsWindow()
+        {
+            try
+            {
+                object game = _mZXGameCurrent?.Invoke(null, null);
+                if (game == null || CurrentLevelState == null) return false;
+                var m = AccessTools.Method(TypeZXGame, ObfuscatedSymbols.Method_ZXGame_ShowSelectedMayors, Type.EmptyTypes);
+                if (m == null) return false;
+                m.Invoke(game, null);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Error("[GameBridge] TriggerSelectedMayorsWindow failed", ex);
+                return false;
+            }
+        }
+
+        public static DXGUIObject CreateZXWindow(string title, bool bigWindow = true)
+        {
+            EnsureLobbyUiMeta();
+            if (_typeZXWindow == null || _typeZXWindowTypeEnum == null) return null;
+            object wtype = Enum.ToObject(_typeZXWindowTypeEnum, bigWindow ? 0 : 1);
+            return Activator.CreateInstance(
+                _typeZXWindow,
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
+                null,
+                new object[] { title ?? string.Empty, wtype },
+                null) as DXGUIObject;
+        }
+
+        public static DXObject GetZXWindowContent(DXGUIObject window)
+        {
+            EnsureLobbyUiMeta();
+            return window != null ? _windowContentProp?.GetValue(window) as DXObject : null;
+        }
+
+        public static void SetZXWindowTitle(DXGUIObject window, string title)
+        {
+            EnsureLobbyUiMeta();
+            if (window != null) _windowTitleProp?.SetValue(window, title ?? string.Empty);
+        }
+
+        public static DXButton AddZXWindowBottomButton(DXGUIObject window, int position, string text, DXKeys key = DXKeys.None, int hueRotation = 0)
+        {
+            EnsureLobbyUiMeta();
+            if (window == null || _windowAddBottomBtnMethod == null || _typeZXWindowBtnPosEnum == null) return null;
+            object posEnum = Enum.ToObject(_typeZXWindowBtnPosEnum, position);
+            return _windowAddBottomBtnMethod.Invoke(window, new object[] { posEnum, text ?? string.Empty, null, key, hueRotation }) as DXButton;
+        }
+
+        public static void ShowZXWindow(DXGUIObject window, Action onShown = null, int animType = 2)
+        {
+            EnsureLobbyUiMeta();
+            if (window == null || _windowShowMethod == null || _typeZXWindowAnimEnum == null) return;
+            object anim = Enum.ToObject(_typeZXWindowAnimEnum, animType);
+            _windowShowMethod.Invoke(window, new object[] { onShown, anim });
+        }
+
+        public static DXTextComboBox CreateZXComboBox(List<string> items, int selectedIndex = 0)
+        {
+            EnsureLobbyUiMeta();
+            DXTextComboBox cb = null;
+            if (_typeZXComboBox != null)
+            {
+                try
+                {
+                    cb = Activator.CreateInstance(
+                        _typeZXComboBox,
+                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
+                        null,
+                        null,
+                        null) as DXTextComboBox;
+                }
+                catch (Exception ex)
+                {
+                    ModLogger.Warn($"[GameBridge] CreateZXComboBox reflection failed: {ex.Message}");
+                }
+            }
+            if (cb == null)
+                cb = new DXTextComboBox();
+            cb.Items = items ?? new List<string>();
+            if (cb.Items.Count > 0)
+                cb.SelectedIndex = Math.Max(0, Math.Min(selectedIndex, cb.Items.Count - 1));
+            return cb;
+        }
+
+        public static DXButton CreateZXButtonSteam(string text, DXKeys key = DXKeys.None, int hueRotation = 0, bool smallFont = false)
+        {
+            EnsureLobbyUiMeta();
+            if (_typeZXButtonSteam == null || _btnSteamTextCtor == null) return null;
+            var btn = _btnSteamTextCtor.Invoke(new object[] { text ?? string.Empty, null }) as DXButton;
+            if (btn == null) return null;
+            if (smallFont && _btnSteamSmallFontProp != null)
+                _btnSteamSmallFontProp.SetValue(btn, true);
+            if (key != DXKeys.None && _btnSteamKeysProp?.GetValue(btn) is IList<DXKeys> keys)
+                keys.Add(key);
+            if (hueRotation != 0)
+                SetZXButtonSteamHue(btn, hueRotation);
+            return btn;
+        }
+
+        public static void SetZXButtonSteamText(DXButton btn, string text)
+        {
+            EnsureLobbyUiMeta();
+            if (btn == null || _btnSteamTextProp == null) return;
+            string desired = text ?? string.Empty;
+            string current = _btnSteamTextProp.GetValue(btn) as string;
+            if (string.Equals(current, desired, StringComparison.Ordinal)) return;
+
+            // Dispose and clear cached DXTextObject GPU texture before text mutation
+            // so DXVision creates a fresh texture instead of ReLoadInGPU() (which skews on Direct3DEx).
+            if (_btnSteamLabelField?.GetValue(btn) is DXObject labelObj && labelObj.Image != null)
+            {
+                try { labelObj.Image.Dispose(); } catch { }
+                labelObj.Image = null;
+            }
+            _btnSteamTextProp.SetValue(btn, desired);
+        }
+
+        public static void SetZXButtonSteamHue(DXButton btn, int hueRotation)
+        {
+            EnsureLobbyUiMeta();
+            if (btn == null || _btnSteamOBarProp == null) return;
+            if (_btnSteamOBarProp.GetValue(btn) is DXObject obar)
+                obar.HueRotation = hueRotation;
+        }
+
+        public static DXTextRenderer GetFontRenderer(string fontMethodName)
+        {
+            EnsureLobbyUiMeta();
+            try
+            {
+                if (_typeZXFontCatalogFonts != null && !string.IsNullOrEmpty(fontMethodName))
+                {
+                    var m = AccessTools.Method(_typeZXFontCatalogFonts, fontMethodName, Type.EmptyTypes);
+                    if (m?.Invoke(null, null) is DXTextRenderer tr) return tr;
+                }
+            }
+            catch { }
+            return GetPlainTextRenderer();
+        }
+
+        public static bool ApplyMayor(string mayorId)
+        {
+            EnsureMayorMeta();
+            if (string.IsNullOrEmpty(mayorId) || _mayorApplyMethod == null) return false;
+            var dict = _mayorRegistryField?.GetValue(null) as IDictionary;
+            if (dict == null || !dict.Contains(mayorId)) return false;
+            object mayor = dict[mayorId];
+            object ls = CurrentLevelState;
+            if (mayor == null || ls == null) return false;
+
+            int mayorLevel = GetMayorLevel(mayor);
+            int currentCount = GetLevelCollectionCount("MayorStates");
+            if (mayorLevel > 0 && currentCount >= mayorLevel)
+            {
+                ModLogger.Info($"[GameBridge] Ignored duplicate mayor selection '{mayorId}' (level={mayorLevel}, alreadySelected={currentCount}).");
+                SetChoosingMayor(false);
+                Patches.MayorSyncPatch.CloseActiveMayorWindow();
+                return false;
+            }
+
+            try
+            {
+                _mayorApplyMethod.Invoke(mayor, new[] { ls });
+                SetChoosingMayor(false);
+                Patches.MayorSyncPatch.CloseActiveMayorWindow();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Warn($"[GameBridge] ApplyMayor failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        public static int GetLevelCollectionCount(string name)
+        {
+            var prop = GetLevelProperty(name);
+            var ls = CurrentLevelState;
+            if (prop == null || ls == null) return 0;
+            try
+            {
+                object v = prop.GetValue(ls);
+                if (v is ICollection col) return col.Count;
+                if (v is IEnumerable en) { int n = 0; foreach (var _ in en) n++; return n; }
+            }
+            catch { }
+            return 0;
+        }
+
+        // ====================================================================
+        // Right-click interaction, CCommandable snapshot & unit wake-up helpers
+        // ====================================================================
+
+        public struct CommandableSnapshot
+        {
+            public object Commandable;
+            public object Cmd;
+            public object Target;
+        }
+
+        private static bool _interactionMetaInit;
+        private static FieldInfo _fLevelPendingCmd;
+        private static FieldInfo _fLevelMouseEntity;
+        private static MethodInfo _mIsOppositeNature;
+        private static PropertyInfo _pCapsuleBroken;
+        private static FieldInfo _fCmdableCurCmd;
+        private static FieldInfo _fCmdableCurTarget;
+        private static MethodInfo _mBehavSetResetState;
+        private static MethodInfo _mBehavSetResetMem;
+        private static MethodInfo _mBehavTick;
+        private static MethodInfo _mMovableTick;
+
+        private static void EnsureInteractionMeta()
+        {
+            if (_interactionMetaInit) return;
+            _interactionMetaInit = true;
+            try
+            {
+                const BindingFlags F = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                _fLevelPendingCmd = TypeZXSystemGameLevel?.GetField(ObfuscatedSymbols.Field_LevelSys_PendingCommand, F);
+                _fLevelMouseEntity = TypeZXSystemGameLevel?.GetField(ObfuscatedSymbols.Field_LevelSys_MouseEntity, F);
+
+                Type zxEntity = TypeZXEntity;
+                if (zxEntity != null)
+                    _mIsOppositeNature = AccessTools.Method(zxEntity, ObfuscatedSymbols.Method_ZXEntity_IsOppositeNature, new[] { zxEntity });
+
+                Type tCapsule = GameAssembly?.GetType("ZX.Entities.InfectedCapsule");
+                if (tCapsule != null)
+                    _pCapsuleBroken = tCapsule.GetProperty("Broken", BindingFlags.Public | BindingFlags.Instance);
+
+                Type tCmdable = TypeCCommandable;
+                if (tCmdable != null)
+                {
+                    _fCmdableCurCmd = tCmdable.GetField(ObfuscatedSymbols.Field_CCommandable_Command, F);
+                    _fCmdableCurTarget = tCmdable.GetField(ObfuscatedSymbols.Field_CCommandable_Target, F);
+                }
+
+                Type tCBehav = _mGetEntityBehaviour?.ReturnType ?? GameAssembly?.GetType("ZX.Components.CBehaviour");
+                if (tCBehav != null)
+                {
+                    _mBehavSetResetState = AccessTools.Method(tCBehav, ObfuscatedSymbols.Method_CBehaviour_SetPerformFullReset, new[] { typeof(bool) });
+                    _mBehavSetResetMem = AccessTools.Method(tCBehav, ObfuscatedSymbols.Method_CBehaviour_SetPerformResetMem, new[] { typeof(bool) });
+                    _mBehavTick = AccessTools.Method(tCBehav, ObfuscatedSymbols.Method_CBehaviour_OnUpdate, Type.EmptyTypes);
+                }
+
+                Type tCMov = TypeCMovable;
+                if (tCMov != null)
+                    _mMovableTick = AccessTools.Method(tCMov, ObfuscatedSymbols.Method_CMovable_OnUpdate, Type.EmptyTypes);
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Warn($"[GameBridge] EnsureInteractionMeta failed: {ex.Message}");
+            }
+        }
+
+        public static object GetPendingCommandOnLevelSys()
+        {
+            EnsureInteractionMeta();
+            object levelSys = LevelSystemInstance;
+            if (levelSys == null || _fLevelPendingCmd == null) return null;
+            try { return _fLevelPendingCmd.GetValue(levelSys); } catch { return null; }
+        }
+
+        public static DXEntity GetMouseEntityOnLevelSys()
+        {
+            EnsureInteractionMeta();
+            object levelSys = LevelSystemInstance;
+            if (levelSys == null || _fLevelMouseEntity == null) return null;
+            try { return _fLevelMouseEntity.GetValue(levelSys) as DXEntity; } catch { return null; }
+        }
+
+        public static object GetAttackCommandObject() => GetCommandByName("Attack");
+
+        public static bool IsEnemyOrAttackableCapsule(DXEntity targetEntity, DXEntity referencePlayerUnit)
+        {
+            if (targetEntity == null || targetEntity.Disposed || referencePlayerUnit == null)
+                return false;
+            EnsureInteractionMeta();
+            try
+            {
+                if (_mIsOppositeNature != null && (bool)_mIsOppositeNature.Invoke(targetEntity, new object[] { referencePlayerUnit }))
+                    return true;
+                if (string.Equals(targetEntity.GetType().Name, "InfectedCapsule", StringComparison.Ordinal))
+                    return _pCapsuleBroken == null || !(bool)_pCapsuleBroken.GetValue(targetEntity);
+            }
+            catch { }
+            return false;
+        }
+
+        public static List<CommandableSnapshot> SnapshotSelectedCommandables()
+        {
+            EnsureInteractionMeta();
+            if (_fCmdableCurCmd == null || _fCmdableCurTarget == null) return null;
+
+            List<CommandableSnapshot> snaps = null;
+            foreach (object item in EnumerateSelectedComponents())
+            {
+                var ent = (item as DXComponent)?.Entity;
+                if (ent == null || ent.Disposed || !IsPlayerEntity(ent)) continue;
+                object cmdable = GetCommandableObject(ent);
+                if (cmdable == null) continue;
+                if (snaps == null) snaps = new List<CommandableSnapshot>();
+                snaps.Add(new CommandableSnapshot
+                {
+                    Commandable = cmdable,
+                    Cmd = _fCmdableCurCmd.GetValue(cmdable),
+                    Target = _fCmdableCurTarget.GetValue(cmdable)
+                });
+            }
+            return snaps;
+        }
+
+        public static void RestoreSelectedCommandables(List<CommandableSnapshot> snaps)
+        {
+            if (snaps == null || _fCmdableCurCmd == null || _fCmdableCurTarget == null) return;
+            for (int i = 0; i < snaps.Count; i++)
+            {
+                var s = snaps[i];
+                if (s.Commandable == null) continue;
+                try
+                {
+                    _fCmdableCurCmd.SetValue(s.Commandable, s.Cmd);
+                    _fCmdableCurTarget.SetValue(s.Commandable, s.Target);
+                }
+                catch { }
+            }
+        }
+
+        public static bool IsWeaponSubCommand(object cmdObj)
+        {
+            if (cmdObj == null) return false;
+            string name = cmdObj.GetType().Name;
+            if (string.Equals(name, "Attack", StringComparison.Ordinal))
+                return false;
+            return name.EndsWith("Attack", StringComparison.Ordinal)
+                || string.Equals(name, "ArtilleryManExplosive", StringComparison.Ordinal);
+        }
+
+        public struct PendingResourceCost
+        {
+            public int Gold;
+            public int Wood;
+            public int Stone;
+            public int Iron;
+            public int Oil;
+            public int Energy;
+            public int Food;
+            public int Workers;
+
+            public static PendingResourceCost operator +(PendingResourceCost a, PendingResourceCost b)
+            {
+                return new PendingResourceCost
+                {
+                    Gold = a.Gold + b.Gold,
+                    Wood = a.Wood + b.Wood,
+                    Stone = a.Stone + b.Stone,
+                    Iron = a.Iron + b.Iron,
+                    Oil = a.Oil + b.Oil,
+                    Energy = a.Energy + b.Energy,
+                    Food = a.Food + b.Food,
+                    Workers = a.Workers + b.Workers
+                };
+            }
+        }
+
+        private static bool _costPropsInit;
+        private static PropertyInfo _propCostGold, _propCostWood, _propCostStone, _propCostIron, _propCostOil, _propCostEnergy, _propCostFood, _propCostWorkers;
+
+        public static bool TryGetCommandResourceCost(object command, object executor, out PendingResourceCost cost)
+        {
+            cost = default;
+            if (command == null || executor == null || _methodGetResourcesCost == null)
+                return false;
+
+            try
+            {
+                object boxedCost = _methodGetResourcesCost.Invoke(command, new[] { executor });
+                if (boxedCost == null)
+                    return false;
+
+                if (!_costPropsInit)
+                {
+                    Type tCost = boxedCost.GetType();
+                    _propCostGold = tCost.GetProperty("Gold", BindingFlags.Public | BindingFlags.Instance);
+                    _propCostWood = tCost.GetProperty("Wood", BindingFlags.Public | BindingFlags.Instance);
+                    _propCostStone = tCost.GetProperty("Stone", BindingFlags.Public | BindingFlags.Instance);
+                    _propCostIron = tCost.GetProperty("Iron", BindingFlags.Public | BindingFlags.Instance);
+                    _propCostOil = tCost.GetProperty("Oil", BindingFlags.Public | BindingFlags.Instance);
+                    _propCostEnergy = tCost.GetProperty("Energy", BindingFlags.Public | BindingFlags.Instance);
+                    _propCostFood = tCost.GetProperty("Food", BindingFlags.Public | BindingFlags.Instance);
+                    _propCostWorkers = tCost.GetProperty("Workers", BindingFlags.Public | BindingFlags.Instance);
+                    _costPropsInit = true;
+                }
+
+                int ReadPosInt(PropertyInfo p) => p != null ? Math.Max(0, Convert.ToInt32(p.GetValue(boxedCost, null))) : 0;
+                cost = new PendingResourceCost
+                {
+                    Gold = ReadPosInt(_propCostGold),
+                    Wood = ReadPosInt(_propCostWood),
+                    Stone = ReadPosInt(_propCostStone),
+                    Iron = ReadPosInt(_propCostIron),
+                    Oil = ReadPosInt(_propCostOil),
+                    Energy = ReadPosInt(_propCostEnergy),
+                    Food = ReadPosInt(_propCostFood),
+                    Workers = ReadPosInt(_propCostWorkers)
+                };
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool CanAffordWithPending(PendingResourceCost candidate, PendingResourceCost pendingTotal)
+        {
+            object ls = CurrentLevelState;
+            if (ls == null) return true;
+
+            PendingResourceCost total = candidate + pendingTotal;
+            try
+            {
+                if (total.Gold > 0 && GetLevelInt("Gold") < total.Gold) return false;
+                if (total.Wood > 0 && GetLevelInt("Wood") < total.Wood) return false;
+                if (total.Stone > 0 && GetLevelInt("Stone") < total.Stone) return false;
+                if (total.Iron > 0 && GetLevelInt("Iron") < total.Iron) return false;
+                if (total.Oil > 0 && GetLevelInt("Oil") < total.Oil) return false;
+
+                if (total.Energy > 0 && _methodLevelStateAvailEnergy != null
+                    && Convert.ToInt32(_methodLevelStateAvailEnergy.Invoke(ls, null)) < total.Energy)
+                    return false;
+                if (total.Food > 0 && _methodLevelStateAvailFood != null
+                    && Convert.ToInt32(_methodLevelStateAvailFood.Invoke(ls, null)) < total.Food)
+                    return false;
+                if (total.Workers > 0 && _methodLevelStateAvailWorkers != null
+                    && Convert.ToInt32(_methodLevelStateAvailWorkers.Invoke(ls, null)) < total.Workers)
+                    return false;
+
+                return true;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// In async-alignment multiplayer sessions, an 8h market/colonist tick or micro-combat bounty
+        /// can leave one peer behind at the exact command tick (up to 500G / 150W/S/I/O within
+        /// async_align's smallInFlightStockOnly tolerance, or 80G / 20W/S / 15I/O for routine orders).
+        /// When a command's tech/building prerequisites and Energy/Food/Workers supplies are satisfied
+        /// and only a raw stock shortfall blocks CanExecuteCommandOnEntity, bridges that exact
+        /// shortfall (with a revert callback if a downstream placement check fails) so research,
+        /// building, or unit orders execute symmetrically instead of causing tech/structural divergence;
+        /// AsyncEconAlign reconciles the remaining stock delta within 2 seconds.
+        /// </summary>
+        public static bool TryBridgeSmallStockShortfallForReplay(
+            object command,
+            object executor,
+            out Action rollbackIfAborted,
+            out string bridgeDiag)
+        {
+            rollbackIfAborted = null;
+            bridgeDiag = null;
+            if (command == null || executor == null)
+                return false;
+
+            object ls = CurrentLevelState;
+            if (ls == null)
+                return false;
+
+            try
+            {
+                if (_methodIsVisibleCmd != null && !(bool)_methodIsVisibleCmd.Invoke(command, new[] { executor }))
+                    return false;
+                if (!TryGetCommandResourceCost(command, executor, out PendingResourceCost cost))
+                    return false;
+
+                if (cost.Energy > 0 && _methodLevelStateAvailEnergy != null
+                    && Convert.ToInt32(_methodLevelStateAvailEnergy.Invoke(ls, null)) < cost.Energy)
+                    return false;
+                if (cost.Food > 0 && _methodLevelStateAvailFood != null
+                    && Convert.ToInt32(_methodLevelStateAvailFood.Invoke(ls, null)) < cost.Food)
+                    return false;
+                if (cost.Workers > 0 && _methodLevelStateAvailWorkers != null
+                    && Convert.ToInt32(_methodLevelStateAvailWorkers.Invoke(ls, null)) < cost.Workers)
+                    return false;
+
+                int curGold = GetLevelInt("Gold");
+                int curWood = GetLevelInt("Wood");
+                int curStone = GetLevelInt("Stone");
+                int curIron = GetLevelInt("Iron");
+                int curOil = GetLevelInt("Oil");
+
+                int needGold = cost.Gold > 0 && curGold < cost.Gold ? cost.Gold - curGold : 0;
+                int needWood = cost.Wood > 0 && curWood < cost.Wood ? cost.Wood - curWood : 0;
+                int needStone = cost.Stone > 0 && curStone < cost.Stone ? cost.Stone - curStone : 0;
+                int needIron = cost.Iron > 0 && curIron < cost.Iron ? cost.Iron - curIron : 0;
+                int needOil = cost.Oil > 0 && curOil < cost.Oil ? cost.Oil - curOil : 0;
+
+                if (needGold + needWood + needStone + needIron + needOil <= 0)
+                    return false;
+
+                bool isTechnology = TypeTechnology != null && TypeTechnology.IsInstanceOfType(command);
+                bool asyncAlignActive = Sync.CoopSessionManager.EnableAsyncPosAlign && !Sync.CoopSessionManager.IsStrictMode;
+                int maxGoldBridge = isTechnology ? 500 : (asyncAlignActive ? 350 : 80);
+                int maxWoodBridge = isTechnology ? 150 : (asyncAlignActive ? 100 : 20);
+                int maxStoneBridge = isTechnology ? 150 : (asyncAlignActive ? 100 : 20);
+                int maxIronBridge = isTechnology ? 150 : (asyncAlignActive ? 100 : 15);
+                int maxOilBridge = isTechnology ? 150 : (asyncAlignActive ? 100 : 15);
+                if (needGold > maxGoldBridge || needWood > maxWoodBridge || needStone > maxStoneBridge || needIron > maxIronBridge || needOil > maxOilBridge)
+                    return false;
+
+                if (needGold > 0) AddLevelResourceDelta("Gold", needGold);
+                if (needWood > 0) AddLevelResourceDelta("Wood", needWood);
+                if (needStone > 0) AddLevelResourceDelta("Stone", needStone);
+                if (needIron > 0) AddLevelResourceDelta("Iron", needIron);
+                if (needOil > 0) AddLevelResourceDelta("Oil", needOil);
+
+                Action revert = () =>
+                {
+                    if (needGold > 0) AddLevelResourceDelta("Gold", curGold - GetLevelInt("Gold"));
+                    if (needWood > 0) AddLevelResourceDelta("Wood", curWood - GetLevelInt("Wood"));
+                    if (needStone > 0) AddLevelResourceDelta("Stone", curStone - GetLevelInt("Stone"));
+                    if (needIron > 0) AddLevelResourceDelta("Iron", curIron - GetLevelInt("Iron"));
+                    if (needOil > 0) AddLevelResourceDelta("Oil", curOil - GetLevelInt("Oil"));
+                };
+
+                if (!CanExecuteCommandOnEntity(command, executor))
+                {
+                    revert();
+                    return false;
+                }
+
+                rollbackIfAborted = revert;
+                bridgeDiag = $"G+{needGold},W+{needWood},S+{needStone},I+{needIron},O+{needOil}";
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool IsAttackCommand(object cmdObj)
+        {
+            if (cmdObj == null) return false;
+            string name = cmdObj.GetType().Name;
+            return name.IndexOf("Attack", StringComparison.OrdinalIgnoreCase) >= 0
+                || string.Equals(name, "UseItem_Grenade", StringComparison.Ordinal);
+        }
+
+        public static void PlayUnitCommandVoice(DXEntity entity, bool isAttack)
+        {
+            if (entity == null || entity.Disposed || DXScene.Current == null || _methodEntityGetDefaultParams == null)
+                return;
+            if (TypeZXEntity != null && !TypeZXEntity.IsInstanceOfType(entity))
+                return;
+
+            Determinism.LockstepClock.EnterAudioContext();
+            try
+            {
+                object audio = _fieldAudioCurrent?.GetValue(null);
+                if (audio == null) return;
+
+                object defParams = _methodEntityGetDefaultParams.Invoke(entity, null);
+                if (defParams == null) return;
+
+                if (_propDefParamsSoundsGeneric == null || _propDefParamsSoundsAttack == null)
+                {
+                    Type dpType = defParams.GetType();
+                    _propDefParamsSoundsGeneric = dpType.GetProperty("SoundsOnCommandGeneric", BindingFlags.Public | BindingFlags.Instance);
+                    _propDefParamsSoundsAttack = dpType.GetProperty("SoundsOnCommandAttack", BindingFlags.Public | BindingFlags.Instance);
+                }
+
+                var list = (isAttack
+                    ? _propDefParamsSoundsAttack?.GetValue(defParams, null) as List<string>
+                    : _propDefParamsSoundsGeneric?.GetValue(defParams, null) as List<string>);
+
+                if ((list == null || list.Count == 0) && isAttack)
+                    list = _propDefParamsSoundsGeneric?.GetValue(defParams, null) as List<string>;
+
+                if (list == null || list.Count == 0) return;
+
+                if (!isAttack && _typeUnit != null && _typeUnit.IsInstanceOfType(entity) && _methodAudioPickWeightedVoice != null)
+                {
+                    _methodAudioPickWeightedVoice.Invoke(audio, new object[] { list });
+                }
+                else if (_methodAudioPlayUniqueList != null)
+                {
+                    _methodAudioPlayUniqueList.Invoke(audio, new object[] { ZXSoundCategory.UnitVoices, ZXUniqueSoundType.EntityVoice, list });
+                }
+            }
+            catch { }
+            finally
+            {
+                Determinism.LockstepClock.ExitAudioContext();
+            }
+        }
+
+        public static void PlayLocalBuildOrOrderFeedback(Type targetEntityType, bool preferCreationSound, DXEntity fallbackExecutor = null)
+        {
+            if (DXScene.Current == null || _methodAudioPlay2DSoundList == null || _methodEntityGetDefaultParams == null)
+                return;
+
+            Determinism.LockstepClock.EnterAudioContext();
+            try
+            {
+                object audio = _fieldAudioCurrent?.GetValue(null);
+                if (audio == null) return;
+
+                DXEntity sampleEntity = targetEntityType != null ? GetEntityTemplateByType(targetEntityType)?.Entity : null;
+                if (sampleEntity == null) sampleEntity = fallbackExecutor;
+                if (sampleEntity == null) return;
+
+                object defParams = _methodEntityGetDefaultParams.Invoke(sampleEntity, null);
+                if (defParams == null) return;
+
+                if (_propDefParamsSoundsCreation == null || _propDefParamsSoundsSelected == null)
+                {
+                    Type dpType = defParams.GetType();
+                    _propDefParamsSoundsCreation = dpType.GetProperty("SoundsOnCreation", BindingFlags.Public | BindingFlags.Instance);
+                    _propDefParamsSoundsSelected = dpType.GetProperty("SoundsOnSelected", BindingFlags.Public | BindingFlags.Instance);
+                }
+
+                var list = (preferCreationSound
+                    ? _propDefParamsSoundsCreation?.GetValue(defParams, null) as List<string>
+                    : _propDefParamsSoundsSelected?.GetValue(defParams, null) as List<string>);
+                if ((list == null || list.Count == 0))
+                    list = _propDefParamsSoundsSelected?.GetValue(defParams, null) as List<string>;
+
+                if (list != null && list.Count > 0)
+                {
+                    _methodAudioPlay2DSoundList.Invoke(audio, new object[] { ZXSoundCategory.Effects, list });
+                }
+            }
+            catch { }
+            finally
+            {
+                Determinism.LockstepClock.ExitAudioContext();
+            }
+        }
+
+        public static void NotifyUnitCommandExecuted(object executorObj, object cmdObj)
+        {
+            if (IsWeaponSubCommand(cmdObj)) return;
+            var ent = executorObj as DXEntity;
+            if (ent == null || ent.Disposed) return;
+            EnsureInteractionMeta();
+
+            object cbehav = null;
+            if (_mGetEntityBehaviour != null && _mGetEntityBehaviour.DeclaringType.IsInstanceOfType(ent))
+            {
+                try { cbehav = _mGetEntityBehaviour.Invoke(ent, null); } catch { cbehav = null; }
+            }
+
+            if (cbehav != null)
+            {
+                try
+                {
+                    _mBehavSetResetMem?.Invoke(cbehav, new object[] { true });
+                    string cmdName = cmdObj?.GetType().Name;
+                    if (string.Equals(cmdName, "Interact", StringComparison.Ordinal)
+                        || string.Equals(cmdName, "Travel", StringComparison.Ordinal))
+                    {
+                        _mBehavSetResetState?.Invoke(cbehav, new object[] { true });
+                    }
+                }
+                catch { }
+            }
+
+            // Wake odd-parity units on the exact command tick so an entire squad reacts together
+            // without waiting up to 33-100ms staggered across IsIAFrameModule(4) parity boundaries.
+            if (Determinism.LockstepClock.IsDeterministicModeActive
+                && !Determinism.LockstepClock.PausedBySession
+                && !ent.IsIAFrameModule(4))
+            {
+                int origHash = ent.HashCode;
+                ent.HashCode = origHash ^ 1;
+                try
+                {
+                    if (cbehav != null) _mBehavTick?.Invoke(cbehav, null);
+                    if (_mGetEntityMovable != null && _mGetEntityMovable.DeclaringType.IsInstanceOfType(ent))
+                    {
+                        object cmov = _mGetEntityMovable.Invoke(ent, null);
+                        if (cmov != null) _mMovableTick?.Invoke(cmov, null);
+                    }
+                }
+                catch { }
+                finally
+                {
+                    ent.HashCode = origHash;
+                }
+            }
+        }
+
+        // ====================================================================
+        // Random Survival Map Generator & Balance Scaling Helpers
+        // ====================================================================
+
+        public static MethodInfo GetMapGeneratorMethod() => _methodMapGeneratorGenerate;
+
+        public static int GetRandomParamsNCells(object randomParams)
+        {
+            if (randomParams == null || _propRandomParamsNCells == null) return 256;
+            return (int)_propRandomParamsNCells.GetValue(randomParams);
+        }
+
+        public static void SetRandomParamsNCells(object randomParams, int nCells)
+        {
+            if (randomParams != null && _propRandomParamsNCells != null)
+                _propRandomParamsNCells.SetValue(randomParams, nCells);
+        }
+
+        public static float GetRandomParamsFactorGameDuration(object randomParams)
+        {
+            if (randomParams == null || _propRandomParamsFactorDuration == null) return 1f;
+            return (float)_propRandomParamsFactorDuration.GetValue(randomParams);
+        }
+
+        public static IDictionary GetMapThemesDictionary()
+        {
+            if (_methodZXMapThemeGetThemes == null) return null;
+            return _methodZXMapThemeGetThemes.Invoke(null, null) as IDictionary;
+        }
+
+        public struct MapThemeBalanceSnapshot
+        {
+            public object ThemeObj;
+            public DXRange<int> NumDoomVillages;
+            public DXRange<int> DoomVillagesSize;
+            public DXRange<int> NumTreasures;
+            public DXRange<int> NumSuppyFood;
+            public DXRange<int> NumSuppyEnergy;
+            public int NumInfectedGiants;
+            public int NumInfectedMutants;
+            public double InfectedFactor;
+        }
+
+        public static MapThemeBalanceSnapshot CaptureMapThemeSnapshot(object themeObj)
+        {
+            return new MapThemeBalanceSnapshot
+            {
+                ThemeObj = themeObj,
+                NumDoomVillages = _propMapThemeNumDoomVillages != null ? (DXRange<int>)_propMapThemeNumDoomVillages.GetValue(themeObj) : default(DXRange<int>),
+                DoomVillagesSize = (DXRange<int>)_propMapThemeDoomVillagesSize.GetValue(themeObj),
+                NumTreasures = (DXRange<int>)_propMapThemeNumTreasures.GetValue(themeObj),
+                NumSuppyFood = (DXRange<int>)_propMapThemeNumSuppyFood.GetValue(themeObj),
+                NumSuppyEnergy = (DXRange<int>)_propMapThemeNumSuppyEnergy.GetValue(themeObj),
+                NumInfectedGiants = (int)_propMapThemeNumInfectedGiants.GetValue(themeObj),
+                NumInfectedMutants = (int)_propMapThemeNumInfectedMutants.GetValue(themeObj),
+                InfectedFactor = (double)_propMapThemeInfectedFactor.GetValue(themeObj)
+            };
+        }
+
+        public static void ApplyMapThemeValues(
+            object themeObj,
+            DXRange<int> doomVillagesSize,
+            DXRange<int> numTreasures,
+            DXRange<int> numSuppyFood,
+            DXRange<int> numSuppyEnergy,
+            int numInfectedGiants,
+            int numInfectedMutants,
+            double infectedFactor)
+        {
+            if (themeObj == null) return;
+            _propMapThemeDoomVillagesSize.SetValue(themeObj, doomVillagesSize);
+            _propMapThemeNumTreasures.SetValue(themeObj, numTreasures);
+            _propMapThemeNumSuppyFood.SetValue(themeObj, numSuppyFood);
+            _propMapThemeNumSuppyEnergy.SetValue(themeObj, numSuppyEnergy);
+            _propMapThemeNumInfectedGiants.SetValue(themeObj, numInfectedGiants);
+            _propMapThemeNumInfectedMutants.SetValue(themeObj, numInfectedMutants);
+            _propMapThemeInfectedFactor.SetValue(themeObj, infectedFactor);
+        }
+
+        public static void RestoreMapThemeSnapshot(MapThemeBalanceSnapshot snap)
+        {
+            if (snap.ThemeObj != null && _propMapThemeNumDoomVillages != null)
+                _propMapThemeNumDoomVillages.SetValue(snap.ThemeObj, snap.NumDoomVillages);
+            ApplyMapThemeValues(
+                snap.ThemeObj,
+                snap.DoomVillagesSize,
+                snap.NumTreasures,
+                snap.NumSuppyFood,
+                snap.NumSuppyEnergy,
+                snap.NumInfectedGiants,
+                snap.NumInfectedMutants,
+                snap.InfectedFactor);
+        }
+
+        public static bool GetMapThemeZombieProfile(
+            object randomParams,
+            out double infectedFactor,
+            out double infectedDispersion,
+            out int minWeak,
+            out int minMed,
+            out int minStrong,
+            out int minPowerful)
+        {
+            infectedFactor = 0.45;
+            infectedDispersion = 0.04;
+            minWeak = 28;
+            minMed = 44;
+            minStrong = 62;
+            minPowerful = 75;
+            try
+            {
+                if (randomParams == null || _propRandomParamsThemeType == null) return false;
+                object themeKey = _propRandomParamsThemeType.GetValue(randomParams);
+                IDictionary themes = GetMapThemesDictionary();
+                if (themeKey == null || themes == null || !themes.Contains(themeKey)) return false;
+                object themeObj = themes[themeKey];
+                if (themeObj == null) return false;
+
+                if (_propMapThemeInfectedFactor != null)
+                    infectedFactor = (double)_propMapThemeInfectedFactor.GetValue(themeObj);
+                if (_propMapThemeInfectedDispersion != null)
+                    infectedDispersion = Convert.ToDouble(_propMapThemeInfectedDispersion.GetValue(themeObj));
+                if (_propMapThemeMinDistWeak != null)
+                    minWeak = (int)_propMapThemeMinDistWeak.GetValue(themeObj);
+                if (_propMapThemeMinDistMed != null)
+                    minMed = (int)_propMapThemeMinDistMed.GetValue(themeObj);
+                if (_propMapThemeMinDistStrong != null)
+                    minStrong = (int)_propMapThemeMinDistStrong.GetValue(themeObj);
+                if (_propMapThemeMinDistPowerful != null)
+                    minPowerful = (int)_propMapThemeMinDistPowerful.GetValue(themeObj);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool TryGetGeneratedLevelContext(
+            DXLevel level,
+            out object mapDrawer,
+            out List<DXEntity> extraEntities,
+            out DXGridLayerEnum<ZXMapLayerTerrainType> layerTerrain,
+            out DXGridLayerEnum<ZXMapLayerObjectType> layerObjects,
+            out int gridNCells,
+            out IList levelEvents)
+        {
+            mapDrawer = null;
+            extraEntities = null;
+            layerTerrain = null;
+            layerObjects = null;
+            gridNCells = 0;
+            levelEvents = null;
+
+            object ext = level?.Extension;
+            if (ext == null || (_typeZXLevelExtension != null && !_typeZXLevelExtension.IsInstanceOfType(ext)))
+                return false;
+
+            mapDrawer = _propLevelExtMapDrawer?.GetValue(ext);
+            levelEvents = _propLevelExtLevelEvents?.GetValue(ext) as IList;
+            if (mapDrawer == null) return false;
+
+            extraEntities = _propMapDrawerExtraEntities?.GetValue(mapDrawer) as List<DXEntity>;
+            layerTerrain = _propMapDrawerLayerTerrain?.GetValue(mapDrawer) as DXGridLayerEnum<ZXMapLayerTerrainType>;
+            layerObjects = _propMapDrawerLayerObjects?.GetValue(mapDrawer) as DXGridLayerEnum<ZXMapLayerObjectType>;
+            gridNCells = _propMapDrawerNCells != null ? (int)_propMapDrawerNCells.GetValue(mapDrawer) : level.NCells;
+            return extraEntities != null;
+        }
+
+        public static void ScaleLevelEventPopulation(object levelEvent, float factor, int maxPower)
+        {
+            if (levelEvent == null || _methodLevelEventScalePop == null) return;
+            _methodLevelEventScalePop.Invoke(levelEvent, new object[] { factor, maxPower });
+        }
+
+        public static void GetLevelEventTiming(object levelEvent, out int startTimeH, out int gameTimeH, out bool isFinalSwarm)
+        {
+            startTimeH = _propLevelEventStartTimeH != null ? (int)_propLevelEventStartTimeH.GetValue(levelEvent) : 0;
+            gameTimeH = _propLevelEventGameTimeH != null ? (int)_propLevelEventGameTimeH.GetValue(levelEvent) : 0;
+            isFinalSwarm = _propLevelEventFinalSwarm != null && (bool)_propLevelEventFinalSwarm.GetValue(levelEvent);
+        }
+
+        public static DXEntityTemplate GetEntityTemplateByType(Type entityType)
+        {
+            if (entityType == null || _methodGetTemplateFromEntityType == null) return null;
+            DXGame zxGame = ZXGameInstance;
+            if (zxGame == null) return null;
+            return _methodGetTemplateFromEntityType.Invoke(zxGame, new object[] { entityType }) as DXEntityTemplate;
+        }
+
+        public static bool AddLevelStateCommandCenterExtras(int addWorkers, int addFood, int addEnergy = 0)
+        {
+            object ls = CurrentLevelState;
+            if (ls == null || _propLevelStateExtraWorkers == null || _propLevelStateExtraFood == null) return false;
+
+            if (addWorkers != 0)
+            {
+                int curW = (int)_propLevelStateExtraWorkers.GetValue(ls);
+                _propLevelStateExtraWorkers.SetValue(ls, curW + addWorkers);
+            }
+            if (addFood != 0)
+            {
+                int curF = (int)_propLevelStateExtraFood.GetValue(ls);
+                _propLevelStateExtraFood.SetValue(ls, curF + addFood);
+            }
+            if (addEnergy != 0 && _pLsExtraEnergy != null)
+            {
+                int curE = (int)_pLsExtraEnergy.GetValue(ls);
+                _pLsExtraEnergy.SetValue(ls, curE + addEnergy);
+            }
+            return true;
+        }
+
+        public static void RecalcLevelStateResources()
+        {
+            object ls = CurrentLevelState;
+            if (ls == null || _methodLevelStateRecalcResources == null) return;
+            try { _methodLevelStateRecalcResources.Invoke(ls, null); } catch { }
+        }
+
+        public static void GetLevelStateCommandCenterExtras(out int extraWorkers, out int extraFood)
+        {
+            extraWorkers = 0;
+            extraFood = 0;
+            object ls = CurrentLevelState;
+            if (ls == null) return;
+            if (_propLevelStateExtraWorkers != null) extraWorkers = (int)_propLevelStateExtraWorkers.GetValue(ls);
+            if (_propLevelStateExtraFood != null) extraFood = (int)_propLevelStateExtraFood.GetValue(ls);
+        }
+
+        public static bool CaptureMapPanorama(string outputPath, int resolution = 2048, bool revealFog = true)
+        {
+            var lvlSys = LevelSystemInstance;
+            if (lvlSys == null || _methodLevelSysCapturePanorama == null || DXLevel.Current == null)
+                return false;
+
+            FieldInfo progressWinField = null;
+            object prevProgressWin = null;
+            object tempProgressWin = null;
+            try
+            {
+                string dir = System.IO.Path.GetDirectoryName(outputPath);
+                if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
+
+                ClearLoadingFadeOverlay();
+                ClearWaitCursor();
+
+                // Cancel the 6-second New Game intro blur/cinematic so Paused frames are crisp.
+                AccessTools.Field(TypeZXSystemGameLevel, ObfuscatedSymbols.Field_LevelSys_IntroCinematic)?.SetValue(null, false);
+                AccessTools.Field(TypeZXSystemGameLevel, ObfuscatedSymbols.Field_LevelSys_ScreenAnim)?.SetValue(null, null);
+                var rootObj = DXScene.Current?.RootObject;
+                if (rootObj != null)
+                {
+                    rootObj.Blur = 0f;
+                    if (rootObj.State != null) rootObj.State.Blur = 0f;
+                }
+
+                if (revealFog)
+                {
+                    RevealAll(true);
+                    object ml = GetMapLayersInstance();
+                    if (ml != null)
+                    {
+                        SetInstanceBool(ml, "ShadowEnabled", false);
+                        AccessTools.Method(ml.GetType(), "OnFinishUpdate")?.Invoke(ml, null);
+                    }
+                    if (DXScene.Current != null && DXLevel.Current != null)
+                    {
+                        DXScene.Current.GlobalLightColor = DXLevel.Current.GlobalLightColor;
+                    }
+                }
+
+                var helperType = GameAssembly?.GetType(ObfuscatedSymbols.Type_ProgressWindowHelper);
+                progressWinField = helperType != null
+                    ? AccessTools.Field(helperType, ObfuscatedSymbols.Field_ProgressWindow_Current)
+                    : null;
+                if (progressWinField != null)
+                {
+                    prevProgressWin = progressWinField.GetValue(null);
+                    if (prevProgressWin == null)
+                    {
+                        var winType = GameAssembly?.GetType("ZX.GUI.ZXWindow");
+                        var ctors = winType?.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (ctors != null && ctors.Length > 0)
+                        {
+                            var ctor = ctors[0];
+                            var ps = ctor.GetParameters();
+                            var cArgs = new object[ps.Length];
+                            for (int i = 0; i < ps.Length; i++)
+                            {
+                                var pt = ps[i].ParameterType;
+                                if (pt == typeof(string)) cArgs[i] = "";
+                                else if (pt.IsEnum) cArgs[i] = Enum.ToObject(pt, 0);
+                                else if (ps[i].HasDefaultValue) cArgs[i] = ps[i].DefaultValue;
+                                else if (pt.IsValueType) cArgs[i] = Activator.CreateInstance(pt);
+                            }
+                            tempProgressWin = ctor.Invoke(cArgs);
+                            if (tempProgressWin is DXObject dxObj) dxObj.Visible = false;
+                            progressWinField.SetValue(null, tempProgressWin);
+                        }
+                    }
+                }
+
+                _methodLevelSysCapturePanorama.Invoke(lvlSys, new object[] { outputPath, resolution });
+                return System.IO.File.Exists(outputPath) || System.IO.File.Exists(System.IO.Path.ChangeExtension(outputPath, ".png"));
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Error($"[GameBridge] CaptureMapPanorama({outputPath}) failed", ex);
+                return false;
+            }
+            finally
+            {
+                if (progressWinField != null && tempProgressWin != null)
+                {
+                    try { progressWinField.SetValue(null, prevProgressWin); } catch { }
+                    try { (tempProgressWin as IDisposable)?.Dispose(); } catch { }
+                }
+            }
+        }
+
+        public static volatile bool SurvivalGenInProgress;
+        public static volatile bool SurvivalGenLastOk;
+        public static volatile string SurvivalGenLastError;
+
+        public static bool StartSurvivalAsync(
+            int seed,
+            string themeName,
+            float factorZombiePop = 1f,
+            float factorDuration = 1f,
+            Sync.CoopBalancePreset? overridePreset = null,
+            int? overridePlayerCount = null,
+            bool? overrideMultiFaction = null,
+            Sync.MultiFactionSpawnMode? overrideSpawnMode = null)
+        {
+            if (SurvivalGenInProgress)
+            {
+                ModLogger.Warn("[GameBridge] StartSurvivalAsync: generation already in progress.");
+                return false;
+            }
+
+            try
+            {
+                if (TypeZXGame == null || TypeZXSystemGameLevel == null || _typeZXGameState == null ||
+                    _typeZXRandomLevelParams == null || _methodMapGeneratorGenerate == null || _mInitLevel == null)
+                {
+                    SurvivalGenLastError = "missing required bindings";
+                    ModLogger.Warn("[GameBridge] StartSurvivalAsync: missing required bindings.");
+                    return false;
+                }
+
+                SurvivalGenInProgress = true;
+                SurvivalGenLastOk = false;
+                SurvivalGenLastError = null;
+
+                if (DXModalScreen.IsInModal && DXModalScreen.CurrentModalObject != null)
+                {
+                    DXModalScreen.RemoveModal(DXModalScreen.CurrentModalObject);
+                }
+                PrepareForProgrammaticLoad();
+
+                if (Sync.CoopSessionManager.IsSessionActive && Sync.CoopSessionManager.Transport != null && Sync.CoopSessionManager.Transport.IsHost)
+                {
+                    bool wantModSurvival = (overrideMultiFaction ?? Sync.CoopSessionManager.IsMultiFactionActive)
+                        || (overridePlayerCount ?? Sync.CoopSessionManager.GetEffectivePeers().Count) >= 2;
+                    Sync.CoopSessionManager.SetHostLaunchIntent(wantModSurvival
+                        ? Sync.HostLaunchKind.NewSurvival
+                        : Sync.HostLaunchKind.None);
+                }
+
+                var game = ZXGameInstance;
+                var asyncTransitionMethod = AccessTools.Method(
+                    TypeZXGame,
+                    ObfuscatedSymbols.Method_ZXGame_AsyncTransition,
+                    new[] { typeof(int), typeof(Action), typeof(Action), typeof(List<string>), typeof(bool) });
+                if (asyncTransitionMethod == null)
+                {
+                    SurvivalGenLastError = "missing ZXGame.AsyncTransition method";
+                    SurvivalGenInProgress = false;
+                    return false;
+                }
+
+                if (!Enum.TryParse<ZXMapThemeType>(themeName ?? "BR", true, out var themeType))
+                    themeType = ZXMapThemeType.BR;
+
+                var resetMethod = AccessTools.Method(TypeZXGame, ObfuscatedSymbols.Method_ZXGame_ResetWorldState, Type.EmptyTypes);
+                var lsType = LevelStateType ?? GameAssembly.GetType("ZX.ZXLevelState");
+
+                MethodInfo loadGeneric = null;
+                foreach (var m in typeof(DXSystem).GetMethods(BindingFlags.Public | BindingFlags.Static))
+                {
+                    if (m.Name == "Load" && m.IsGenericMethodDefinition && m.GetParameters().Length == 1)
+                    {
+                        loadGeneric = m.MakeGenericMethod(TypeZXSystemGameLevel);
+                        break;
+                    }
+                }
+
+                object newSys = null;
+                DXLevel generated = null;
+                string workerErr = null;
+
+                Action workerAction = () =>
+                {
+                    try
+                    {
+                        ModLogger.Info($"[GameBridge] StartSurvivalAsync worker begin: theme={themeType}, seed={seed}, preset={overridePreset}, players={overridePlayerCount}");
+                        resetMethod?.Invoke(game, null);
+
+                        object gameState = Activator.CreateInstance(_typeZXGameState, $"Panorama_{themeType}_{seed}");
+                        AccessTools.Property(_typeZXGameState, "GameMode")?.SetValue(gameState, ZXGameModeType.Survival);
+                        AccessTools.Property(_typeZXGameState, "ChallengeType")?.SetValue(gameState, ZXGameChallengeType.Default);
+
+                        object randParams = Activator.CreateInstance(_typeZXRandomLevelParams);
+                        AccessTools.Property(_typeZXRandomLevelParams, "Seed")?.SetValue(randParams, seed);
+                        AccessTools.Property(_typeZXRandomLevelParams, "NCells")?.SetValue(randParams, 256);
+                        AccessTools.Property(_typeZXRandomLevelParams, "ThemeType")?.SetValue(randParams, themeType);
+                        AccessTools.Property(_typeZXRandomLevelParams, "FactorZombiePopulation")?.SetValue(randParams, factorZombiePop);
+                        AccessTools.Property(_typeZXRandomLevelParams, "FactorGameDuration")?.SetValue(randParams, factorDuration);
+                        AccessTools.Property(_typeZXRandomLevelParams, "Name")?.SetValue(randParams, $"Panorama_{themeType}_{seed}");
+                        AccessTools.Property(_typeZXGameState, "SurvivalModeParams")?.SetValue(gameState, randParams);
+
+                        AccessTools.Method(_typeZXGameState, ObfuscatedSymbols.Method_ZXGameState_SetCurrent, new[] { _typeZXGameState })
+                            ?.Invoke(null, new[] { gameState });
+
+                        object levelState = Activator.CreateInstance(lsType);
+                        AccessTools.Method(lsType, ObfuscatedSymbols.Method_ZXLevelState_SetCurrent, new[] { lsType })
+                            ?.Invoke(null, new[] { levelState });
+                        AccessTools.Method(lsType, ObfuscatedSymbols.Method_ZXLevelState_PreInit, Type.EmptyTypes)
+                            ?.Invoke(levelState, null);
+
+                        newSys = loadGeneric?.Invoke(null, new object[] { false });
+                        AccessTools.Property(TypeZXGame, "CurrentGameSystem")?.SetValue(game, newSys);
+
+                        Sync.CoopBalanceManager.TestOverridePreset = overridePreset;
+                        Sync.CoopBalanceManager.TestOverridePlayerCount = overridePlayerCount;
+                        Sync.CoopBalanceManager.TestOverrideMultiFaction = overrideMultiFaction;
+                        Sync.CoopBalanceManager.TestOverrideSpawnMode = overrideSpawnMode;
+                        if (overrideMultiFaction != true)
+                        {
+                            Sync.FactionOwnershipTracker.SetGeneratedMapMetadata(
+                                Sync.MultiFactionSpawnMode.Separated,
+                                Sync.MutationTendency.Balanced,
+                                seed);
+                        }
+
+                        ModLogger.Info("[GameBridge] StartSurvivalAsync worker calling MapGenerator.Generate...");
+                        generated = _methodMapGeneratorGenerate.Invoke(null, new[] { randParams }) as DXLevel;
+                        if (generated == null)
+                        {
+                            workerErr = "MapGenerator returned null";
+                        }
+                        else
+                        {
+                            ModLogger.Info($"[GameBridge] StartSurvivalAsync worker generated NCells={generated.NCells}, calling InitLevel...");
+                            _mInitLevel.Invoke(newSys, new object[] { generated });
+                            ModLogger.Info("[GameBridge] StartSurvivalAsync worker InitLevel completed.");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        workerErr = ex.InnerException?.Message ?? ex.Message;
+                        ModLogger.Error("[GameBridge] StartSurvivalAsync worker failed", ex);
+                    }
+                    finally
+                    {
+                        Sync.CoopBalanceManager.TestOverridePreset = null;
+                        Sync.CoopBalanceManager.TestOverridePlayerCount = null;
+                        Sync.CoopBalanceManager.TestOverrideMultiFaction = null;
+                        Sync.CoopBalanceManager.TestOverrideSpawnMode = null;
+                    }
+                };
+
+                Action finishAction = () =>
+                {
+                    try
+                    {
+                        ModLogger.Info($"[GameBridge] StartSurvivalAsync finishAction: err={workerErr ?? "none"}, hasLevel={generated != null}");
+                        if (workerErr == null && generated != null && newSys != null)
+                        {
+                            _methodLevelSysEnterGameView?.Invoke(newSys, Type.EmptyTypes);
+                            ClearLoadingFadeOverlay();
+                            ClearWaitCursor();
+                            if (game != null) game.Paused = true;
+                            SurvivalGenLastOk = DXLevel.Current != null && CurrentLevelState != null;
+                            if (!SurvivalGenLastOk)
+                            {
+                                SurvivalGenLastError = "DXLevel or LevelState null after EnterGameView";
+                            }
+                            else if (overrideMultiFaction == true && !Sync.CoopSessionManager.IsSessionActive)
+                            {
+                                int pCount = Math.Max(2, Math.Min(3, overridePlayerCount ?? 2));
+                                var effPreset = overridePreset ?? Sync.CoopBalancePreset.Balanced;
+                                Sync.CoopSessionManager.ApplySyncedMultiFactionSettings(
+                                    Sync.CoopGameMode.MultiFaction,
+                                    Sync.CoopSessionManager.DefeatRule);
+                                Sync.CoopSessionManager.ApplySyncedBalancePreset(effPreset);
+                                Sync.FactionOwnershipTracker.MarkPendingModCreatedGeneration(
+                                    Sync.CoopGameMode.MultiFaction,
+                                    effPreset);
+                                Sync.FactionOwnershipTracker.ConsumePendingModCreatedGeneration(out _, out _);
+                                Sync.FactionOwnershipTracker.AssignInitialOwnershipFromLevel(pCount);
+                                Sync.FactionOwnershipTracker.SaveToLevelScriptVariables();
+                                Patches.MultiWaveSwarmContext.Reset();
+                            }
+                            else if (!Sync.CoopSessionManager.IsSessionActive)
+                            {
+                                var effPreset = overridePreset ?? Sync.CoopBalancePreset.Vanilla;
+                                bool isModArchon = (overridePlayerCount ?? 1) >= 2;
+                                Sync.CoopSessionManager.ApplySyncedMultiFactionSettings(
+                                    Sync.CoopGameMode.Archon,
+                                    Sync.CoopSessionManager.DefeatRule);
+                                Sync.CoopSessionManager.ApplySyncedBalancePreset(effPreset);
+                                Sync.FactionOwnershipTracker.Reset(preservePendingGeneration: isModArchon);
+                                if (isModArchon)
+                                {
+                                    Sync.FactionOwnershipTracker.ConsumePendingModCreatedGeneration(out _, out _);
+                                    Sync.FactionOwnershipTracker.SaveOriginMetaToLevelScriptVariables();
+                                }
+                            }
+                        }
+                        else
+                        {
+                            SurvivalGenLastOk = false;
+                            SurvivalGenLastError = workerErr ?? "unknown worker failure";
+                        }
+                    }
+                    catch (Exception ex2)
+                    {
+                        SurvivalGenLastOk = false;
+                        SurvivalGenLastError = ex2.Message;
+                        ModLogger.Error("[GameBridge] StartSurvivalAsync completion failed", ex2);
+                    }
+                    finally
+                    {
+                        SurvivalGenInProgress = false;
+                    }
+                };
+
+                if (_propZXGameIsLoading == null)
+                    _propZXGameIsLoading = AccessTools.Property(TypeZXGame, "IsLoading");
+
+                asyncTransitionMethod.Invoke(game, new object[]
+                {
+                    20,
+                    workerAction,
+                    finishAction,
+                    new List<string> { "Generating panorama comparison map..." },
+                    true
+                });
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                SurvivalGenLastOk = false;
+                SurvivalGenLastError = ex.Message;
+                SurvivalGenInProgress = false;
+                ModLogger.Error("[GameBridge] StartSurvivalAsync failed", ex);
+                return false;
+            }
+        }
+
+        public static Dictionary<string, object> CollectCurrentMapMetrics()
+        {
+            var res = new Dictionary<string, object>();
+            object survivalParams = GetGameStateProperty("SurvivalModeParams");
+            int survivalNCells = survivalParams != null ? GetRandomParamsNCells(survivalParams) : (DXLevel.Current?.NCells ?? 0);
+            res["survivalNCells"] = survivalNCells;
+            res["gridNCells"] = DXLevel.Current?.NCells ?? 0;
+            res["playableAreaWidth"] = DXLevel.Current?.PlayableArea.Width ?? 0f;
+            res["theme"] = survivalParams != null ? AccessTools.Property(survivalParams.GetType(), "ThemeType")?.GetValue(survivalParams)?.ToString() : "";
+            res["seed"] = survivalParams != null ? AccessTools.Property(survivalParams.GetType(), "Seed")?.GetValue(survivalParams) : 0;
+
+            GetLevelStateCommandCenterExtras(out int ccW, out int ccF);
+            res["ccExtraWorkers"] = ccW;
+            res["ccExtraFood"] = ccF;
+
+            int rangers = 0, soldiers = 0, zombies = 0, giants = 0, mutants = 0;
+            int zombiesPlayable = 0, t3Playable = 0, zombiesOutside = 0, t3Outside = 0;
+            int weakZombies = 0, mediumZombies = 0, strongZombies = 0;
+            int chubbyZombies = 0, venomZombies = 0, harpyZombies = 0;
+            int doomVillages = 0, oilSources = 0, pickables = 0, trees = 0, minerals = 0;
+            var nestType = GameAssembly?.GetType("ZX.Components.CInfectionNest");
+            var ccEntities = new List<DXEntity>();
+            var oilCells = new List<Point>();
+            var zombieCells = new List<Point>();
+            var doomCells = new List<Point>();
+
+            if (DXGame.Current?.Entities != null)
+            {
+                foreach (var e in DXGame.Current.Entities)
+                {
+                    if (e == null || e.Disposed) continue;
+                    string tn = e.GetType().Name;
+                    if (IsCommandCenter(e)) ccEntities.Add(e);
+                    if (tn == "Ranger") rangers++;
+                    else if (tn == "SoldierRegular") soldiers++;
+                    else if (tn == "OilSource") { oilSources++; oilCells.Add(e.Cell); }
+                    else if (tn.Contains("Giant") && _typeZombie != null && _typeZombie.IsInstanceOfType(e)) { giants++; zombies++; zombieCells.Add(e.Cell); }
+                    else if (tn.Contains("Mutant") && _typeZombie != null && _typeZombie.IsInstanceOfType(e)) { mutants++; zombies++; zombieCells.Add(e.Cell); }
+                    else if (_typeZombie != null && _typeZombie.IsInstanceOfType(e))
+                    {
+                        zombies++;
+                        zombieCells.Add(e.Cell);
+                        bool isInPlay = DXLevel.Current == null || DXLevel.Current.IsCellInPlayableArea(e.Cell);
+                        bool isT3Mob = false;
+                        if (tn.StartsWith("ZombieWeak", StringComparison.Ordinal)) weakZombies++;
+                        else if (tn.StartsWith("ZombieMedium", StringComparison.Ordinal) || tn.StartsWith("ZombieWorker", StringComparison.Ordinal)) mediumZombies++;
+                        else if (tn.StartsWith("ZombieDressed", StringComparison.Ordinal)) strongZombies++;
+                        else if (tn.StartsWith("ZombieStrong", StringComparison.Ordinal)) { chubbyZombies++; isT3Mob = true; }
+                        else if (tn == "ZombieVenom") { venomZombies++; isT3Mob = true; }
+                        else if (tn == "ZombieHarpy") { harpyZombies++; isT3Mob = true; }
+                        if (isInPlay) { zombiesPlayable++; if (isT3Mob) t3Playable++; }
+                        else { zombiesOutside++; if (isT3Mob) t3Outside++; }
+                    }
+                    else if (tn.Contains("Pickable") || tn.Contains("Item") || tn.Contains("Gold") && !tn.Contains("Mineral")) pickables++;
+                    else if (tn.Contains("Forest") || tn.Contains("Tree")) trees++;
+                    else if (tn.Contains("Mineral")) minerals++;
+
+                    if (nestType != null && e.Components != null && e.Components.Exists(c => c != null && nestType.IsInstanceOfType(c)))
+                    {
+                        doomVillages++;
+                        doomCells.Add(e.Cell);
+                    }
+                }
+            }
+
+            // Also count static map-layer mineral/forest cells from MapDrawer
+            int terrainTrees = 0, terrainGold = 0, terrainStone = 0, terrainIron = 0;
+            var ccDetails = new List<Dictionary<string, object>>();
+            DXGridLayerEnum<ZXMapLayerTerrainType> layerTerrain = null;
+            DXGridLayerEnum<ZXMapLayerObjectType> layerObj = null;
+            int gN = 0;
+            if (DXLevel.Current != null && TryGetGeneratedLevelContext(DXLevel.Current, out _, out _, out layerTerrain, out layerObj, out gN, out _))
+            {
+                if (layerObj != null && gN > 0)
+                {
+                    for (int x = 0; x < gN; x++)
+                    {
+                        for (int y = 0; y < gN; y++)
+                        {
+                            var o = layerObj[x, y];
+                            if (o == ZXMapLayerObjectType.Tree) terrainTrees++;
+                            else if (o == ZXMapLayerObjectType.MineralGold) terrainGold++;
+                            else if (o == ZXMapLayerObjectType.MineralStone) terrainStone++;
+                            else if (o == ZXMapLayerObjectType.MineralIron) terrainIron++;
+                        }
+                    }
+                }
+            }
+
+            for (int ci = 0; ci < ccEntities.Count; ci++)
+            {
+                var cc = ccEntities[ci];
+                int cx = cc.CellX, cy = cc.CellY;
+                double minOtherDist = ccEntities.Count > 1 ? double.MaxValue : 0.0;
+                for (int oi = 0; oi < ccEntities.Count; oi++)
+                {
+                    if (oi == ci) continue;
+                    double dx = ccEntities[oi].CellX - cx;
+                    double dy = ccEntities[oi].CellY - cy;
+                    double d = Math.Sqrt(dx * dx + dy * dy);
+                    if (d < minOtherDist) minOtherDist = d;
+                }
+                double distToFirst = ci == 0 ? 0.0 : Math.Sqrt((cx - ccEntities[0].CellX) * (double)(cx - ccEntities[0].CellX) + (cy - ccEntities[0].CellY) * (double)(cy - ccEntities[0].CellY));
+
+                double minZombieDist = -1.0;
+                for (int zi = 0; zi < zombieCells.Count; zi++)
+                {
+                    double dx = zombieCells[zi].X - cx;
+                    double dy = zombieCells[zi].Y - cy;
+                    double d = Math.Sqrt(dx * dx + dy * dy);
+                    if (minZombieDist < 0.0 || d < minZombieDist) minZombieDist = d;
+                }
+
+                double minDoomDist = -1.0;
+                for (int di = 0; di < doomCells.Count; di++)
+                {
+                    double dx = doomCells[di].X - cx;
+                    double dy = doomCells[di].Y - cy;
+                    double d = Math.Sqrt(dx * dx + dy * dy);
+                    if (minDoomDist < 0.0 || d < minDoomDist) minDoomDist = d;
+                }
+
+                int oil48 = 0;
+                for (int oi = 0; oi < oilCells.Count; oi++)
+                {
+                    long dx = oilCells[oi].X - cx;
+                    long dy = oilCells[oi].Y - cy;
+                    if (dx * dx + dy * dy <= 48L * 48L) oil48++;
+                }
+
+                int trees16 = 0, grass16 = 0, water16 = 0, stone24 = 0, iron48 = 0, gold30 = 0;
+                double minMountainDist = 999.0;
+                int minMountainCheb = 999;
+                int landR14 = 0, walkOpen45 = 0, landReach45 = 0;
+                if (layerObj != null && layerTerrain != null && gN > 0)
+                {
+                    int xMin = Math.Max(0, cx - 48), xMax = Math.Min(gN - 1, cx + 48);
+                    int yMin = Math.Max(0, cy - 48), yMax = Math.Min(gN - 1, cy + 48);
+                    for (int x = xMin; x <= xMax; x++)
+                    {
+                        int dx = x - cx;
+                        for (int y = yMin; y <= yMax; y++)
+                        {
+                            int dy = y - cy;
+                            int d2 = dx * dx + dy * dy;
+                            if (d2 > 48 * 48) continue;
+                            var o = layerObj[x, y];
+                            var tr = layerTerrain[x, y];
+                            if (o == ZXMapLayerObjectType.Mountain)
+                            {
+                                double dm = Math.Sqrt(d2);
+                                if (dm < minMountainDist) minMountainDist = dm;
+                                int cheb = Math.Max(Math.Abs(dx), Math.Abs(dy));
+                                if (cheb < minMountainCheb) minMountainCheb = cheb;
+                            }
+                            if (d2 <= 16 * 16)
+                            {
+                                if (o == ZXMapLayerObjectType.Tree) trees16++;
+                                if (tr == ZXMapLayerTerrainType.Grass) grass16++;
+                                else if (tr == ZXMapLayerTerrainType.Water) water16++;
+                            }
+                            if (d2 <= 24 * 24 && o == ZXMapLayerObjectType.MineralStone) stone24++;
+                            if (d2 <= 30 * 30 && o == ZXMapLayerObjectType.MineralGold) gold30++;
+                            if (o == ZXMapLayerObjectType.MineralIron) iron48++;
+                        }
+                    }
+
+                    Sync.MultiBaseMapGenerator.MeasureBaseFunnelDiagnostics(
+                        cx, cy, layerTerrain, layerObj, DXLevel.Current?.PlayableArea ?? RectangleF.Empty, gN,
+                        out landR14, out walkOpen45, out landReach45);
+                }
+
+                ccDetails.Add(new Dictionary<string, object>
+                {
+                    ["index"] = ci + 1,
+                    ["x"] = cx,
+                    ["y"] = cy,
+                    ["normX"] = gN > 0 ? Math.Round((double)cx / gN, 4) : 0.0,
+                    ["normY"] = gN > 0 ? Math.Round((double)cy / gN, 4) : 0.0,
+                    ["distToCc1"] = Math.Round(distToFirst, 1),
+                    ["minOtherCcDist"] = Math.Round(minOtherDist, 1),
+                    ["trees16"] = trees16,
+                    ["grass16"] = grass16,
+                    ["water16"] = water16,
+                    ["stone24"] = stone24,
+                    ["iron48"] = iron48,
+                    ["gold30"] = gold30,
+                    ["oil48"] = oil48,
+                    ["minMountainDist"] = minMountainDist < 900.0 ? Math.Round(minMountainDist, 1) : -1.0,
+                    ["minMountainCheb"] = minMountainCheb < 900 ? minMountainCheb : -1,
+                    ["landR14"] = landR14,
+                    ["walkOpen45"] = walkOpen45,
+                    ["landReach45"] = landReach45,
+                    ["nearestZombieDist"] = minZombieDist >= 0.0 ? Math.Round(minZombieDist, 1) : -1.0,
+                    ["nearestDoomDist"] = minDoomDist >= 0.0 ? Math.Round(minDoomDist, 1) : -1.0
+                });
+            }
+
+            int levelEventsCount = GetLevelCollectionCount("LevelEvents");
+            bool allCcsConnected = CheckAllCcsWalkableConnected(ccEntities, layerTerrain, layerObj, gN);
+            double cc1CenterDist = 0.0;
+            if (ccEntities.Count > 0 && gN > 0)
+            {
+                double dx = ccEntities[0].CellX - gN * 0.5;
+                double dy = ccEntities[0].CellY - gN * 0.5;
+                cc1CenterDist = Math.Round(Math.Sqrt(dx * dx + dy * dy), 1);
+            }
+            res["commandCenterCount"] = ccEntities.Count;
+            res["commandCenters"] = ccDetails;
+            res["rangers"] = rangers;
+            res["soldiers"] = soldiers;
+            res["zombiesTotal"] = zombies;
+            res["zombiesPlayable"] = zombiesPlayable;
+            res["t3Playable"] = t3Playable;
+            res["zombiesOutsidePlayable"] = zombiesOutside;
+            res["t3OutsidePlayable"] = t3Outside;
+            res["weakZombies"] = weakZombies;
+            res["mediumZombies"] = mediumZombies;
+            res["strongZombies"] = strongZombies;
+            res["chubbyZombies"] = chubbyZombies;
+            res["venomZombies"] = venomZombies;
+            res["harpyZombies"] = harpyZombies;
+            res["giants"] = giants;
+            res["mutants"] = mutants;
+            res["doomVillages"] = doomVillages;
+            res["oilSources"] = oilSources;
+            res["pickables"] = pickables;
+            res["terrainTreeCells"] = terrainTrees;
+            res["terrainGoldCells"] = terrainGold;
+            res["terrainStoneCells"] = terrainStone;
+            res["terrainIronCells"] = terrainIron;
+            res["levelEventsCount"] = levelEventsCount;
+            res["spawnMode"] = Sync.FactionOwnershipTracker.ActiveSpawnMode.ToString();
+            res["mutationTendency"] = Sync.FactionOwnershipTracker.ActiveMutationTendency.ToString();
+            res["allCcsConnected"] = allCcsConnected;
+            res["cc1DistFromCenter"] = cc1CenterDist;
+            res["corridorsCarved"] = Sync.FactionOwnershipTracker.LastGenCorridorsCarved;
+            res["closeDoomQuotaRolled"] = Sync.FactionOwnershipTracker.LastGenCloseDoomQuotaRolled;
+            res["closeDoomExempted"] = Sync.FactionOwnershipTracker.LastGenCloseDoomExempted;
+            res["exemptedDoomEdgeDist"] = Sync.FactionOwnershipTracker.LastGenExemptedDoomEdgeDist >= 0.0
+                ? Math.Round(Sync.FactionOwnershipTracker.LastGenExemptedDoomEdgeDist, 1)
+                : -1.0;
+            res["rerollCount"] = Sync.FactionOwnershipTracker.LastGenRerollCount;
+            return res;
+        }
+
+        private static bool CheckAllCcsWalkableConnected(
+            List<DXEntity> ccs,
+            DXGridLayerEnum<ZXMapLayerTerrainType> layerTerrain,
+            DXGridLayerEnum<ZXMapLayerObjectType> layerObj,
+            int gN)
+        {
+            if (ccs == null || ccs.Count <= 1 || layerTerrain == null || layerObj == null || gN <= 0)
+                return true;
+
+            var visited = new bool[gN, gN];
+            var q = new Queue<Point>(4096);
+            // Seed around CC1's 5x5 footprint
+            for (int dx = -3; dx <= 3; dx++)
+            {
+                for (int dy = -3; dy <= 3; dy++)
+                {
+                    int sx = ccs[0].CellX + dx;
+                    int sy = ccs[0].CellY + dy;
+                    if (sx > 1 && sy > 1 && sx < gN - 1 && sy < gN - 1 && !visited[sx, sy])
+                    {
+                        var tr = layerTerrain[sx, sy];
+                        var ob = layerObj[sx, sy];
+                        if ((tr == ZXMapLayerTerrainType.Earth || tr == ZXMapLayerTerrainType.Grass) &&
+                            (ob == ZXMapLayerObjectType.None || ob == ZXMapLayerObjectType.MineralGold ||
+                             ob == ZXMapLayerObjectType.MineralStone || ob == ZXMapLayerObjectType.MineralIron))
+                        {
+                            visited[sx, sy] = true;
+                            q.Enqueue(new Point(sx, sy));
+                        }
+                    }
+                }
+            }
+
+            while (q.Count > 0)
+            {
+                Point p = q.Dequeue();
+                for (int dir = 0; dir < 4; dir++)
+                {
+                    int nx = p.X + (dir == 0 ? 1 : (dir == 1 ? -1 : 0));
+                    int ny = p.Y + (dir == 2 ? 1 : (dir == 3 ? -1 : 0));
+                    if (nx <= 1 || ny <= 1 || nx >= gN - 1 || ny >= gN - 1 || visited[nx, ny]) continue;
+                    var tr = layerTerrain[nx, ny];
+                    var ob = layerObj[nx, ny];
+                    if ((tr != ZXMapLayerTerrainType.Earth && tr != ZXMapLayerTerrainType.Grass) ||
+                        ob == ZXMapLayerObjectType.Mountain || ob == ZXMapLayerObjectType.Tree)
+                        continue;
+                    visited[nx, ny] = true;
+                    q.Enqueue(new Point(nx, ny));
+                }
+            }
+
+            for (int i = 1; i < ccs.Count; i++)
+            {
+                bool reached = false;
+                for (int dx = -3; dx <= 3 && !reached; dx++)
+                {
+                    for (int dy = -3; dy <= 3 && !reached; dy++)
+                    {
+                        int tx = ccs[i].CellX + dx;
+                        int ty = ccs[i].CellY + dy;
+                        if (tx > 0 && ty > 0 && tx < gN && ty < gN && visited[tx, ty])
+                            reached = true;
+                    }
+                }
+                if (!reached) return false;
+            }
+            return true;
+        }
+    }
+}
