@@ -29,7 +29,9 @@ namespace TABCoopMod.Commands
         PickupItem = 14,              // Idempotent lockstep PickableItem consumption across peers
         SyncEntityIdCounter = 15,     // Lockstep forward-alignment of _syncedEntityIdCounter across all peers
         SyncPhysicsIterations = 16,   // Host-authoritative lockstep cpSpace->iterations tier sync (10/7/6)
-        SyncCommandCenterState = 17   // Host-authoritative CommandCenter infection/destruction/repair state sync
+        SyncCommandCenterState = 17,  // Host-authoritative CommandCenter infection/destruction/repair state sync
+        ScheduledWorldSpawn = 18,     // Host-scheduled planned-tick deterministic world spawn (nests, holes, infected buildings)
+        ScheduledBossIntent = 19      // Host-scheduled planned-tick Boss wake/retarget/melee-engage alignment
     }
 
     /// <summary>
@@ -461,7 +463,13 @@ namespace TABCoopMod.Commands
                     && netCmd.Type != NetCommandType.SetGameSpeed)
                 {
                     ulong cmdBucket = LockstepClock.FoldCommandGuidBucket(
-                        netCmd.TargetSimTick, netCmd.PlayerId, (byte)netCmd.Type, netCmd.CommandId, netCmd.TargetPosition, firstExecId);
+                        netCmd.TargetSimTick,
+                        netCmd.PlayerId,
+                        (byte)netCmd.Type,
+                        netCmd.CommandId,
+                        netCmd.TargetPosition,
+                        firstExecId,
+                        LockstepClock.CurrentTickCommandOrdinal);
                     LockstepClock.PushSpawnerGuidBucket(cmdBucket);
                     pushedCmdGuidScope = true;
                 }
@@ -531,11 +539,7 @@ namespace TABCoopMod.Commands
                     case NetCommandType.SetPaused:
                         if (DXGame.Current != null)
                         {
-                            if (TABCoopMod.Sync.PauseSyncController.CountdownActive
-                                && (!netCmd.TargetPausedState || netCmd.PlayerId != TABCoopMod.Patches.CommandInterceptor.LocalPlayerId))
-                            {
-                                TABCoopMod.Sync.PauseSyncController.CancelCountdown();
-                            }
+                            TABCoopMod.Sync.PauseSyncController.HandleSetPausedExecuted(netCmd.TargetPausedState);
                             // Drive the fixed-step clock's freeze off this session flag, not the
                             // engine's DXGame.Paused (which the save loader leaves set).
                             TABCoopMod.Determinism.LockstepClock.SetSessionPause(netCmd.TargetPausedState);
@@ -672,6 +676,14 @@ namespace TABCoopMod.Commands
                     case NetCommandType.SyncCommandCenterState:
                         TABCoopMod.Sync.FactionOwnershipTracker.ApplySyncedCommandCenterState(netCmd.TargetEntityId, netCmd.MayorOptionIndex);
                         break;
+
+                    case NetCommandType.ScheduledWorldSpawn:
+                        TABCoopMod.Patches.WorldSpawnScheduler.ExecuteScheduledWorldSpawn(netCmd);
+                        break;
+
+                    case NetCommandType.ScheduledBossIntent:
+                        TABCoopMod.Patches.WorldSpawnScheduler.ExecuteScheduledBossIntent(netCmd);
+                        break;
                 }
             }
             catch (Exception ex)
@@ -727,8 +739,18 @@ namespace TABCoopMod.Commands
             foreach (ulong entityId in netCmd.ExecutorEntityIds)
             {
                 object executor = DXGame.Current?.GetEntityByID(entityId);
-                if (!IsLiveExecutableEntityForPlayer(executor, netCmd.PlayerId))
+                bool isSlotExtract = slotSensitive
+                    && (string.Equals(netCmd.BuildingTypeName, "ZX.Commands.ExtractFromUnitHolderSlot", StringComparison.Ordinal)
+                        || netCmd.BuildingTypeName.StartsWith("ZX.Commands.ExtractFromUnitHolderSlot|", StringComparison.Ordinal));
+                if (isSlotExtract)
+                {
+                    if (!CanPlayerExecuteSlotExtraction(executor, netCmd.PlayerId, netCmd.BuildingTypeName, netCmd.QueueSlotIndex))
+                        continue;
+                }
+                else if (!IsLiveExecutableEntityForPlayer(executor, netCmd.PlayerId))
+                {
                     continue;
+                }
 
                 object cmd = slotSensitive
                     ? GameBridge.ResolveReplayCommand(netCmd.CommandId, netCmd.BuildingTypeName, netCmd.QueueSlotIndex, executor, out _)
@@ -738,6 +760,9 @@ namespace TABCoopMod.Commands
                     LogRejected($"slot:{netCmd.BuildingTypeName}", $"[CommandExecutor] Rejected stale/unavailable slot command {netCmd.BuildingTypeName} (slot={netCmd.QueueSlotIndex}) on {entityId}.");
                     continue;
                 }
+
+                if (GameBridge.IsRepairCommand(cmd) && executor is DXEntity repairExecEnt)
+                    GameBridge.NormalizeOrphanedStructureRepairState(repairExecEnt);
 
                 if (GameBridge.IsResourceSpendingCommand(cmd, executor) && !GameBridge.CanExecuteCommandOnEntity(cmd, executor))
                 {
@@ -764,10 +789,13 @@ namespace TABCoopMod.Commands
 
                 GameBridge.ExecuteCommandOnEntity(cmd, executor, target);
                 GameBridge.NotifyUnitCommandExecuted(executor, cmd);
-                if (slotSensitive)
+                string execCmdTypeName = cmd.GetType().FullName;
+                bool isImmediateStructureRemoval = execCmdTypeName == ObfuscatedSymbols.Type_UndoBuilding
+                    || execCmdTypeName == ObfuscatedSymbols.Type_Destroy;
+                if (slotSensitive || isImmediateStructureRemoval)
                 {
                     GameBridge.FlushStartFramePostMethods();
-                    if (GameBridge.IsTheInnEntity(executor))
+                    if (slotSensitive && GameBridge.IsTheInnEntity(executor))
                         _pendingCommandPanelRefresh = true;
                 }
             }
@@ -842,7 +870,9 @@ namespace TABCoopMod.Commands
         {
             if (netCmd.PlayerId == CommandInterceptor.LocalPlayerId)
             {
-                Rectangle fp = GameBridge.ResolveBuildCellArea(null, netCmd.TargetPosition, netCmd.TargetSize, netCmd.TargetOrigin);
+                Rectangle fp = !netCmd.BuildingCellArea.IsEmpty
+                    ? netCmd.BuildingCellArea
+                    : GameBridge.ResolveBuildCellArea(null, netCmd.TargetPosition, netCmd.TargetSize, netCmd.TargetOrigin);
                 CommandInterceptor.ConfirmLocalPendingBuild(netCmd.BuildingTypeName, fp);
             }
 
@@ -915,7 +945,7 @@ namespace TABCoopMod.Commands
                     string errReason = null;
                     try
                     {
-                        var errField = GameBridge.TypeZXCommand?.GetField("#=z4gwFgFCco_Z9",
+                        var errField = GameBridge.TypeZXCommand?.GetField(ObfuscatedSymbols.Field_ZXCommand_ErrorMsg,
                             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
                         errReason = errField?.GetValue(buildCmd) as string;
                         if (string.IsNullOrEmpty(errReason))
@@ -1072,6 +1102,36 @@ namespace TABCoopMod.Commands
             if (!IsLiveExecutableEntity(entity)) return false;
             if (!TABCoopMod.Sync.CoopSessionManager.IsMultiFactionActive) return true;
             return TABCoopMod.Sync.FactionOwnershipTracker.CanPlayerControl(playerId, entity as DXEntity);
+        }
+
+        private static bool CanPlayerExecuteSlotExtraction(object executor, byte playerId, string tag, byte slotIndex)
+        {
+            if (!IsLiveExecutableEntity(executor)) return false;
+            if (!TABCoopMod.Sync.CoopSessionManager.IsMultiFactionActive) return true;
+
+            var towerEnt = executor as DXEntity;
+            if (towerEnt == null) return false;
+
+            int sep = tag != null ? tag.IndexOf('|') : -1;
+            if (sep >= 0 && sep + 1 < tag.Length
+                && ulong.TryParse(tag.Substring(sep + 1), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out ulong expectedUnitId)
+                && expectedUnitId != 0UL)
+            {
+                if (!GameBridge.TryFindUnitSlotInHolder(towerEnt, expectedUnitId, out _, out DXEntity targetUnit)
+                    || targetUnit == null || targetUnit.Disposed)
+                {
+                    return false;
+                }
+                return TABCoopMod.Sync.FactionOwnershipTracker.CanPlayerControl(playerId, towerEnt)
+                    || TABCoopMod.Sync.FactionOwnershipTracker.CanPlayerControl(playerId, targetUnit);
+            }
+
+            if (TABCoopMod.Sync.FactionOwnershipTracker.CanPlayerControl(playerId, towerEnt))
+                return true;
+
+            DXEntity slotUnit = GameBridge.GetUnitsHolderSlotEntity(towerEnt, slotIndex);
+            return slotUnit != null && !slotUnit.Disposed
+                && TABCoopMod.Sync.FactionOwnershipTracker.CanPlayerControl(playerId, slotUnit);
         }
 
         public static object BuildCommandTarget(NetCommand netCmd)

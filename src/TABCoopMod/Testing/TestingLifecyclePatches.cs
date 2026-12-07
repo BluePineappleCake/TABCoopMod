@@ -481,10 +481,10 @@ namespace TABCoopMod.Testing
 
             if (_typeZombieDmgEnum != null)
             {
-                var m1 = AccessTools.Method(tLife, "#=zXdArBkQ=", new[] { typeof(int), typeof(bool), _typeZombieDmgEnum });
+                var m1 = AccessTools.Method(tLife, ObfuscatedSymbols.Method_CLife_ApplyDamage, new[] { typeof(int), typeof(bool), _typeZombieDmgEnum });
                 if (m1 != null) yield return m1;
             }
-            var m2 = AccessTools.Method(tLife, "#=zi4nTn5pLODUq", new[] { typeof(int), typeof(bool) });
+            var m2 = AccessTools.Method(tLife, ObfuscatedSymbols.Method_CLife_ApplyDamage2Arg, new[] { typeof(int), typeof(bool) });
             if (m2 != null) yield return m2;
         }
 
@@ -494,7 +494,14 @@ namespace TABCoopMod.Testing
             if (__instance == null)
                 return true;
             var ent = __instance.Entity;
-            if (ent == null || GameBridge.TypeCommandCenter == null || !GameBridge.TypeCommandCenter.IsInstanceOfType(ent))
+            if (ent == null)
+                return true;
+            if (RingBench.IsActive && RingBench.ProtectBenchUnits && RingBench.IsProtectedBenchEntity(ent.ID))
+            {
+                __result = false;
+                return false;
+            }
+            if (GameBridge.TypeCommandCenter == null || !GameBridge.TypeCommandCenter.IsInstanceOfType(ent))
                 return true;
 
             if (CommandCenterInvulnerability.IsActive)

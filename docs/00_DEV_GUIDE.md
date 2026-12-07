@@ -32,7 +32,7 @@
 
 ## 3. 常用构建、部署与逆向命令
 
-### 3.1 构建与部署（每次部署前必须先关掉游戏进程）
+### 3.1 构建、离线单测与部署（每次部署前必须先关掉游戏进程）
 
 `0Harmony.dll` 被运行中的游戏进程占用会导致 `Copy-Item` 抛 `IOException`（部署失败最常见原因）：
 
@@ -40,16 +40,19 @@
 # 1. 构建 Mod
 dotnet build src/TABCoopMod/TABCoopMod.csproj -c Release
 
-# 2. 强杀游戏进程
+# 2. 运行免开游戏的离线单元测试
+dotnet test tests/TABCoopMod.Tests/TABCoopMod.Tests.csproj -c Release
+
+# 3. 强杀游戏进程
 Get-Process *TheyAreBillions* -ErrorAction SilentlyContinue | Stop-Process -Force
 
-# 3. 部署到游戏目录（自动复制 DLL、配置 AppDomainManager 并写入 steam_appid.txt=644930）
+# 4. 部署到游戏目录（自动复制 DLL、配置 AppDomainManager 并写入 steam_appid.txt=644930）
 powershell -ExecutionPolicy Bypass -File scripts/install_mod.ps1
 
-# 4. 打包玩家发行包（输出到 dist/TABCoopMod-vX.Y.Z.zip）
+# 5. 打包玩家发行包（输出到 dist/TABCoopMod-vX.Y.Z.zip）
 powershell -ExecutionPolicy Bypass -File scripts/package_release.ps1
 
-# 5. 卸载恢复原版
+# 6. 卸载恢复原版
 powershell -ExecutionPolicy Bypass -File scripts/uninstall_mod.ps1
 ```
 

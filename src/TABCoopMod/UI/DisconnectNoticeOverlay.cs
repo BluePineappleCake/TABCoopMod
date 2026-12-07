@@ -18,14 +18,18 @@ namespace TABCoopMod.UI
         private const int ZBase = 2147483602;
 
         private static DXObject _attachedParent;
-        private static DXTextObject _panelBg;
+        private static DXObject _panelBg;
+        private static DXObject _topBorder;
+        private static DXObject _bottomBorder;
+        private static DXObject _warnIcon;
         private static DXTextObject _lblMessage;
-        private static DXButton _btnPause;
-        private static DXButton _btnSaveExit;
-        private static DXButton _btnHide;
+        private static NativeUiToolkit.NativeActionButton _btnPause;
+        private static NativeUiToolkit.NativeActionButton _btnSaveExit;
+        private static NativeUiToolkit.NativeActionButton _btnHide;
         private static float _lastUnit = -1f;
         private static double _lastRefreshTicks = -1000.0;
         private static bool _lastBuiltHost;
+        private static bool? _lastPauseBtnPaused;
 
         public static bool IsVisible => _panelBg != null && _panelBg.Visible;
 
@@ -60,7 +64,7 @@ namespace TABCoopMod.UI
             }
 
             bool isHost = CoopSessionManager.Transport != null && CoopSessionManager.Transport.IsHost;
-            float u = CoopHudSettings.GetEffectiveUnit();
+            float u = DXScene.Unit > 0f ? DXScene.Unit : 1f;
             bool needRebuild = _panelBg == null
                 || !ReferenceEquals(_attachedParent, grid)
                 || Math.Abs(_lastUnit - u) > 0.02f
@@ -88,63 +92,91 @@ namespace TABCoopMod.UI
                 _attachedParent = grid;
                 _lastUnit = u;
                 _lastBuiltHost = isHost;
+                _lastPauseBtnPaused = null;
 
                 float x = 10f * u;
-                float y = 68f * u;
-                float w = 468f * u;
-                float h = (isHost ? 86f : 76f) * u;
+                float y = 74f * u;
+                float w = 478f * u;
+                float h = (isHost ? 96f : 82f) * u;
 
-                _panelBg = MakeBox(
-                    x, y, w, h,
-                    9f * u, FontStyle.Regular,
-                    Color.Transparent, ContentAlignment.TopLeft,
-                    Color.FromArgb(232, 34, 18, 16), Color.OrangeRed, 1.8f, ZBase,
-                    clickable: false);
-                _panelBg.Text = " ";
+                _panelBg = NativeUiToolkit.CreateCrystalBackdrop(
+                    x, y, w, h, ZBase, areaInPixels: true,
+                    tint: NativeUiToolkit.CrystalWarnTint,
+                    borderColor: NativeUiToolkit.BrassBorder,
+                    borderPx: 2);
                 grid.AddObject(_panelBg);
 
-                _lblMessage = MakeBox(
-                    x + 10f * u, y + 6f * u, w - 20f * u, 38f * u,
-                    9f * u, FontStyle.Bold,
-                    Color.FromArgb(255, 255, 210, 140), ContentAlignment.MiddleLeft,
-                    Color.Transparent, Color.Transparent, 0f, ZBase + 1,
-                    clickable: false);
+                _topBorder = NativeUiToolkit.CreateSprite(
+                    x - 2f * u, y - 4f * u, w + 4f * u, 11f * u,
+                    "Interface", "WindowSmallBorderTop", ZBase + 1, areaInPixels: true);
+                grid.AddObject(_topBorder);
+
+                _bottomBorder = NativeUiToolkit.CreateSprite(
+                    x - 2f * u, y + h - 7f * u, w + 4f * u, 11f * u,
+                    "Interface", "WindowSmallBorderBottom", ZBase + 1, areaInPixels: true);
+                grid.AddObject(_bottomBorder);
+
+                _warnIcon = NativeUiToolkit.CreateSprite(
+                    x + 12f * u, y + 14f * u, 28f * u, 28f * u,
+                    "Icons", "EventWarning", ZBase + 2, areaInPixels: true);
+                grid.AddObject(_warnIcon);
+
+                _lblMessage = NativeUiToolkit.CreateTransparentLabel(
+                    x + 48f * u, y + 10f * u, w - 58f * u, 38f * u,
+                    Math.Max(8f, 8.8f * u), FontStyle.Bold,
+                    NativeUiToolkit.WarnText, ContentAlignment.MiddleLeft,
+                    ZBase + 2, areaInPixels: true);
                 grid.AddObject(_lblMessage);
 
                 if (isHost)
                 {
-                    float by = y + 48f * u;
-                    float bh = 28f * u;
+                    float by = y + 52f * u;
+                    float bh = 30f * u;
 
-                    _btnPause = NativeHudButton.Create(
-                        grid, new RectangleF(x + 10f * u, by, 152f * u, bh),
-                        L.T("⏸ Pause & wait for reconnect", "⏸ Pause & wait for reconnect", "⏸ Pausieren und auf Reconnect warten"), ZBase + 2,
-                        () => CoopSessionManager.TogglePauseForDisconnectWait());
+                    _btnPause = NativeUiToolkit.CreateButton(
+                        NativeButtonStyle.BarSmall,
+                        x + 12f * u, by, 152f * u, bh,
+                        Math.Max(8f, 8.8f * u), L.T("暂停等待重连", "Pause & wait for reconnect", "Pausieren und auf Reconnect warten"), NativeUiToolkit.IvoryText,
+                        () => CoopSessionManager.TogglePauseForDisconnectWait(),
+                        ZBase + 3, areaInPixels: true,
+                        hueRotation: 52f,
+                        iconCategory: "Interface", iconName: "IconPause", iconTint: NativeUiToolkit.IvoryText, iconSizePx: 11f * u);
+                    grid.AddObject(_btnPause);
 
-                    _btnSaveExit = NativeHudButton.Create(
-                        grid, new RectangleF(x + 170f * u, by, 138f * u, bh),
-                        L.T("Save & Quit", "Save & Quit", "Speichern und beenden"), ZBase + 2,
-                        () => CoopSessionManager.HostSaveAndExitFromAlert());
+                    _btnSaveExit = NativeUiToolkit.CreateButton(
+                        NativeButtonStyle.BarSmall,
+                        x + 170f * u, by, 134f * u, bh,
+                        Math.Max(8f, 8.8f * u), L.T("保存并退出", "Save & Quit", "Speichern und beenden"), Color.FromArgb(255, 255, 214, 206),
+                        () => CoopSessionManager.HostSaveAndExitFromAlert(),
+                        ZBase + 3, areaInPixels: true,
+                        hueRotation: -120f, colorHue: Color.FromArgb(255, 240, 210, 210));
+                    grid.AddObject(_btnSaveExit);
 
-                    _btnHide = NativeHudButton.Create(
-                        grid, new RectangleF(x + 316f * u, by, 142f * u, bh),
-                        L.T("Hide notice (keep slot)", "Hide notice (keep slot)", "Hinweis ausblenden (Platz reservieren)"), ZBase + 2,
+                    _btnHide = NativeUiToolkit.CreateButton(
+                        NativeButtonStyle.RectangularSmall,
+                        x + 310f * u, by + 2f * u, 154f * u, 26f * u,
+                        Math.Max(8f, 8.5f * u), L.T("隐藏提示 (保留位置)", "Hide notice (keep slot)", "Hinweis ausblenden (Platz reservieren)"), NativeUiToolkit.GoldText,
                         () =>
                         {
                             CoopSessionManager.DismissDisconnectAlert();
                             Destroy();
-                        });
+                        },
+                        ZBase + 3, areaInPixels: true);
+                    grid.AddObject(_btnHide);
                 }
                 else
                 {
-                    _btnHide = NativeHudButton.Create(
-                        grid, new RectangleF(x + w - 134f * u, y + 44f * u, 124f * u, 24f * u),
-                        L.T("Hide notice", "Hide notice", "Hinweis ausblenden"), ZBase + 2,
+                    _btnHide = NativeUiToolkit.CreateButton(
+                        NativeButtonStyle.RectangularSmall,
+                        x + w - 134f * u, y + 48f * u, 122f * u, 26f * u,
+                        Math.Max(8f, 8.5f * u), L.T("隐藏提示", "Hide notice", "Hinweis ausblenden"), NativeUiToolkit.GoldText,
                         () =>
                         {
                             CoopSessionManager.DismissDisconnectAlert();
                             Destroy();
-                        });
+                        },
+                        ZBase + 3, areaInPixels: true);
+                    grid.AddObject(_btnHide);
                 }
             }
             catch (Exception ex)
@@ -172,29 +204,35 @@ namespace TABCoopMod.UI
                 if (isHost)
                 {
                     string msg = L.T(
-                        $"⚠ {name} (P{slot}·{colorTag}) disconnected (base/units kept as is)\nYou can pause and wait for them to rejoin via Steam 'Join Game', or save and quit.",
-                        $"⚠ {name} (P{slot}·{colorTag}) disconnected (base/units kept as is)\nYou can pause and wait for them to rejoin via Steam 'Join Game', or save and quit.",
-                        $"⚠ {name} (P{slot}·{colorTag}) ist getrennt (Basis und Einheiten bleiben erhalten).\nDu kannst pausieren und auf den Reconnect über Steam „Spiel beitreten“ warten oder speichern und beenden.");
-                    if (!string.Equals(_lblMessage.Text, msg, StringComparison.Ordinal))
-                        _lblMessage.Text = msg;
+                        $"{name} (P{slot}·{colorTag}) 已断线（基地/部队保持原样）\n可暂停等待其通过 Steam「加入游戏」重连，或保存并退出：",
+                        $"{name} (P{slot}·{colorTag}) disconnected (base/units kept as is)\nPause and wait for them to rejoin via Steam 'Join Game', or save and quit.",
+                        $"{name} (P{slot}·{colorTag}) ist getrennt (Basis und Einheiten bleiben erhalten).\nPausiere und warte auf den Reconnect über Steam „Spiel beitreten“, oder speichere und beende das Spiel.");
+                    NativeUiToolkit.SetLabelText(_lblMessage, msg, NativeUiToolkit.WarnText);
 
                     if (_btnPause != null)
                     {
                         bool paused = LockstepClock.PausedBySession || (DXGame.Current != null && DXGame.Current.Paused);
-                        string pauseLabel = paused
-                            ? L.T("▶ Continue", "▶ Continue", "▶ Fortsetzen")
-                            : L.T("⏸ Pause & wait for reconnect", "⏸ Pause & wait for reconnect", "⏸ Pausieren und auf Reconnect warten");
-                        UpdateButtonVisual(_btnPause, pauseLabel, paused);
+                        if (_lastPauseBtnPaused != paused)
+                        {
+                            _lastPauseBtnPaused = paused;
+                            _btnPause.UpdateState(
+                                paused ? L.T("继续游戏", "Continue", "Fortsetzen") : L.T("暂停等待重连", "Pause & wait for reconnect", "Pausieren und auf Reconnect warten"),
+                                paused ? NativeUiToolkit.MintText : NativeUiToolkit.IvoryText,
+                                hueRotation: paused ? 0f : 52f,
+                                colorHue: Color.White,
+                                iconCategory: "Interface",
+                                iconName: paused ? "IconPlay" : "IconPause",
+                                iconTint: paused ? NativeUiToolkit.MintText : NativeUiToolkit.IvoryText);
+                        }
                     }
                 }
                 else
                 {
                     string msg = L.T(
-                        $"⚠ {name} (P{slot}·{colorTag}) disconnected (base kept)\nWaiting for the host to pause for a Steam reconnect or save and quit.",
-                        $"⚠ {name} (P{slot}·{colorTag}) disconnected (base kept)\nWaiting for the host to pause for a Steam reconnect or save and quit.",
-                        $"⚠ {name} (P{slot}·{colorTag}) ist getrennt (Basis bleibt erhalten).\nWarte darauf, dass der Host für den Steam-Reconnect pausiert oder speichert und beendet.");
-                    if (!string.Equals(_lblMessage.Text, msg, StringComparison.Ordinal))
-                        _lblMessage.Text = msg;
+                        $"{name} (P{slot}·{colorTag}) 已断线（基地已保留）\n等待房主暂停等待其 Steam 重连或保存退出。",
+                        $"{name} (P{slot}·{colorTag}) disconnected (base kept)\nWaiting for the host to pause for a Steam reconnect or save and quit.",
+                        $"{name} (P{slot}·{colorTag}) ist getrennt (Basis bleibt erhalten).\nWarte darauf, dass der Host für den Steam-Reconnect pausiert oder speichert und beendet.");
+                    NativeUiToolkit.SetLabelText(_lblMessage, msg, NativeUiToolkit.WarnText);
                 }
             }
             finally
@@ -207,43 +245,11 @@ namespace TABCoopMod.UI
         {
             switch (slot)
             {
-                case 1: return L.T("Blue", "Blue", "Blau");
-                case 2: return L.T("Green", "Green", "Grün");
-                case 3: return L.T("Orange", "Orange", "Orange");
-                default: return L.T("Co-op", "Co-op", "Koop");
+                case 1: return L.T("蓝", "Blue", "Blau");
+                case 2: return L.T("绿", "Green", "Grün");
+                case 3: return L.T("橙", "Orange", "Orange");
+                default: return L.T("合作", "Co-op", "Koop");
             }
-        }
-
-        private static void UpdateButtonVisual(DXButton btn, string text, bool paused)
-        {
-            NativeHudButton.SetText(btn, text);
-            NativeHudButton.SetHue(btn, paused ? -30 : 0);
-        }
-
-        private static DXTextObject MakeBox(
-            float x, float y, float w, float h,
-            float fontSize, FontStyle style,
-            Color fg, ContentAlignment align,
-            Color bg, Color border, float borderW, int z,
-            bool clickable)
-        {
-            var t = new DXTextObject
-            {
-                Z = z,
-                InheritImageAttributes = false,
-                MouseClickInteractionEnabled = clickable
-            };
-            t.State.AreaStyle = DXObjectState.TAreaStyle.AreaInPixels;
-            t.State.Area = new RectangleF(x, y, w, h);
-            t.TextRenderer.Font = new Font("Microsoft YaHei", Math.Max(8f, fontSize), style);
-            t.TextRenderer.TextAlign = align;
-            t.TextRenderer.ColorText = fg;
-            t.TextRenderer.ColorBackground = bg;
-            t.TextRenderer.ColorAreaBorder = border;
-            t.TextRenderer.AreaBorderWidth = borderW;
-            t.TextRenderer.MakeTransparent = bg == Color.Transparent;
-            t.Text = string.Empty;
-            return t;
         }
 
         private static void Destroy()
@@ -251,31 +257,21 @@ namespace TABCoopMod.UI
             LockstepClock.EnterVisualVfxContext();
             try
             {
-                TryRemove(ref _btnPause);
-                TryRemove(ref _btnSaveExit);
-                TryRemove(ref _btnHide);
-                TryRemove(ref _lblMessage);
-                TryRemove(ref _panelBg);
+                NativeUiToolkit.SafeRemove(ref _btnPause);
+                NativeUiToolkit.SafeRemove(ref _btnSaveExit);
+                NativeUiToolkit.SafeRemove(ref _btnHide);
+                NativeUiToolkit.SafeRemove(ref _lblMessage);
+                NativeUiToolkit.SafeRemove(ref _warnIcon);
+                NativeUiToolkit.SafeRemove(ref _topBorder);
+                NativeUiToolkit.SafeRemove(ref _bottomBorder);
+                NativeUiToolkit.SafeRemove(ref _panelBg);
+                _lastPauseBtnPaused = null;
                 _attachedParent = null;
             }
             finally
             {
                 LockstepClock.ExitVisualVfxContext();
             }
-        }
-
-        private static void TryRemove(ref DXTextObject obj)
-        {
-            if (obj == null) return;
-            try { obj.RemoveFromParent(); } catch { }
-            obj = null;
-        }
-
-        private static void TryRemove(ref DXButton button)
-        {
-            if (button == null) return;
-            NativeHudButton.Remove(button);
-            button = null;
         }
     }
 }

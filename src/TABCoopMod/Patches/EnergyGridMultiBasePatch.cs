@@ -6,6 +6,7 @@ using System.Reflection;
 using DXVision;
 using HarmonyLib;
 using TABCoopMod.Core;
+using TABCoopMod.Determinism;
 using TABCoopMod.Sync;
 using ZX;
 
@@ -13,14 +14,32 @@ namespace TABCoopMod.Patches
 {
     /// <summary>
     /// Phase 4 M1: Replaces ZXSystemMapLayers.#=zK$nELVArHhqXXa$0lA==() broken non-reference-counted
-    /// energy grid rebuild with a reference-counted multi-CommandCenter topological propagation.
+    /// energy grid rebuild with a reference-counted topological propagation across one or more
+    /// anchor CommandCenters.
     /// Vanilla #=zK$nELVArHhqXXa$0lA==() wrote energyGrid=1 per cell without resetting active
     /// CEnergyTransferer state, causing connected TeslaTowers (which require energyGrid >= 2 while
-    /// active so they cannot self-power) to cascade-disconnect within 30 ticks.
+    /// active so they cannot self-power) to cascade-disconnect within 30 ticks even in Archon mode
+    /// whenever AsyncStructAlign / PlaceSyncedStructure calls RebuildEnergyGridNow().
     /// </summary>
     [HarmonyPatch]
     public static class EnergyGridMultiBasePatch
     {
+        public static bool ShouldUseRefCountedRebuild(
+            bool isModLoaderRuntime,
+            bool isMultiFactionActive,
+            bool isSessionActive,
+            bool isDeterministicActive,
+            bool isModCreatedLevel,
+            bool isOwnershipInitialized)
+        {
+            if (isModLoaderRuntime)
+                return false;
+            return isMultiFactionActive
+                || isSessionActive
+                || isDeterministicActive
+                || (isModCreatedLevel && isOwnershipInitialized);
+        }
+
         public static MethodBase TargetMethod()
         {
             Type t = GameBridge.GameAssembly?.GetType(ObfuscatedSymbols.Type_ZXSystemMapLayers);
@@ -32,8 +51,13 @@ namespace TABCoopMod.Patches
         [HarmonyPrefix]
         public static bool Prefix(object __instance)
         {
-            if (!CoopSessionManager.IsMultiFactionActive
-                && !(FactionOwnershipTracker.IsModCreatedLevel && FactionOwnershipTracker.IsInitialized))
+            if (!ShouldUseRefCountedRebuild(
+                ModLoaderCompat.IsModLoaderRuntime,
+                CoopSessionManager.IsMultiFactionActive,
+                CoopSessionManager.IsSessionActive,
+                LockstepClock.IsDeterministicModeActive,
+                FactionOwnershipTracker.IsModCreatedLevel,
+                FactionOwnershipTracker.IsInitialized))
                 return true;
 
             var ccs = GameBridge.GetEnergyAnchorCommandCenters();
@@ -238,6 +262,8 @@ namespace TABCoopMod.Patches
         [HarmonyPrefix]
         public static bool Prefix()
         {
+            if (ModLoaderCompat.IsModLoaderRuntime)
+                return true;
             if (!CoopSessionManager.IsMultiFactionActive
                 && !(FactionOwnershipTracker.IsModCreatedLevel && FactionOwnershipTracker.IsInitialized))
                 return true;
@@ -337,6 +363,8 @@ namespace TABCoopMod.Patches
         [HarmonyPrefix]
         public static bool Prefix(object __instance)
         {
+            if (ModLoaderCompat.IsModLoaderRuntime)
+                return true;
             if (!CoopSessionManager.IsMultiFactionActive
                 && !(FactionOwnershipTracker.IsModCreatedLevel && FactionOwnershipTracker.IsInitialized))
                 return true;
@@ -449,6 +477,8 @@ namespace TABCoopMod.Patches
         [HarmonyPrefix]
         public static bool Prefix(object __instance, object __0, Point __1, int __2, int __3, bool __4)
         {
+            if (ModLoaderCompat.IsModLoaderRuntime)
+                return true;
             if (!CoopSessionManager.IsMultiFactionActive
                 && !(FactionOwnershipTracker.IsModCreatedLevel && FactionOwnershipTracker.IsInitialized))
                 return true;
@@ -522,6 +552,60 @@ namespace TABCoopMod.Patches
             }
 
             return false;
+        }
+    }
+
+    /// <summary>
+    /// TABModLoader v1.1.7+ rewrote CEnergyTransferer.RecomputeWorldEnergy to use a deterministic
+    /// reference-free flood fill across all CommandCenter entities, except it seeds
+    /// SysMiniMapUpdater.RebuildReachability(List&lt;Point&gt;) only from local CurrentCommandCenter.
+    /// Applied conditionally only on TABModLoader runtime so Vanilla patch discovery stays untouched.
+    /// </summary>
+    public static class ModLoaderMultiBaseEnergyPatch
+    {
+        public static void ApplyIfModLoader(Harmony harmony)
+        {
+            if (!ModLoaderCompat.IsModLoaderRuntime || harmony == null)
+                return;
+
+            try
+            {
+                Type t = GameBridge.GameAssembly?.GetType(ObfuscatedSymbols.Type_ZXSystemMapLayers);
+                MethodInfo target = t != null
+                    ? AccessTools.Method(t, "RebuildReachability", new[] { typeof(List<Point>) })
+                    : null;
+                if (target == null)
+                {
+                    ModLogger.Warn("[ModLoaderCompat] SysMiniMapUpdater.RebuildReachability(List<Point>) not found; multi-base reachability hook skipped.");
+                    return;
+                }
+
+                MethodInfo prefix = AccessTools.Method(typeof(ModLoaderMultiBaseEnergyPatch), nameof(RebuildReachabilityPrefix));
+                harmony.Patch(target, prefix: new HarmonyMethod(prefix));
+                ModLogger.Info("[ModLoaderCompat] Patched SysMiniMapUpdater.RebuildReachability for Multi-Faction multi-CC reachability.");
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Warn($"[ModLoaderCompat] Failed patching RebuildReachability: {ex.Message}");
+            }
+        }
+
+        public static void RebuildReachabilityPrefix(List<Point> __0)
+        {
+            if (__0 == null)
+                return;
+            if (!CoopSessionManager.IsMultiFactionActive
+                && !(FactionOwnershipTracker.IsModCreatedLevel && FactionOwnershipTracker.IsInitialized))
+                return;
+
+            var ccs = GameBridge.GetEnergyAnchorCommandCenters();
+            __0.Clear();
+            for (int i = 0; i < ccs.Count; i++)
+            {
+                var cc = ccs[i];
+                if (cc != null && !cc.Disposed)
+                    __0.Add(cc.Cell);
+            }
         }
     }
 }

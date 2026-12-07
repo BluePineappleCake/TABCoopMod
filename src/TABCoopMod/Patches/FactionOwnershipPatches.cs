@@ -17,6 +17,15 @@ namespace TABCoopMod.Patches
         [ThreadStatic]
         public static byte ActiveSpawningOwner;
 
+        [ThreadStatic]
+        public static bool SuppressAllyCreationVoice;
+
+        [ThreadStatic]
+        public static DXEntity ActiveDyingLifeEntity;
+
+        [ThreadStatic]
+        public static int ActiveDyingLifeSimTick;
+
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DXEntity, System.Runtime.CompilerServices.StrongBox<byte>> _archonPendingSpawnOwners
             = new System.Runtime.CompilerServices.ConditionalWeakTable<DXEntity, System.Runtime.CompilerServices.StrongBox<byte>>();
 
@@ -62,7 +71,7 @@ namespace TABCoopMod.Patches
             var mSel = AccessTools.Method(t, ObfuscatedSymbols.Method_CSelectable_SetSelectedInternal, new[] { typeof(bool) });
             if (mSel != null) yield return mSel;
 
-            var mPreSel = AccessTools.Method(t, "#=z$sYd05nFYjxhpJKILQ==", new[] { typeof(bool) });
+            var mPreSel = AccessTools.Method(t, ObfuscatedSymbols.Method_CSelectable_UpdateIluminator, new[] { typeof(bool) });
             if (mPreSel != null) yield return mPreSel;
         }
 
@@ -188,6 +197,12 @@ namespace TABCoopMod.Patches
     [HarmonyPatch]
     public static class Patch_Train_PropagateOwner
     {
+        public struct TrainOwnerScopeState
+        {
+            public byte PrevOwner;
+            public bool PrevSuppressVoice;
+        }
+
         public static MethodBase TargetMethod()
         {
             return GameBridge.TypeTrain != null && GameBridge.TypeZXEntity != null
@@ -196,9 +211,13 @@ namespace TABCoopMod.Patches
         }
 
         [HarmonyPrefix]
-        public static void Prefix(object __0, out byte __state)
+        public static void Prefix(object __0, out TrainOwnerScopeState __state)
         {
-            __state = FactionSpawnContext.ActiveSpawningOwner;
+            __state = new TrainOwnerScopeState
+            {
+                PrevOwner = FactionSpawnContext.ActiveSpawningOwner,
+                PrevSuppressVoice = FactionSpawnContext.SuppressAllyCreationVoice
+            };
             if (!CoopSessionManager.IsMultiFactionActive)
             {
                 if (CoopSessionManager.IsArchonStickyOwnerSyncActive)
@@ -216,13 +235,50 @@ namespace TABCoopMod.Patches
             byte owner = FactionOwnershipTracker.ResolveOrAssignOwner(__0 as DXEntity);
             if (owner == 0) owner = CommandExecutor.ActiveCommandPlayerId;
             if (owner != 0)
+            {
                 FactionSpawnContext.ActiveSpawningOwner = owner;
+                if (LocalPreferencesStore.MuteAllyAlerts && owner != CommandInterceptor.LocalPlayerId)
+                    FactionSpawnContext.SuppressAllyCreationVoice = true;
+            }
         }
 
         [HarmonyFinalizer]
-        public static void Finalizer(byte __state)
+        public static void Finalizer(TrainOwnerScopeState __state)
         {
-            FactionSpawnContext.ActiveSpawningOwner = __state;
+            FactionSpawnContext.ActiveSpawningOwner = __state.PrevOwner;
+            FactionSpawnContext.SuppressAllyCreationVoice = __state.PrevSuppressVoice;
+        }
+    }
+
+    /// <summary>
+    /// Tracks the dying entity right when CLife dispatches ZXMessage.Died (immediately before
+    /// non-3D global SoundsOnDie playback) so Patch_Audio_SuppressReplayUnitVoice can mute
+    /// teammate soldier death screams locally without patching CLife.OnUpdate's exception-filter IL.
+    /// </summary>
+    [HarmonyPatch(typeof(DXComponent), nameof(DXComponent.SendMessage), new[] { typeof(DXMessage) })]
+    public static class Patch_DXComponent_TrackDyingLifeEntity
+    {
+        [HarmonyPrefix]
+        public static void Prefix(DXComponent __instance)
+        {
+            if (!CoopSessionManager.IsMultiFactionActive
+                || !FactionOwnershipTracker.IsInitialized
+                || !LocalPreferencesStore.MuteAllyAlerts
+                || __instance == null)
+            {
+                return;
+            }
+
+            Type tLife = GameBridge.TypeCLife;
+            if (tLife != null && tLife.IsInstanceOfType(__instance))
+            {
+                DXEntity ent = __instance.Entity;
+                if (ent != null && !GameBridge.IsEntityAlive(ent))
+                {
+                    FactionSpawnContext.ActiveDyingLifeEntity = ent;
+                    FactionSpawnContext.ActiveDyingLifeSimTick = DXGame.Current?.IAIterationInt ?? -1;
+                }
+            }
         }
     }
 
@@ -528,6 +584,15 @@ namespace TABCoopMod.Patches
                 FactionOwnershipTracker.SetOwner(__instance.ID, owner);
                 GameBridge.RefreshEntityFactionColor(__instance, FactionOwnershipTracker.GetPlayerColor(owner));
             }
+            else if (LockstepClock.IsSimulationThreadActive || CommandExecutor.IsReplayingCommand)
+            {
+                // Deferred creation paths (OnStartFrame callbacks etc.) can reach AddToScene with no command /
+                // spawn context. Fall back to builder-instance / nearest-CC ownership instead of leaving the
+                // new structure permanently ownerless (nobody could repair, demolish, train or claim it).
+                byte healed = FactionOwnershipTracker.TryHealUnownedEntity(__instance);
+                if (healed != 0)
+                    ModLogger.Warn($"[FactionOwnership] AddToScene without context: assigned {__instance.GetType().Name} (ID={__instance.ID}) -> P{healed}.");
+            }
         }
     }
 
@@ -573,7 +638,12 @@ namespace TABCoopMod.Patches
             var baseMethod = AccessTools.Method(tEntity, ObfuscatedSymbols.Method_ZXEntity_TransferUpgradeState, new[] { tEntity });
             if (baseMethod != null) yield return baseMethod;
 
-            foreach (Type t in GameBridge.GameAssembly.GetTypes())
+            Type[] types;
+            try { types = GameBridge.GameAssembly.GetTypes(); }
+            catch (ReflectionTypeLoadException rtle) { types = rtle.Types; }
+            if (types == null) yield break;
+
+            foreach (Type t in types)
             {
                 if (t == null || t == tEntity || !t.IsSubclassOf(tEntity)) continue;
                 var m = t.GetMethod(
@@ -686,15 +756,36 @@ namespace TABCoopMod.Patches
     [HarmonyPatch(typeof(DXEntity), "Dispose", new Type[0])]
     public static class Patch_DXEntity_Dispose_CleanupOwner
     {
+        /// <summary>
+        /// True on the CLR finalizer thread: not the render/main thread, not the captured logic/physics
+        /// worker, and not a thread-pool thread (parallel loops). Game-logic disposal never runs there.
+        /// </summary>
+        internal static bool IsFinalizerLikeThread()
+        {
+            var t = System.Threading.Thread.CurrentThread;
+            int id = t.ManagedThreadId;
+            if (id == LockstepClock.MainThreadId || id == LockstepClock.LogicThreadId || id == LockstepClock.PhysicsThreadId)
+                return false;
+            return t.IsBackground && !t.IsThreadPoolThread;
+        }
+
         [HarmonyPrefix]
         public static void Prefix(DXEntity __instance)
         {
             if (__instance == null || __instance.Disposed || LockstepClock.LoadingLevel)
                 return;
 
-            // DXEntity.~DXEntity() invokes Dispose() without GC.SuppressFinalize or checking Disposed.
-            // After a snapshot reload, stale pre-reload DXEntity instances share identical IDs with the
-            // live entities; never erase ownership or debuff state when a different live instance owns this ID.
+            // DXEntity.~DXEntity() invokes Dispose() from the GC finalizer thread without
+            // GC.SuppressFinalize or checking Disposed. A live entity is always strongly referenced by
+            // DXGame, so a finalizer-origin Dispose can only target a stale/orphan instance (typically a
+            // pre-reload copy sharing the ID of a live entity). Worse, DXGame.GetEntityByID is an unlocked
+            // Dictionary.TryGetValue racing with main-thread entity add/remove, so it can spuriously miss and
+            // let us erase the owner of a still-live building (ownerless Ballista / Barracks). Never touch
+            // ownership or debuff state from the finalizer thread.
+            if (IsFinalizerLikeThread())
+                return;
+
+            // Never erase ownership or debuff state when a different live instance owns this ID.
             var game = DXGame.Current;
             if (game != null)
             {
@@ -836,8 +927,14 @@ namespace TABCoopMod.Patches
         public static bool Prefix(DXComponent __instance)
         {
             var cc = __instance?.Entity;
-            if (cc == null || cc.Disposed || !GameBridge.IsCommandCenter(cc))
+            if (cc == null || cc.Disposed)
                 return true;
+
+            if (!GameBridge.IsCommandCenter(cc))
+            {
+                GameBridge.AbortActiveRepairOnBuildingInfection(cc);
+                return true;
+            }
 
             // Client never autonomously infects or ends the match on a CommandCenter: wait for Host's
             // lockstep SyncCommandCenterState (repairable infection) or LevelEnd (final defeat).
@@ -986,10 +1083,54 @@ namespace TABCoopMod.Patches
                 return;
 
             DXEntity owner = GameBridge.GetBDataOwner(__0);
+            if (FactionOwnershipTracker.HasFallenCommandCenters
+                && GameBridge.TryGetBDataLastEnemyPosition(__0, out PointF lastEnemy)
+                && FactionOwnershipTracker.IsPointOnFallenCommandCenter(lastEnemy))
+            {
+                GameBridge.SetBDataLastEnemyPosition(__0, null);
+            }
+
             DXEntity targetCc = FactionOwnershipTracker.PickTargetCommandCenterForZombie(owner, splitDistantById: true);
             if (targetCc != null)
             {
                 GameBridge.SetBDataTargetPosition(__0, (PointF)targetCc.Cell);
+            }
+        }
+    }
+
+    [HarmonyPatch]
+    public static class Patch_ZXBehaviour_AttackCommandCenterCheckMultiBase
+    {
+        public static MethodBase TargetMethod()
+        {
+            Type tBeh = GameBridge.GameAssembly?.GetType(ObfuscatedSymbols.Type_ZXBehaviour);
+            if (tBeh == null) return null;
+
+            var fCheck = tBeh.GetField(ObfuscatedSymbols.Field_ZXBehaviour_AttackCCCheck, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            object nCheck = fCheck?.GetValue(null);
+            var dExec = nCheck != null ? AccessTools.Property(nCheck.GetType(), "OnExecute")?.GetValue(nCheck) as Delegate : null;
+            return dExec?.Method;
+        }
+
+        [HarmonyPostfix]
+        public static void Postfix(object __0, ref IARes __result)
+        {
+            if (__result != IARes.Success
+                || !FactionOwnershipTracker.HasFallenCommandCenters
+                || __0 == null
+                || !CoopSessionManager.IsMultiFactionActive)
+                return;
+
+            if (!GameBridge.TryGetBDataTargetPosition(__0, out PointF curTarget)
+                || !FactionOwnershipTracker.IsPointOnFallenCommandCenter(curTarget))
+                return;
+
+            DXEntity owner = GameBridge.GetBDataOwner(__0);
+            DXEntity nextCc = FactionOwnershipTracker.PickTargetCommandCenterForZombie(owner, splitDistantById: true);
+            if (nextCc != null)
+            {
+                object movable = GameBridge.GetMovableObject(owner);
+                GameBridge.RedirectZombieToDestination(owner, __0, movable, (PointF)nextCc.Cell);
             }
         }
     }

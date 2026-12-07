@@ -121,7 +121,8 @@ namespace TABCoopMod.Testing
                         _queue.Enqueue(pending);
                         int waitMs = (line.IndexOf("start_survival_gen", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                       line.IndexOf("capture_panorama", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                      line.IndexOf("trigger_final_swarm", StringComparison.OrdinalIgnoreCase) >= 0)
+                                      line.IndexOf("trigger_final_swarm", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                      line.IndexOf("test_vlan_multipath", StringComparison.OrdinalIgnoreCase) >= 0)
                             ? 120000
                             : 10000;
                         if (!pending.Done.Wait(waitMs))
@@ -199,6 +200,8 @@ namespace TABCoopMod.Testing
                 case "set_paused": return SetPaused(args);
                 case "set_game_speed": return SetGameSpeed(args);
                 case "request_pause": return RequestPauseTool(args);
+                case "set_resume_countdown": return SetResumeCountdownTool(args);
+                case "set_ally_alerts_muted": return SetAllyAlertsMutedTool(args);
                 case "list_mayors": return ListMayors(args);
                 case "mayor_select": return SelectMayor(args);
                 case "issue_command": return IssueRawCommand(args);
@@ -263,6 +266,39 @@ namespace TABCoopMod.Testing
                     return GameBridge.VerifyCustomLevelAndPasswordGuard(GetStr(args, "path"));
                 case "coop_tech_diag":
                     return CoopTechDiagTool(args);
+                case "ring_bench":
+                    return RingBenchTool(args);
+                case "test_vlan_multipath":
+                    return TestVlanMultipathTool();
+                case "swarm_opt_config":
+                    return SwarmOptConfigTool(args);
+                case "set_show_all_meters":
+                    return new Dictionary<string, object>
+                    {
+                        ["ok"] = GameBridge.TrySetShowAllHealthBarsForTest(GetBool(args, "show", false))
+                    };
+                case "meter_diag":
+                {
+                    ulong eid = GetULong(args, "entityId", 0);
+                    var ent = eid != 0UL ? DXGame.Current?.GetEntityByID(eid) : null;
+                    return GameBridge.InspectEntityMeterDiagnostic(ent);
+                }
+                case "tower_garrison":
+                    return ExecuteTowerGarrisonTool(args);
+                case "tower_ungarrison":
+                    return ExecuteTowerUngarrisonTool(args);
+                case "get_tower_slots":
+                    return GetTowerSlotsTool(args);
+                case "list_missions":
+                    return new Dictionary<string, object>
+                    {
+                        ["ok"] = true,
+                        ["missions"] = GameBridge.ListCampaignMissions()
+                    };
+                case "start_campaign":
+                    return StartCampaignTool(args);
+                case "test_dwelling_train_guard":
+                    return TestDwellingTrainGuardTool(args);
                 default: throw new InvalidOperationException($"unknown tool '{tool}'");
             }
         }
@@ -337,6 +373,14 @@ namespace TABCoopMod.Testing
                 ["cursorLocked"] = game?.CursorLocked ?? false,
                 ["gameSpeed"] = game?.GameSpeed ?? 0,
                 ["countdownActive"] = PauseSyncController.CountdownActive,
+                ["countdownSecondsRemaining"] = PauseSyncController.SecondsRemaining,
+                ["resumeCountdownEnabled"] = Sync.CoopSessionManager.ResumeCountdownEnabled,
+                ["allyAlertsMuted"] = LocalPreferencesStore.MuteAllyAlerts,
+                ["suppressedAllyAttackAlerts"] = LocalPreferencesStore.SuppressedAttackAlerts,
+                ["suppressedAllyInfectedAlerts"] = LocalPreferencesStore.SuppressedInfectedAlerts,
+                ["suppressedAllyCompletionAlerts"] = LocalPreferencesStore.SuppressedCompletionAlerts,
+                ["suppressedAllyDeathVoices"] = LocalPreferencesStore.SuppressedDeathVoices,
+                ["suppressedAllyMinimapBlinks"] = LocalPreferencesStore.SuppressedMinimapBlinks,
                 ["mayorCount"] = GameBridge.GetLevelCollectionCount("MayorStates"),
                 ["levelLoaded"] = ls != null,
                 ["endStatus"] = GameBridge.GetLevelEndStatus(),
@@ -376,6 +420,9 @@ namespace TABCoopMod.Testing
             bool onlyPlayer = GetBool(args, "onlyPlayer", false);
             bool movable = GetBool(args, "movable", false);
             bool includeProjectiles = GetBool(args, "includeProjectiles", false);
+            bool hasNear = args != null && args.ContainsKey("nearX") && args.ContainsKey("nearY");
+            float nearX = hasNear ? GetFloat(args, "nearX") : 0f;
+            float nearY = hasNear ? GetFloat(args, "nearY") : 0f;
             int limit = GetInt(args, "limit", 50);
             if (limit <= 0 || limit > MaxListEntities) limit = MaxListEntities;
 
@@ -385,7 +432,7 @@ namespace TABCoopMod.Testing
             {
                 Type movableType = movable ? GameBridge.TypeCMovable : null;
 
-                // Sorted by ID so output is stable across calls (agents diff the result).
+                // Sorted by distance when nearX/nearY are provided, otherwise by ID for stable diffs.
                 var matched = new List<DXEntity>();
                 foreach (var e in game.Entities)
                 {
@@ -400,7 +447,22 @@ namespace TABCoopMod.Testing
                     if (movableType != null && !GameBridge.HasComponent(e, movableType)) continue;
                     matched.Add(e);
                 }
-                matched.Sort((a, b) => a.ID.CompareTo(b.ID));
+                if (hasNear)
+                {
+                    matched.Sort((a, b) =>
+                    {
+                        double dax = a.Position.X - nearX;
+                        double day = a.Position.Y - nearY;
+                        double dbx = b.Position.X - nearX;
+                        double dby = b.Position.Y - nearY;
+                        int cmp = (dax * dax + day * day).CompareTo(dbx * dbx + dby * dby);
+                        return cmp != 0 ? cmp : a.ID.CompareTo(b.ID);
+                    });
+                }
+                else
+                {
+                    matched.Sort((a, b) => a.ID.CompareTo(b.ID));
+                }
 
                 int count = 0;
                 foreach (var e in matched)
@@ -655,7 +717,38 @@ namespace TABCoopMod.Testing
                 ["requested"] = paused,
                 ["countdownActive"] = PauseSyncController.CountdownActive,
                 ["secondsRemaining"] = PauseSyncController.SecondsRemaining,
+                ["resumeCountdownEnabled"] = Sync.CoopSessionManager.ResumeCountdownEnabled,
                 ["paused"] = DXGame.Current?.Paused ?? false
+            };
+        }
+
+        private static object SetResumeCountdownTool(Dictionary<string, object> args)
+        {
+            if (args != null && args.ContainsKey("enabled"))
+                Sync.CoopSessionManager.SetResumeCountdownEnabled(GetBool(args, "enabled", true));
+            else
+                Sync.CoopSessionManager.ToggleResumeCountdown();
+            return new Dictionary<string, object>
+            {
+                ["resumeCountdownEnabled"] = Sync.CoopSessionManager.ResumeCountdownEnabled,
+                ["countdownActive"] = PauseSyncController.CountdownActive
+            };
+        }
+
+        private static object SetAllyAlertsMutedTool(Dictionary<string, object> args)
+        {
+            if (args != null && args.ContainsKey("muted"))
+                LocalPreferencesStore.SetMuteAllyAlerts(GetBool(args, "muted", true));
+            else
+                LocalPreferencesStore.ToggleMuteAllyAlerts();
+            return new Dictionary<string, object>
+            {
+                ["allyAlertsMuted"] = LocalPreferencesStore.MuteAllyAlerts,
+                ["suppressedAllyAttackAlerts"] = LocalPreferencesStore.SuppressedAttackAlerts,
+                ["suppressedAllyInfectedAlerts"] = LocalPreferencesStore.SuppressedInfectedAlerts,
+                ["suppressedAllyCompletionAlerts"] = LocalPreferencesStore.SuppressedCompletionAlerts,
+                ["suppressedAllyDeathVoices"] = LocalPreferencesStore.SuppressedDeathVoices,
+                ["suppressedAllyMinimapBlinks"] = LocalPreferencesStore.SuppressedMinimapBlinks
             };
         }
 
@@ -844,8 +937,118 @@ namespace TABCoopMod.Testing
                     {
                         ["ok"] = true,
                         ["canSelect"] = canSel,
+                        ["canControl"] = Sync.FactionOwnershipTracker.CanPlayerControl(Patches.CommandInterceptor.LocalPlayerId, ent),
                         ["selectedCount"] = selIds.Length,
-                        ["isEntitySelected"] = selected
+                        ["isEntitySelected"] = selected,
+                        ["pendingGhosts"] = AllyOverlayRenderer.PendingBuildGhostCount
+                    };
+                }
+                case "ui_place_building":
+                {
+                    string bTypeName = GetStr(args, "buildingType") ?? "ZX.Entities.TentHouse";
+                    Type bType = GameBridge.GameAssembly?.GetType(bTypeName);
+                    ulong builderId = GetULong(args, "builderId", 0);
+                    DXEntity builder = builderId != 0UL ? DXGame.Current?.GetEntityByID(builderId) : null;
+                    if (builder == null)
+                    {
+                        builder = Sync.CoopSessionManager.IsMultiFactionActive
+                            ? Sync.FactionOwnershipTracker.GetPrimaryCommandCenterForPlayer(Patches.CommandInterceptor.LocalPlayerId)
+                            : GameBridge.GetCommandCenterEntity() as DXEntity;
+                    }
+                    float x = GetFloat(args, "x", 0f);
+                    float y = GetFloat(args, "y", 0f);
+                    float sw = GetFloat(args, "sizeW", 2f);
+                    float sh = GetFloat(args, "sizeH", 2f);
+                    object buildCmd = bType != null ? GameBridge.GetBuildCommandForType(bType) : null;
+                    if (bType == null || buildCmd == null || builder == null)
+                    {
+                        return new Dictionary<string, object>
+                        {
+                            ["ok"] = false,
+                            ["error"] = "missing buildCmd or builder"
+                        };
+                    }
+                    // Route through real Build.#=zfmgzkuw= with IsReplayingCommand == false so Patch_ZXCommand_Execute
+                    // runs the exact local player interception, ghost creation, cost pre-deduction, and NetCommand dispatch.
+                    object target = GameBridge.CreateCommandTarget(
+                        new PointF(x, y),
+                        new SizeF(sw, sh),
+                        new PointF(x - sw * 0.5f, y - sh * 0.5f),
+                        0UL);
+                    GameBridge.ExecuteCommandOnEntity(buildCmd, builder, target);
+                    return new Dictionary<string, object>
+                    {
+                        ["ok"] = true,
+                        ["pendingGhosts"] = AllyOverlayRenderer.PendingBuildGhostCount,
+                        ["tick"] = CurrentTick()
+                    };
+                }
+                case "ui_cancel_building":
+                {
+                    ulong eid = GetULong(args, "entityId", 0);
+                    DXEntity ent = eid != 0UL ? DXGame.Current?.GetEntityByID(eid) : null;
+                    Type tUndo = GameBridge.GameAssembly?.GetType(ObfuscatedSymbols.Type_UndoBuilding);
+                    object undoCmd = tUndo != null ? GameBridge.GetCommandGeneric(tUndo) : null;
+                    if (ent == null || ent.Disposed || undoCmd == null)
+                    {
+                        return new Dictionary<string, object>
+                        {
+                            ["ok"] = false,
+                            ["error"] = "entity or UndoBuilding command missing",
+                            ["pendingGhosts"] = AllyOverlayRenderer.PendingBuildGhostCount
+                        };
+                    }
+                    bool canSelect = Sync.FactionOwnershipTracker.CanLocalPlayerSelect(ent);
+                    bool canControl = Sync.FactionOwnershipTracker.CanPlayerControl(Patches.CommandInterceptor.LocalPlayerId, ent);
+                    bool canExecUndo = GameBridge.CanExecuteCommandOnEntity(undoCmd, ent);
+                    float sceneOpacity = ent.SceneObject != null ? ent.SceneObject.Opacity : -1f;
+                    bool pixelPickMatched = false;
+                    if (ent.SceneObject != null && DXScene.Current != null)
+                    {
+                        Rectangle rPx = Rectangle.Round(ent.SceneObject.PixelArea);
+                        Point centerPx = new Point(rPx.X + rPx.Width / 2, rPx.Y + rPx.Height / 2);
+                        var hits = DXScene.Current.VisibleObjectsFromPixel(centerPx);
+                        if (hits != null)
+                        {
+                            for (int i = 0; i < hits.Count; i++)
+                            {
+                                var h = hits[i];
+                                if (h == null) continue;
+                                if (ReferenceEquals(h.Entity, ent)
+                                    || ReferenceEquals(h.Tag, ent)
+                                    || (h.Parent != null && ReferenceEquals(h.Parent.Entity, ent) && h.Parent.Opacity > 0.3f))
+                                {
+                                    pixelPickMatched = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    bool dispatched = false;
+                    if (canSelect && canControl && canExecUndo)
+                    {
+                        GameBridge.SelectOnlyEntity(ent);
+                        object emptyTarget = GameBridge.CreateCommandTarget(PointF.Empty, SizeF.Empty, PointF.Empty, 0UL);
+                        GameBridge.ExecuteCommandOnEntity(undoCmd, ent, emptyTarget);
+                        dispatched = true;
+                    }
+                    return new Dictionary<string, object>
+                    {
+                        ["ok"] = dispatched,
+                        ["canSelect"] = canSelect,
+                        ["canControl"] = canControl,
+                        ["canExecUndo"] = canExecUndo,
+                        ["sceneOpacity"] = sceneOpacity,
+                        ["pixelPickMatched"] = pixelPickMatched,
+                        ["pendingGhosts"] = AllyOverlayRenderer.PendingBuildGhostCount
+                    };
+                }
+                case "pending_ghosts":
+                {
+                    return new Dictionary<string, object>
+                    {
+                        ["count"] = AllyOverlayRenderer.PendingBuildGhostCount
                     };
                 }
                 case "test_kill_entity":
@@ -859,6 +1062,25 @@ namespace TABCoopMod.Testing
                 {
                     ulong eid = GetULong(args, "entityId", 0);
                     var ent = eid != 0UL ? DXGame.Current?.GetEntityByID(eid) : null;
+                    if (ent != null
+                        && Sync.CoopSessionManager.IsMultiFactionActive
+                        && Sync.CoopSessionManager.IsSessionActive
+                        && Sync.CoopSessionManager.IsInSyncedLevel
+                        && Sync.CoopSessionManager.Transport != null
+                        && Sync.CoopSessionManager.Transport.IsHost
+                        && Sync.CoopSessionManager.DefeatRule == Sync.MultiFactionDefeatRule.AllBasesLost
+                        && GameBridge.IsCommandCenter(ent)
+                        && GameBridge.GetAllCommandCenters(aliveOnly: true).Count > 1)
+                    {
+                        Sync.CoopSessionManager.DispatchHostCommandCenterStateSync(ent.ID, 1);
+                        return new Dictionary<string, object>
+                        {
+                            ["ok"] = true,
+                            ["scheduled"] = true,
+                            ["isInfected"] = GameBridge.IsBuildingInfected(ent),
+                            ["aliveCommandCenters"] = Sync.FactionOwnershipTracker.CountAliveCommandCenters()
+                        };
+                    }
                     bool infected = ent != null && GameBridge.TryInfectBuildingForTest(ent);
                     return new Dictionary<string, object>
                     {
@@ -1079,6 +1301,38 @@ namespace TABCoopMod.Testing
                 ["started"] = started,
                 ["mode"] = mode,
                 ["spawnMode"] = spawnMode?.ToString() ?? Sync.CoopSessionManager.SpawnMode.ToString()
+            };
+        }
+
+        private static object StartCampaignTool(Dictionary<string, object> args)
+        {
+            if (Sync.CoopSessionManager.IsSessionActive && !Sync.CoopSessionManager.CanHostStartGame)
+                return new Dictionary<string, object> { ["ok"] = false, ["error"] = "cannot start before clients are ready" };
+
+            string mission = GetStr(args, "mission") ?? string.Empty;
+            bool unlockAllResearch = GetBool(args, "unlockAllResearch", false);
+
+            if (Sync.CoopSessionManager.IsSessionActive)
+            {
+                CoopLobbyWindow.ForceHideWithoutStopping();
+                DXVision.GUI.DXModalScreen.CloseAll();
+            }
+
+            bool started = GameBridge.StartCampaignMissionAsync(mission, unlockAllResearch);
+            if (started)
+            {
+                Sync.CoopSessionManager.NotifyExternalLoadStarted();
+                GameBridge.KickLoadingFade(700.0);
+            }
+
+            return new Dictionary<string, object>
+            {
+                ["ok"] = started,
+                ["started"] = started,
+                ["missionQuery"] = mission,
+                ["missionId"] = GameBridge.CampaignStartMissionId ?? string.Empty,
+                ["missionName"] = GameBridge.CampaignStartMissionName ?? string.Empty,
+                ["error"] = GameBridge.CampaignStartLastError ?? string.Empty
             };
         }
 
@@ -1999,7 +2253,7 @@ namespace TABCoopMod.Testing
                 {
                     object lifeComp = GameBridge.TypeCLife != null ? GameBridge.FindComponent(target, GameBridge.TypeCLife) : null;
                     var fPendingDelta = lifeComp != null
-                        ? GameBridge.TypeCLife.GetField("#=zVVJ6r$Bt0NyK", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                        ? GameBridge.TypeCLife.GetField(ObfuscatedSymbols.Field_CLife_PendingDelta, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
                         : null;
                     int pendingBefore = fPendingDelta != null ? (int)fPendingDelta.GetValue(lifeComp) : 0;
                     int before = GameBridge.GetLifeValue(target) + pendingBefore;
@@ -2092,6 +2346,70 @@ namespace TABCoopMod.Testing
             return _json.Serialize(payload);
         }
 
+        private static object RingBenchTool(Dictionary<string, object> args)
+        {
+            string action = (GetStr(args, "action") ?? "stats").Trim().ToLowerInvariant();
+            switch (action)
+            {
+                case "init_ownership":
+                    return RingBench.PrepareOwnershipForSolo();
+                case "setup":
+                    int count = GetInt(args, "unitCount", 2000);
+                    int fakeBld = GetInt(args, "fakeBuildings", 0);
+                    float camW = GetFloat(args, "camWidth", 72f);
+                    float clearR = GetFloat(args, "clearRadius", 65f);
+                    bool protect = GetBool(args, "protectBenchUnits", true);
+                    return RingBench.Setup(count, fakeBld, camW, clearR, protect);
+                case "config":
+                    string mode = GetStr(args, "mode");
+                    int cap = GetInt(args, "ringCap", -1);
+                    bool reset = GetBool(args, "resetStats", true);
+                    return RingBench.Configure(mode, cap, reset);
+                case "stats":
+                    return RingBench.GetStats();
+                default:
+                    throw new ArgumentException($"Unknown ring_bench action '{action}'");
+            }
+        }
+
+        private static object SwarmOptConfigTool(Dictionary<string, object> args)
+        {
+            string preset = GetStr(args, "preset");
+            if (!string.IsNullOrWhiteSpace(preset))
+            {
+                TestHarnessConfig.ApplyRuntimeSwarmOptPreset(preset);
+            }
+
+            bool? m1 = args != null && args.ContainsKey("m1") ? (bool?)GetBool(args, "m1", TestHarnessConfig.OptPhys1uReject) : null;
+            bool? m2 = args != null && args.ContainsKey("m2") ? (bool?)GetBool(args, "m2", TestHarnessConfig.OptPhysBridgePar) : null;
+            bool? m3 = args != null && args.ContainsKey("m3") ? (bool?)GetBool(args, "m3", TestHarnessConfig.OptFlatMarch) : null;
+            bool? m4 = args != null && args.ContainsKey("m4") ? (bool?)GetBool(args, "m4", TestHarnessConfig.OptHumanWatchPar) : null;
+            bool? m4Pre = args != null && args.ContainsKey("m4Precomp") ? (bool?)GetBool(args, "m4Precomp", TestHarnessConfig.OptHumanWatchPrecomp) : null;
+            bool? m5 = args != null && args.ContainsKey("m5") ? (bool?)GetBool(args, "m5", TestHarnessConfig.OptWaveMetering) : null;
+            bool? m5Stag = args != null && args.ContainsKey("m5RoamerStagger") ? (bool?)GetBool(args, "m5RoamerStagger", TestHarnessConfig.OptRoamerStagger) : null;
+            bool? m6 = args != null && args.ContainsKey("m6") ? (bool?)GetBool(args, "m6", TestHarnessConfig.OptFarKinematic) : null;
+            int? cap = args != null && args.ContainsKey("waveActiveCap") ? (int?)GetInt(args, "waveActiveCap", TestHarnessConfig.WaveActiveCap) : null;
+            int? farKinMin = args != null && args.ContainsKey("farKinematicMinActive") ? (int?)GetInt(args, "farKinematicMinActive", TestHarnessConfig.FarKinematicMinActive) : null;
+
+            if (m1.HasValue || m2.HasValue || m3.HasValue || m4.HasValue || m4Pre.HasValue || m5.HasValue || m5Stag.HasValue || m6.HasValue || cap.HasValue || farKinMin.HasValue)
+            {
+                TestHarnessConfig.ApplyRuntimeSwarmOptOverrides(m1, m2, m3, m4, m5, m6, cap, m4Pre, m5Stag, farKinMin);
+            }
+
+            if ((GetBool(args, "flushKinematic", false) || !Determinism.SwarmAlgorithmicOptManager.OptFarKinematicActive)
+                && !Determinism.LockstepClock.InPhysicsStep)
+            {
+                Determinism.SwarmAlgorithmicOptManager.FlushAllKinematicBodiesToPhysics();
+            }
+
+            if (GetBool(args, "resetCounters", false))
+            {
+                Determinism.SwarmAlgorithmicOptManager.ResetPerfCounters();
+            }
+
+            return Determinism.SwarmAlgorithmicOptManager.CollectDiagnostics();
+        }
+
         private static string GetStr(Dictionary<string, object> d, string key)
         {
             if (d == null || !d.TryGetValue(key, out object v) || v == null) return null;
@@ -2145,6 +2463,634 @@ namespace TABCoopMod.Testing
             }
 
             try { return new[] { Convert.ToUInt64(v, CultureInfo.InvariantCulture) }; } catch { return Array.Empty<ulong>(); }
+        }
+
+        private static object TestVlanMultipathTool()
+        {
+            var seqTx = new Networking.MultipathCmdSequencer("SelfTestTx");
+            var seqRx = new Networking.MultipathCmdSequencer("SelfTestRx");
+            var deliveredOrder = new List<int>();
+
+            void Feed(byte pathTag, byte[] env)
+            {
+                using (var ms = new MemoryStream(env, false))
+                using (var br = new BinaryReader(ms))
+                {
+                    seqRx.ReceiveEnvelope(1, pathTag, br, (_, pktType, r) =>
+                    {
+                        if (pktType == Networking.PacketType.TurnInputBroadcast)
+                            deliveredOrder.Add(r.ReadInt32());
+                    });
+                }
+            }
+
+            // 1. Out-of-order + duplicate + failover replay verification (50 commands)
+            var envs = new List<byte[]>(50);
+            for (int i = 1; i <= 50; i++)
+            {
+                byte[] inner = BitConverter.GetBytes(i);
+                envs.Add(seqTx.WrapOutbound(2, Networking.PacketType.TurnInputBroadcast, inner, out _));
+            }
+
+            // Deliver out-of-order on secondary (#3, #2, #1), then duplicates on primary (#1, #2, #3)
+            Feed(1, envs[2]);
+            Feed(1, envs[1]);
+            int countBeforeHead = deliveredOrder.Count; // Must be 0 (strict FIFO hold!)
+            Feed(1, envs[0]);
+            int countAfterHead = deliveredOrder.Count;  // Must be 3 ([1,2,3] flushed in order!)
+            Feed(0, envs[0]);
+            Feed(0, envs[1]);
+            Feed(0, envs[2]);
+
+            // Deliver #4..#35 mixed, skip #36..#40 (simulating dead TCP kernel buffer), deliver #41..#50 on secondary,
+            // then replay tail via GetRecentEnvelopesForFailover!
+            for (int i = 3; i < 35; i++)
+            {
+                Feed((byte)(i % 2), envs[i]);
+                Feed((byte)(1 - (i % 2)), envs[i]);
+            }
+            for (int i = 40; i < 50; i++)
+                Feed(1, envs[i]);
+
+            int countDuringDeadTcpGap = deliveredOrder.Count; // Must be 35 (41..50 held waiting for 36..40!)
+            var replayTail = seqTx.GetRecentEnvelopesForFailover(2);
+            for (int i = 0; i < replayTail.Count; i++)
+                Feed(2, replayTail[i]);
+
+            bool strictFifoExact = deliveredOrder.Count == 50 && countBeforeHead == 0 && countAfterHead == 3 && countDuringDeadTcpGap == 35;
+            for (int i = 0; i < deliveredOrder.Count && strictFifoExact; i++)
+            {
+                if (deliveredOrder[i] != i + 1)
+                    strictFifoExact = false;
+            }
+
+            // 2. Real OS Socket LanTcpUpgradeManager (VirtualLan) 3-strike backoff, circuit-breaker & Direct coexistence
+            const ulong hostSteam = 76561198000000001UL;
+            const ulong clientSteam = 76561198000000002UL;
+            bool holdDirectWhenVlan = true;
+            double cd1Ms = 0, cd2Ms = 0, cd3Ms = 0;
+            bool cbAfter1 = false, cbAfter2 = false, cbAfter3 = false;
+            bool reconnectedWhileCircuitBroken = false;
+
+            using (var hostLan = new Networking.LanTcpUpgradeManager(isHost: true))
+            using (var clientLan = new Networking.LanTcpUpgradeManager(isHost: false))
+            {
+                hostLan.SetLocalIdentity(1, hostSteam);
+                clientLan.SetLocalIdentity(2, clientSteam);
+                hostLan.ValidateRemotePeerFunc = (claimed, sid) => sid == clientSteam ? (byte)2 : (byte)0;
+                clientLan.ValidateRemotePeerFunc = (claimed, sid) => sid == hostSteam ? (byte)1 : (byte)0;
+                hostLan.PeerCutoverNeeded = pid => hostLan.EnableTxAfterBarrier(pid);
+                clientLan.PeerCutoverNeeded = pid => clientLan.EnableTxAfterBarrier(pid);
+
+                var hostVlanCands = new List<Networking.DirectEndpointCandidate>
+                {
+                    new Networking.DirectEndpointCandidate
+                    {
+                        Kind = Networking.DirectCandidateKind.VirtualLan,
+                        Address = IPAddress.Loopback,
+                        Port = hostLan.ListenPort
+                    }
+                };
+                var clientVlanCands = new List<Networking.DirectEndpointCandidate>
+                {
+                    new Networking.DirectEndpointCandidate
+                    {
+                        Kind = Networking.DirectCandidateKind.VirtualLan,
+                        Address = IPAddress.Loopback,
+                        Port = clientLan.ListenPort
+                    }
+                };
+
+                // Connect #1
+                clientLan.SetRemotePeerCandidates(1, hostLan.SessionToken, hostVlanCands);
+                hostLan.SetRemotePeerCandidates(2, hostLan.SessionToken, clientVlanCands);
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                while (sw.ElapsedMilliseconds < 2500 && (!hostLan.IsPeerActive(2) || !clientLan.IsPeerActive(1)))
+                {
+                    hostLan.PollHealthAndRetries();
+                    clientLan.PollHealthAndRetries();
+                    Thread.Sleep(25);
+                }
+
+                holdDirectWhenVlan = hostLan.ShouldHoldDirectCutover(2);
+
+                // Strike 1 demotion
+                hostLan.DemotePeerSession(2, "test-strike-1");
+                hostLan.TryGetPeerDiagnosticCounters(2, out _, out cbAfter1, out cd1Ms);
+
+                // Re-establish on client->host to test Strike 2 & Strike 3 escalation + inbound circuit-breaker rejection
+                clientLan.DemotePeerSession(1, "reset-client-1");
+                // Fast-forward: simulate Strike 2 & Strike 3 via inbound reconnect before Host CB trips
+                using (var rawProbe2 = new TcpClient())
+                {
+                    // Strike 2: connect inbound while CB is still false (strikes == 1)
+                    clientLan.SetRemotePeerCandidates(1, hostLan.SessionToken, hostVlanCands);
+                }
+                // Wait or directly verify DemotePeerSession escalation on a fresh session
+                using (var tcpIn2 = new TcpClient(AddressFamily.InterNetwork))
+                {
+                    tcpIn2.Connect(IPAddress.Loopback, hostLan.ListenPort);
+                    SendRawLanTcpHandshake(tcpIn2.GetStream(), hostLan.SessionToken, 2, clientSteam, Networking.DirectCandidateKind.VirtualLan);
+                    Thread.Sleep(60);
+                    hostLan.DemotePeerSession(2, "test-strike-2");
+                    hostLan.TryGetPeerDiagnosticCounters(2, out _, out cbAfter2, out cd2Ms);
+                }
+                using (var tcpIn3 = new TcpClient(AddressFamily.InterNetwork))
+                {
+                    tcpIn3.Connect(IPAddress.Loopback, hostLan.ListenPort);
+                    SendRawLanTcpHandshake(tcpIn3.GetStream(), hostLan.SessionToken, 2, clientSteam, Networking.DirectCandidateKind.VirtualLan);
+                    Thread.Sleep(60);
+                    hostLan.DemotePeerSession(2, "test-strike-3");
+                    hostLan.TryGetPeerDiagnosticCounters(2, out _, out cbAfter3, out cd3Ms);
+                }
+
+                // Attempt inbound VirtualLan commit while circuit-breaker is tripped -> MUST be rejected!
+                using (var tcpBlocked = new TcpClient(AddressFamily.InterNetwork))
+                {
+                    tcpBlocked.Connect(IPAddress.Loopback, hostLan.ListenPort);
+                    reconnectedWhileCircuitBroken = SendRawLanTcpHandshake(
+                        tcpBlocked.GetStream(),
+                        hostLan.SessionToken,
+                        2,
+                        clientSteam,
+                        Networking.DirectCandidateKind.VirtualLan);
+                }
+            }
+
+            return new Dictionary<string, object>
+            {
+                ["strictFifoExact"] = strictFifoExact,
+                ["deliveredCount"] = deliveredOrder.Count,
+                ["countBeforeHead"] = countBeforeHead,
+                ["countAfterHead"] = countAfterHead,
+                ["countDuringDeadTcpGap"] = countDuringDeadTcpGap,
+                ["holdDirectWhenVlan"] = holdDirectWhenVlan,
+                ["cd1Ms"] = Math.Round(cd1Ms, 0),
+                ["cd2Ms"] = Math.Round(cd2Ms, 0),
+                ["cd3Ms"] = Math.Round(cd3Ms, 0),
+                ["cbAfter1"] = cbAfter1,
+                ["cbAfter2"] = cbAfter2,
+                ["cbAfter3"] = cbAfter3,
+                ["reconnectedWhileCircuitBroken"] = reconnectedWhileCircuitBroken
+            };
+        }
+
+        private static bool SendRawLanTcpHandshake(
+            NetworkStream ns,
+            ulong sessionToken,
+            byte localPid,
+            ulong localSteamId,
+            Networking.DirectCandidateKind kind)
+        {
+            ns.ReadTimeout = 800;
+            ns.WriteTimeout = 800;
+            byte[] probe = new byte[26];
+            probe[0] = 0x54; probe[1] = 0x42; probe[2] = 0x4C; probe[3] = 0x50; // 'TBLP'
+            Buffer.BlockCopy(BitConverter.GetBytes(sessionToken), 0, probe, 4, 8);
+            probe[12] = localPid;
+            probe[13] = 1;
+            Buffer.BlockCopy(BitConverter.GetBytes(localSteamId), 0, probe, 14, 8);
+            probe[22] = (byte)kind;
+            probe[23] = 0; // clientInitiated
+            ns.Write(probe, 0, probe.Length);
+            ns.Flush();
+
+            byte[] ack = new byte[16];
+            int r = 0;
+            while (r < 16)
+            {
+                int n = ns.Read(ack, r, 16 - r);
+                if (n <= 0) return false;
+                r += n;
+            }
+            if (ack[13] != 1) return false;
+
+            byte[] commit = new byte[8];
+            commit[0] = 0x54; commit[1] = 0x42; commit[2] = 0x4C; commit[3] = 0x43; // 'TBLC'
+            commit[4] = (byte)kind;
+            ns.Write(commit, 0, commit.Length);
+            ns.Flush();
+
+            byte[] commitAck = new byte[8];
+            r = 0;
+            while (r < 8)
+            {
+                int n = ns.Read(commitAck, r, 8 - r);
+                if (n <= 0) return false;
+                r += n;
+            }
+            return commitAck[4] == 1;
+        }
+
+        private static object ExecuteTowerGarrisonTool(Dictionary<string, object> args)
+        {
+            bool onePerEmpty = GetBool(args, "onePerEmpty", false);
+            bool shift = GetBool(args, "shift", false);
+            float? radius = args != null && args.ContainsKey("radius") ? (float?)GetFloat(args, "radius") : null;
+            ulong[] unitIds = args != null && args.ContainsKey("unitIds") ? GetULongArray(args, "unitIds") : null;
+            ulong[] towerIds = args != null && args.ContainsKey("towerIds") ? GetULongArray(args, "towerIds") : null;
+
+            var res = TowerGarrisonManager.ExecuteAutoGarrison(onePerEmpty, shift, radius, unitIds, towerIds);
+            return new Dictionary<string, object>
+            {
+                ["handled"] = res.Handled,
+                ["mode"] = res.Mode ?? "none",
+                ["assignedOwnTowers"] = res.AssignedOwnTowers,
+                ["assignedAllyTowers"] = res.AssignedAllyTowers,
+                ["totalAssigned"] = res.TotalAssigned,
+                ["commandsDispatched"] = res.CommandsDispatched
+            };
+        }
+
+        private static object ExecuteTowerUngarrisonTool(Dictionary<string, object> args)
+        {
+            float? radius = args != null && args.ContainsKey("radius") ? (float?)GetFloat(args, "radius") : null;
+            ulong[] towerIds = args != null && args.ContainsKey("towerIds") ? GetULongArray(args, "towerIds") : null;
+            PointF? center = (args != null && args.ContainsKey("x") && args.ContainsKey("y"))
+                ? (PointF?)new PointF(GetFloat(args, "x"), GetFloat(args, "y"))
+                : null;
+
+            var res = TowerGarrisonManager.ExecuteAutoUngarrison(radius, towerIds, center);
+            return new Dictionary<string, object>
+            {
+                ["handled"] = res.Handled,
+                ["scope"] = res.Scope ?? "none",
+                ["extractedFromOwnTowers"] = res.ExtractedFromOwnTowers,
+                ["extractedFromAllyTowers"] = res.ExtractedFromAllyTowers,
+                ["totalExtracted"] = res.TotalExtracted,
+                ["commandsDispatched"] = res.CommandsDispatched
+            };
+        }
+
+        private static object GetTowerSlotsTool(Dictionary<string, object> args)
+        {
+            ulong towerId = GetULong(args, "towerId", 0);
+            if (towerId == 0UL) throw new ArgumentException("towerId is required");
+
+            var tower = DXGame.Current?.GetEntityByID(towerId);
+            if (tower == null || tower.Disposed)
+                return new Dictionary<string, object> { ["found"] = false, ["towerId"] = towerId };
+
+            if (!GameBridge.TryGetUnitsHolderInfo(tower, out _, out int totalSlots, out int usedSlots))
+                return new Dictionary<string, object> { ["found"] = true, ["isUnitsHolder"] = false, ["towerId"] = towerId };
+
+            var slots = new List<Dictionary<string, object>>(totalSlots);
+            for (int i = 0; i < totalSlots; i++)
+            {
+                DXEntity u = GameBridge.GetUnitsHolderSlotEntity(tower, i);
+                slots.Add(new Dictionary<string, object>
+                {
+                    ["slot"] = i,
+                    ["occupied"] = u != null && !u.Disposed,
+                    ["unitId"] = (u != null && !u.Disposed) ? u.ID : 0UL,
+                    ["unitType"] = (u != null && !u.Disposed) ? u.GetType().Name : string.Empty,
+                    ["unitOwner"] = (u != null && !u.Disposed && CoopSessionManager.IsMultiFactionActive)
+                        ? (int)FactionOwnershipTracker.PeekOwnerReadOnly(u)
+                        : 0
+                });
+            }
+
+            return new Dictionary<string, object>
+            {
+                ["found"] = true,
+                ["isUnitsHolder"] = true,
+                ["towerId"] = towerId,
+                ["towerType"] = tower.GetType().Name,
+                ["towerOwner"] = CoopSessionManager.IsMultiFactionActive ? (int)FactionOwnershipTracker.PeekOwnerReadOnly(tower) : 0,
+                ["totalSlots"] = totalSlots,
+                ["usedSlots"] = usedSlots,
+                ["slots"] = slots
+            };
+        }
+
+        private static object TestDwellingTrainGuardTool(Dictionary<string, object> args)
+        {
+            string action = (GetStr(args, "action") ?? "inspect").Trim().ToLowerInvariant();
+            var game = DXGame.Current;
+            var level = DXLevel.Current;
+            Type tDwelling = GameBridge.GameAssembly?.GetType("ZX.Entities.Dwelling");
+            Type tLoco = GameBridge.TypeLocomotive;
+            Type tCarriage = GameBridge.GameAssembly?.GetType("ZX.Entities.TrainCarriage");
+            if (game == null || level == null || tDwelling == null || tLoco == null || tCarriage == null)
+                return new Dictionary<string, object> { ["ok"] = false, ["error"] = "game/types unavailable" };
+
+            if (action == "setup")
+            {
+                DXEntity targetDwelling = null;
+                foreach (var d in game.EntitiesOfType(tDwelling))
+                {
+                    if (d != null && !d.Disposed && GameBridge.IsEntityEnabled(d))
+                    {
+                        targetDwelling = d;
+                        break;
+                    }
+                }
+                if (targetDwelling == null)
+                    return new Dictionary<string, object> { ["ok"] = false, ["error"] = "no enabled Dwelling found" };
+
+                DXEntityTemplate locoTmpl = null;
+                DXEntityTemplate carTmpl = null;
+                var proj = DXProject.Current;
+                if (proj?.EntityTemplates != null)
+                {
+                    foreach (var tmpl in proj.EntityTemplates.Values)
+                    {
+                        if (tmpl?.Entity == null) continue;
+                        Type et = tmpl.Entity.GetType();
+                        if (locoTmpl == null && tLoco.IsAssignableFrom(et))
+                            locoTmpl = tmpl;
+                        else if (carTmpl == null && tCarriage.IsAssignableFrom(et) && !tLoco.IsAssignableFrom(et))
+                            carTmpl = tmpl;
+                    }
+                }
+                if (locoTmpl == null || carTmpl == null)
+                {
+                    foreach (var proto in game.EntitiesOfTemplates)
+                    {
+                        if (proto?.Template == null) continue;
+                        Type et = proto.GetType();
+                        if (locoTmpl == null && tLoco.IsAssignableFrom(et))
+                            locoTmpl = proto.Template;
+                        else if (carTmpl == null && tCarriage.IsAssignableFrom(et) && !tLoco.IsAssignableFrom(et))
+                            carTmpl = proto.Template;
+                    }
+                }
+                if (locoTmpl == null || carTmpl == null)
+                    return new Dictionary<string, object> { ["ok"] = false, ["error"] = "locomotive/carriage template not found" };
+
+                if (!GameBridge.SetLevelExtensionColonistsFromTrainForTest(true))
+                    return new Dictionary<string, object> { ["ok"] = false, ["error"] = "failed setting ColonistsFromTrain=true" };
+
+                float nCells = Math.Max(64f, level.NCells);
+                var locoPos = new PointF(Math.Max(10f, targetDwelling.Position.X - 30f), Math.Max(10f, targetDwelling.Position.Y - 30f));
+                var carPos = new PointF(Math.Min(nCells - 10f, targetDwelling.Position.X + 30f), Math.Min(nCells - 10f, targetDwelling.Position.Y + 30f));
+
+                DXEntity loco = level.CreateEntity(locoTmpl, locoPos);
+                if (loco == null)
+                    return new Dictionary<string, object> { ["ok"] = false, ["error"] = "CreateEntity(Locomotive) returned null" };
+
+                if (loco.Template != null && loco.Template.LevelZ_Offset != 0)
+                {
+                    loco.LevelZ_Offset = -loco.Template.LevelZ_Offset;
+                    if (loco.SceneObject != null) loco.SceneObject.Z = loco.GetZ();
+                }
+
+                object carriagesObj = GameBridge.GetLocomotiveCarriagesForTest(loco);
+                PropertyInfo pEntities = carriagesObj?.GetType().GetProperty("Entities", BindingFlags.Public | BindingFlags.Instance);
+                IList carriageList = pEntities?.GetValue(carriagesObj) as IList;
+                if (carriageList == null)
+                    return new Dictionary<string, object> { ["ok"] = false, ["error"] = "Locomotive.Carriages.Entities unavailable" };
+
+                var carIds = new List<string>(3);
+                int minCarZ = int.MaxValue;
+                for (int i = 0; i < 3; i++)
+                {
+                    var pt = new PointF(carPos.X + i * 2f, carPos.Y + i * 2f);
+                    DXEntity car = level.CreateEntity(carTmpl, pt);
+                    if (car == null) continue;
+                    if (car.Template != null && car.Template.LevelZ_Offset != 0)
+                    {
+                        car.LevelZ_Offset = -car.Template.LevelZ_Offset;
+                        if (car.SceneObject != null) car.SceneObject.Z = car.GetZ();
+                    }
+                    carriageList.Add(car);
+                    carIds.Add(car.ID.ToString(CultureInfo.InvariantCulture));
+                    int cz = car.SceneObject != null ? car.SceneObject.Z : car.GetZ();
+                    if (cz < minCarZ) minCarZ = cz;
+                }
+
+                // Ensure Building.OnSceneAdded enters Dwelling.GetColonistStartPosition on reload.
+                try
+                {
+                    if (GameBridge.TypeBuilding?.GetProperty("RefColonists")?.GetValue(targetDwelling) is IList refCols)
+                        refCols.Clear();
+                }
+                catch { }
+
+                int locoZ = loco.SceneObject != null ? loco.SceneObject.Z : loco.GetZ();
+                int dwZ = targetDwelling.SceneObject != null ? targetDwelling.SceneObject.Z : targetDwelling.GetZ();
+                return new Dictionary<string, object>
+                {
+                    ["ok"] = carIds.Count == 3 && locoZ < dwZ && dwZ < minCarZ,
+                    ["dwellingId"] = targetDwelling.ID.ToString(CultureInfo.InvariantCulture),
+                    ["dwellingType"] = targetDwelling.GetType().Name,
+                    ["dwellingZ"] = dwZ,
+                    ["locoId"] = loco.ID.ToString(CultureInfo.InvariantCulture),
+                    ["locoZ"] = locoZ,
+                    ["carriageIds"] = carIds,
+                    ["carriageMinZ"] = minCarZ
+                };
+            }
+
+            if (action == "inspect")
+            {
+                GameBridge.IsColonistsFromTrainSafeToCheck(out bool colonistsFromTrain);
+                bool ready = GameBridge.AreAllLocomotiveCarriagesReadyForDwellingSpawn(out int unreadyLocos);
+
+                int locoCount = 0;
+                int totalCarriages = 0;
+                int nullCarriages = 0;
+                var carriageAreas = new List<RectangleF>();
+                foreach (var loco in game.EntitiesOfType(tLoco))
+                {
+                    if (loco == null || loco.Disposed) continue;
+                    locoCount++;
+                    object carriagesObj = GameBridge.GetLocomotiveCarriagesForTest(loco);
+                    IList entList = carriagesObj?.GetType().GetProperty("Entities", BindingFlags.Public | BindingFlags.Instance)?.GetValue(carriagesObj) as IList;
+                    if (entList != null)
+                    {
+                        for (int i = 0; i < entList.Count; i++)
+                        {
+                            totalCarriages++;
+                            if (entList[i] is DXEntity ce && !ce.Disposed)
+                                carriageAreas.Add(ce.Area);
+                            else
+                                nullCarriages++;
+                        }
+                    }
+                }
+
+                bool spawnCallOk = false;
+                bool spawnInCarriage = false;
+                PointF spawnPt = PointF.Empty;
+                MethodInfo mStartPos = HarmonyLib.AccessTools.Method(tDwelling, ObfuscatedSymbols.Method_Dwelling_GetColonistStartPos, Type.EmptyTypes);
+                DXEntity sampleDwelling = null;
+                foreach (var d in game.EntitiesOfType(tDwelling))
+                {
+                    if (d != null && !d.Disposed) { sampleDwelling = d; break; }
+                }
+                if (sampleDwelling != null && mStartPos != null)
+                {
+                    spawnPt = (PointF)mStartPos.Invoke(sampleDwelling, null);
+                    spawnCallOk = true;
+                    for (int i = 0; i < carriageAreas.Count; i++)
+                    {
+                        if (carriageAreas[i].Contains(spawnPt))
+                        {
+                            spawnInCarriage = true;
+                            break;
+                        }
+                    }
+                }
+
+                return new Dictionary<string, object>
+                {
+                    ["ok"] = colonistsFromTrain && ready && locoCount >= 1 && totalCarriages == 3 && nullCarriages == 0 && spawnCallOk && spawnInCarriage,
+                    ["colonistsFromTrain"] = colonistsFromTrain,
+                    ["carriagesReady"] = ready,
+                    ["unreadyLocos"] = unreadyLocos,
+                    ["locoCount"] = locoCount,
+                    ["totalCarriages"] = totalCarriages,
+                    ["nullCarriages"] = nullCarriages,
+                    ["spawnCallOk"] = spawnCallOk,
+                    ["spawnInCarriage"] = spawnInCarriage,
+                    ["spawnX"] = Math.Round(spawnPt.X, 2),
+                    ["spawnY"] = Math.Round(spawnPt.Y, 2)
+                };
+            }
+
+            if (action == "probe")
+            {
+                bool cftSafe = GameBridge.IsColonistsFromTrainSafeToCheck(out bool colonistsFromTrain);
+                bool ready = GameBridge.AreAllLocomotiveCarriagesReadyForDwellingSpawn(out int unreadyLocos);
+
+                var dwellingList = new List<Dictionary<string, object>>();
+                int dwellingCount = 0;
+                foreach (var d in game.EntitiesOfType(tDwelling))
+                {
+                    if (d == null || d.Disposed) continue;
+                    dwellingCount++;
+                    if (dwellingList.Count < 16)
+                    {
+                        bool enabled = GameBridge.IsEntityEnabled(d);
+                        bool colAvail = false;
+                        int refColCount = -1;
+                        try { colAvail = (bool)(tDwelling.GetProperty("ColonistsAvailable")?.GetValue(d) ?? false); } catch { }
+                        try
+                        {
+                            if (GameBridge.TypeBuilding?.GetProperty("RefColonists")?.GetValue(d) is IList refCols)
+                                refColCount = refCols.Count;
+                        }
+                        catch { }
+                        dwellingList.Add(new Dictionary<string, object>
+                        {
+                            ["id"] = d.ID.ToString(CultureInfo.InvariantCulture),
+                            ["type"] = d.GetType().Name,
+                            ["z"] = d.SceneObject != null ? d.SceneObject.Z : d.GetZ(),
+                            ["drawingLayer"] = d.Template?.DrawingLayer.ToString() ?? string.Empty,
+                            ["tmplLevelZ"] = d.Template?.LevelZ.ToString() ?? string.Empty,
+                            ["tmplLevelZOffset"] = d.Template?.LevelZ_Offset ?? 0,
+                            ["entLevelZOffset"] = d.LevelZ_Offset,
+                            ["enabled"] = enabled,
+                            ["colonistsAvailable"] = colAvail,
+                            ["refColonistsCount"] = refColCount
+                        });
+                    }
+                }
+
+                var locoList = new List<Dictionary<string, object>>();
+                foreach (var loco in game.EntitiesOfType(tLoco))
+                {
+                    if (loco == null || loco.Disposed) continue;
+                    object carriagesObj = GameBridge.GetLocomotiveCarriagesForTest(loco);
+                    var carInfoList = new List<Dictionary<string, object>>();
+                    IList entList = carriagesObj?.GetType().GetProperty("Entities", BindingFlags.Public | BindingFlags.Instance)?.GetValue(carriagesObj) as IList;
+                    if (entList != null)
+                    {
+                        for (int i = 0; i < entList.Count; i++)
+                        {
+                            if (entList[i] is DXEntity ce && !ce.Disposed)
+                            {
+                                carInfoList.Add(new Dictionary<string, object>
+                                {
+                                    ["id"] = ce.ID.ToString(CultureInfo.InvariantCulture),
+                                    ["type"] = ce.GetType().Name,
+                                    ["z"] = ce.SceneObject != null ? ce.SceneObject.Z : ce.GetZ(),
+                                    ["drawingLayer"] = ce.Template?.DrawingLayer.ToString() ?? string.Empty,
+                                    ["tmplLevelZOffset"] = ce.Template?.LevelZ_Offset ?? 0
+                                });
+                            }
+                            else
+                            {
+                                carInfoList.Add(new Dictionary<string, object> { ["nullEntry"] = true });
+                            }
+                        }
+                    }
+
+                    bool started = false;
+                    string idLine = string.Empty;
+                    try
+                    {
+                        started = (bool)(tLoco.GetProperty("Started")?.GetValue(loco) ?? false);
+                        idLine = tLoco.GetProperty("IDLine")?.GetValue(loco) as string ?? string.Empty;
+                    }
+                    catch { }
+
+                    locoList.Add(new Dictionary<string, object>
+                    {
+                        ["id"] = loco.ID.ToString(CultureInfo.InvariantCulture),
+                        ["z"] = loco.SceneObject != null ? loco.SceneObject.Z : loco.GetZ(),
+                        ["drawingLayer"] = loco.Template?.DrawingLayer.ToString() ?? string.Empty,
+                        ["tmplLevelZ"] = loco.Template?.LevelZ.ToString() ?? string.Empty,
+                        ["tmplLevelZOffset"] = loco.Template?.LevelZ_Offset ?? 0,
+                        ["entLevelZOffset"] = loco.LevelZ_Offset,
+                        ["started"] = started,
+                        ["idLine"] = idLine,
+                        ["carriages"] = carInfoList
+                    });
+                }
+
+                float colonyHours = -1f;
+                var nextEvents = new List<Dictionary<string, object>>();
+                object ls = GameBridge.CurrentLevelState;
+                if (ls != null)
+                {
+                    try { colonyHours = Convert.ToSingle(ls.GetType().GetProperty("ColonyHours")?.GetValue(ls) ?? -1f); } catch { }
+                    if (ls.GetType().GetProperty("LevelEvents")?.GetValue(ls) is IEnumerable evs)
+                    {
+                        foreach (object ev in evs)
+                        {
+                            if (ev == null) continue;
+                            if (nextEvents.Count >= 12) break;
+                            string evId = string.Empty;
+                            float startH = -1f;
+                            try
+                            {
+                                evId = ev.GetType().GetProperty("ID")?.GetValue(ev) as string ?? string.Empty;
+                                startH = Convert.ToSingle(ev.GetType().GetProperty("StartTimeH")?.GetValue(ev) ?? -1f);
+                            }
+                            catch { }
+                            nextEvents.Add(new Dictionary<string, object>
+                            {
+                                ["id"] = evId,
+                                ["startTimeH"] = startH
+                            });
+                        }
+                    }
+                }
+
+                return new Dictionary<string, object>
+                {
+                    ["ok"] = true,
+                    ["campaignStartInProgress"] = GameBridge.CampaignStartInProgress,
+                    ["campaignStartOk"] = GameBridge.CampaignStartLastOk,
+                    ["campaignStartError"] = GameBridge.CampaignStartLastError ?? string.Empty,
+                    ["missionId"] = GameBridge.CampaignStartMissionId ?? string.Empty,
+                    ["missionName"] = GameBridge.CampaignStartMissionName ?? string.Empty,
+                    ["cftSafe"] = cftSafe,
+                    ["colonistsFromTrain"] = colonistsFromTrain,
+                    ["carriagesReady"] = ready,
+                    ["unreadyLocos"] = unreadyLocos,
+                    ["colonyHours"] = colonyHours,
+                    ["dwellingCount"] = dwellingCount,
+                    ["dwellings"] = dwellingList,
+                    ["locoCount"] = locoList.Count,
+                    ["locomotives"] = locoList,
+                    ["levelEvents"] = nextEvents
+                };
+            }
+
+            throw new ArgumentException($"Unknown test_dwelling_train_guard action '{action}'");
         }
     }
 }

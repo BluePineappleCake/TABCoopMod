@@ -807,6 +807,30 @@ namespace TABCoopMod.Sync
             }
         }
 
+        public static bool ApplyAsyncTechDeltaForPlayer(byte pid, int commandId, int expectedClientCount, int hostCount)
+        {
+            if (!IsInitialized || pid < 1 || pid > 3 || commandId == 0) return false;
+            EnsureSimIdleOnMainThread();
+            if (_activeLevelStateOwner == pid)
+                FlushActiveOwnerFromLevelState();
+
+            var ledger = _factions[pid];
+            if (ledger == null) return false;
+
+            int liveCount = ledger.OnlyOneExecutedCommands.TryGetValue(commandId, out int c) ? c : 0;
+            if (liveCount != expectedClientCount || liveCount == hostCount)
+                return false;
+
+            if (hostCount > 0)
+                ledger.OnlyOneExecutedCommands[commandId] = hostCount;
+            else
+                ledger.OnlyOneExecutedCommands.Remove(commandId);
+
+            if (_activeLevelStateOwner == pid)
+                GameBridge.SetLevelOnlyOneCommandsDict(ledger.OnlyOneExecutedCommands);
+            return true;
+        }
+
         public static void Execute8HourStepForPlayer(byte pid)
         {
             if (!IsInitialized || pid < 1 || pid > 3 || FactionOwnershipTracker.IsExiled(pid))
@@ -1276,7 +1300,7 @@ namespace TABCoopMod.Sync
             }
         }
 
-        public static ulong ComputeEconomyHash(bool includeStock = true)
+        public static ulong ComputeEconomyHash(bool includeStock = true, bool includeDerivedSupplyNeed = true)
         {
             if (!IsInitialized) return 0UL;
             FlushActiveOwnerFromLevelState();
@@ -1299,12 +1323,15 @@ namespace TABCoopMod.Sync
                     h = Mix(h, (uint)e.Iron);
                     h = Mix(h, (uint)e.Oil);
                 }
-                h = Mix(h, (uint)e.FoodSupply);
-                h = Mix(h, (uint)e.FoodNeeded);
-                h = Mix(h, (uint)e.WorkersSupply);
-                h = Mix(h, (uint)e.WorkersNeeded);
-                h = Mix(h, (uint)e.EnergySupply);
-                h = Mix(h, (uint)e.EnergyNeeded);
+                if (includeDerivedSupplyNeed)
+                {
+                    h = Mix(h, (uint)e.FoodSupply);
+                    h = Mix(h, (uint)e.FoodNeeded);
+                    h = Mix(h, (uint)e.WorkersSupply);
+                    h = Mix(h, (uint)e.WorkersNeeded);
+                    h = Mix(h, (uint)e.EnergySupply);
+                    h = Mix(h, (uint)e.EnergyNeeded);
+                }
                 h = Mix(h, (uint)e.FoodReserved);
                 h = Mix(h, (uint)e.WorkersReserved);
                 h = Mix(h, (uint)e.EnergyReserved);

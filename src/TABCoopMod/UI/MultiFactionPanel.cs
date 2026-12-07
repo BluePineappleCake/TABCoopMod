@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using DXVision;
-using DXVision.GUI;
 using TABCoopMod.Commands;
 using TABCoopMod.Core;
 using TABCoopMod.Determinism;
@@ -29,39 +28,36 @@ namespace TABCoopMod.UI
         private static readonly List<DXObject> _marketWidgets = new List<DXObject>();
         private static readonly List<DXObject> _wonderWidgets = new List<DXObject>();
 
-        private static DXButton _badgeBtn;
-        private static DXTextObject _panelBg;
+        private static NativeUiToolkit.NativeActionButton _badgeBtn;
+        private static DXObject _panelInnerBg;
+        private static DXObject _panelBg;
+        private static DXObject _titleBarBg;
         private static DXTextObject _headerText;
-        private static DXButton _btnTabMarket;
-        private static DXButton _btnTabWonder;
-        private static DXButton _btnClose;
+        private static NativeUiToolkit.NativeActionButton _btnTabMarket;
+        private static NativeUiToolkit.NativeActionButton _btnTabWonder;
+        private static NativeUiToolkit.NativeActionButton _btnClose;
 
         // Tab 0
         private static DXTextObject _marketStatusLabel;
-        private static readonly DXButton[] _recipientButtons = new DXButton[3];
+        private static readonly NativeUiToolkit.NativeActionButton[] _recipientButtons = new NativeUiToolkit.NativeActionButton[3];
         private static readonly DXTextObject[] _resRowLabels = new DXTextObject[5];
-        private static readonly List<Tuple<DXButton, int>> _marketAmountButtons = new List<Tuple<DXButton, int>>();
 
         // Tab 1
-        private static readonly DXButton[] _wonderSubTabs = new DXButton[3];
+        private static readonly NativeUiToolkit.NativeActionButton[] _wonderSubTabs = new NativeUiToolkit.NativeActionButton[3];
         private static DXTextObject _wonderPhaseLabel;
-        private static DXTextObject _wonderHelpLabel;
         private static readonly DXTextObject[] _wonderResLabels = new DXTextObject[5];
-        private static DXButton _btnWithdrawAll;
-        private static DXTextObject _wonderProgBg;
-        private static DXTextObject _wonderProgFill;
+        private static NativeUiToolkit.NativeActionButton _btnWithdrawAll;
+        private static NativeUiToolkit.NativeProgressBar _wonderProgressBar;
         private static DXTextObject _wonderProgText;
-        private static RectangleF _wonderProgFillFullRect;
 
         private static double _lastRefreshTicks = -1000.0;
         private static DXObject _attachedParent;
         private static float _lastScreenW;
-        private static float _lastUnit = -1f;
 
-        private static readonly Color BgDark = Color.FromArgb(242, 16, 22, 26);
-        private static readonly Color BgRow = Color.FromArgb(236, 26, 36, 44);
-        private static readonly Color BorderGold = Color.Goldenrod;
-        private static readonly Color BorderDim = Color.FromArgb(235, 86, 108, 120);
+        private static readonly string[] ResourceIconNames =
+        {
+            "IconGold", "IconWood", "IconStone", "IconIron", "IconOil"
+        };
 
         public static void Toggle() => SetOpen(!IsOpen);
 
@@ -128,19 +124,13 @@ namespace TABCoopMod.UI
             if (grid == null) return;
 
             float sw = DXScene.ScreenArea.Width > 0 ? DXScene.ScreenArea.Width : 1920f;
-            float sh = DXScene.ScreenArea.Height > 0 ? DXScene.ScreenArea.Height : 1080f;
-            float maxWidthUnit = (sw - 24f) / 548f;
-            float maxHeightUnit = (sh - 20f) / 452f;
-            float u = Math.Min(CoopHudSettings.GetEffectiveUnit(), Math.Max(0.5f, Math.Min(maxWidthUnit, maxHeightUnit)));
             LockstepClock.EnterVisualVfxContext();
             try
             {
-                if (!object.ReferenceEquals(_attachedParent, grid)
-                    || Math.Abs(_lastScreenW - sw) > 4f
-                    || Math.Abs(_lastUnit - u) > 0.02f)
+                if (!object.ReferenceEquals(_attachedParent, grid) || Math.Abs(_lastScreenW - sw) > 4f)
                 {
                     DestroyUi();
-                    BuildUi(grid, sw, u);
+                    BuildUi(grid, sw);
                 }
 
                 if (_badgeBtn != null)
@@ -163,12 +153,15 @@ namespace TABCoopMod.UI
                         }
                     }
                     string badgeText = anyReady
-                        ? L.T("[F7] Allies/Wonders (ready!)", "[F7] Allies/Wonders (ready!)", "[F7] Verbündete/Wunder (bereit!)")
-                        : (anyResearching
-                            ? L.T($"[F7] Wonder research ({bestResearchPct}%)", $"[F7] Wonder research ({bestResearchPct}%)", $"[F7] Wunderforschung ({bestResearchPct}%)")
-                            : L.T("[F7] Ally Trade & Wonders", "[F7] Ally Trade & Wonders", "[F7] Handel mit Verbündeten & Wunder"));
-                    NativeHudButton.SetText(_badgeBtn, badgeText);
-                    NativeHudButton.SetHue(_badgeBtn, anyReady || anyResearching ? -30 : 0);
+                        ? L.T("[F7] 盟友/奇观 (就绪!)", "[F7] Allies/Wonders (Ready!)", "[F7] Allies/Wonders (Ready!)")
+                        : (anyResearching ? L.T($"[F7] 奇观研究中 ({bestResearchPct}%)", $"[F7] Wonder research ({bestResearchPct}%)", $"[F7] Wonder research ({bestResearchPct}%)") : L.T("[F7] 盟友贸易 & 奇观", "[F7] Ally Market & Wonders", "[F7] Ally Market & Wonders"));
+                    Color badgeFg = anyReady
+                        ? NativeUiToolkit.MintText
+                        : (anyResearching ? Color.FromArgb(255, 196, 240, 255) : NativeUiToolkit.GoldText);
+                    float badgeHue = anyReady ? 105f : (anyResearching ? 175f : 0f);
+                    string badgeIcon = anyReady || anyResearching ? "IconWonders" : "IconGold";
+                    _badgeBtn.UpdateState(badgeText, badgeFg, hueRotation: badgeHue, colorHue: Color.White,
+                        iconCategory: "Icons", iconName: badgeIcon);
                 }
 
                 for (int i = 0; i < _allPanelWidgets.Count; i++)
@@ -177,22 +170,31 @@ namespace TABCoopMod.UI
                     _marketWidgets[i].Visible = IsOpen && ActiveTab == 0;
                 for (int i = 0; i < _wonderWidgets.Count; i++)
                     _wonderWidgets[i].Visible = IsOpen && ActiveTab == 1;
+                _wonderProgressBar?.SetVisible(IsOpen && ActiveTab == 1);
 
                 if (!IsOpen) return;
 
                 byte localPid = CommandInterceptor.LocalPlayerId;
                 Color myColor = FactionOwnershipTracker.GetPlayerColor(localPid);
                 string energyTag = FactionContextManager.SharedEnergyGridActive
-                    ? L.T($" | Shared grid {FactionContextManager.SharedEnergyNeeded}/{FactionContextManager.SharedEnergySupply}", $" | Shared grid {FactionContextManager.SharedEnergyNeeded}/{FactionContextManager.SharedEnergySupply}", $" | Gemeinsames Stromnetz {FactionContextManager.SharedEnergyNeeded}/{FactionContextManager.SharedEnergySupply}")
+                    ? L.T($" | 共享电网 {FactionContextManager.SharedEnergyNeeded}/{FactionContextManager.SharedEnergySupply}", $" | Shared grid {FactionContextManager.SharedEnergyNeeded}/{FactionContextManager.SharedEnergySupply}", $" | Shared grid {FactionContextManager.SharedEnergyNeeded}/{FactionContextManager.SharedEnergySupply}")
                     : "";
-                SetDynamicText(_headerText,
-                    L.T($"Separate Bases Co-op Panel (you: P{localPid}{energyTag})", $"Separate Bases Co-op Panel (you: P{localPid}{energyTag})", $"Kooperationsmenü für getrennte Basen (du: P{localPid}{energyTag})"),
-                    myColor, null, null);
+                NativeUiToolkit.SetLabelText(_headerText,
+                    L.T($"多阵营协作中心 — 你: P{localPid}{energyTag}", $"Multi-Faction Co-op — You: P{localPid}{energyTag}", $"Multi-Faction Co-op — You: P{localPid}{energyTag}"),
+                    myColor == Color.White ? NativeUiToolkit.GoldText : myColor);
 
-                NativeHudButton.SetText(_btnTabMarket, L.T("1. Ally Resource Transfer", "1. Ally Resource Transfer", "1. Ressourcen an Verbündete senden"));
-                NativeHudButton.SetHue(_btnTabMarket, ActiveTab == 0 ? -30 : 0);
-                NativeHudButton.SetText(_btnTabWonder, L.T("2. Wonder Crowdfunding", "2. Wonder Crowdfunding", "2. Wunder gemeinsam finanzieren"));
-                NativeHudButton.SetHue(_btnTabWonder, ActiveTab == 1 ? -30 : 0);
+                _btnTabMarket?.UpdateState(
+                    L.T("1. 盟友贸易传输 (Market)", "1. Ally Resource Transfer (Market)", "1. Ally Resource Transfer (Market)"),
+                    ActiveTab == 0 ? NativeUiToolkit.GoldText : NativeUiToolkit.MutedText,
+                    hueRotation: 0f,
+                    colorHue: ActiveTab == 0 ? Color.White : Color.FromArgb(255, 140, 146, 138),
+                    iconCategory: "Icons", iconName: "IconGold");
+                _btnTabWonder?.UpdateState(
+                    L.T("2. 功能奇观众筹 (Wonders)", "2. Functional Wonder Crowdfunding (Wonders)", "2. Functional Wonder Crowdfunding (Wonders)"),
+                    ActiveTab == 1 ? NativeUiToolkit.GoldText : NativeUiToolkit.MutedText,
+                    hueRotation: 0f,
+                    colorHue: ActiveTab == 1 ? Color.White : Color.FromArgb(255, 140, 146, 138),
+                    iconCategory: "Icons", iconName: "IconWonders");
 
                 if (ActiveTab == 0) RefreshMarketTab(localPid);
                 else RefreshWonderTab(localPid);
@@ -211,20 +213,13 @@ namespace TABCoopMod.UI
         {
             bool unlocked = FactionContextManager.HasAnyAliveMarket();
             int feePct = FactionContextManager.ZeroTransferFeeActive ? 0 : 20;
-            SetDynamicText(_marketStatusLabel,
+            NativeUiToolkit.SetLabelText(_marketStatusLabel,
                 unlocked
-                    ? L.T($"Market connected · {feePct}% fee · buttons show sent → received", $"Market connected · {feePct}% fee · buttons show sent → received", $"Markt verfügbar · {feePct}% Gebühr · Schaltflächen zeigen gesendeten → erhaltenen Betrag")
-                    : L.T("Market locked: unlocks once any teammate builds a [Market]", "Market locked: unlocks once any teammate builds a [Market]", "Markt gesperrt: Ein Teammitglied muss einen Markt bauen, um den Ressourcentransfer freizuschalten"),
-                unlocked ? (feePct == 0 ? Color.LightGreen : Color.Gold) : Color.OrangeRed,
-                BorderDim, BgRow);
-
-            for (int i = 0; i < _marketAmountButtons.Count; i++)
-            {
-                var button = _marketAmountButtons[i].Item1;
-                int gross = _marketAmountButtons[i].Item2;
-                int received = feePct == 0 ? gross : (gross * 80) / 100;
-                NativeHudButton.SetText(button, received == gross ? $"+{gross}" : $"+{gross}→{received}");
-            }
+                    ? L.T($"市场已连通 · 盟友传输税率: {feePct}% {(feePct == 0 ? "(零税市长生效)" : "(20% 常规税率)")}",
+                        $"Market connected · Ally transfer fee: {feePct}% {(feePct == 0 ? "(zero-fee Mayor active)" : "(20% standard fee)")}",
+                        $"Market connected · Ally transfer fee: {feePct}% {(feePct == 0 ? "(zero-fee Mayor active)" : "(20% standard fee)")}")
+                    : L.T("市场未解锁：队伍任一玩家建成【市场】后解锁盟友资源传输", "Market locked: ally resource transfer unlocks when a teammate builds a Market", "Market locked: ally resource transfer unlocks when a teammate builds a Market"),
+                unlocked ? (feePct == 0 ? NativeUiToolkit.MintText : NativeUiToolkit.GoldText) : Color.OrangeRed);
 
             EnsureDefaultRecipient();
             for (int i = 0; i < 3; i++)
@@ -237,11 +232,12 @@ namespace TABCoopMod.UI
                 if (!show) continue;
                 bool exiled = FactionOwnershipTracker.IsExiled(pid);
                 bool sel = SelectedRecipientPlayer == pid;
-                NativeHudButton.SetText(btn,
-                    exiled
-                        ? L.T($"P{pid} (fallen)", $"P{pid} (fallen)", $"P{pid} (gefallen)")
-                        : L.T($"Send to P{pid}", $"Send to P{pid}", $"An P{pid} senden"));
-                NativeHudButton.SetHue(btn, exiled ? 140 : (sel ? -30 : 0));
+                Color slotColor = FactionOwnershipTracker.GetPlayerColor(pid);
+                btn.UpdateState(
+                    exiled ? L.T($"P{pid}(沦陷)", $"P{pid} (exiled)", $"P{pid} (exiled)") : L.T($"发送至 P{pid}", $"Send to P{pid}", $"Send to P{pid}"),
+                    exiled ? Color.Gray : (sel ? slotColor : NativeUiToolkit.IvoryText),
+                    hueRotation: sel ? 0f : 0f,
+                    colorHue: sel ? Color.White : Color.FromArgb(255, 148, 152, 145));
             }
 
             var myLedger = FactionContextManager.GetLedger(localPid);
@@ -251,21 +247,14 @@ namespace TABCoopMod.UI
                 ResourceTransferKind.Gold, ResourceTransferKind.Wood, ResourceTransferKind.Stone,
                 ResourceTransferKind.Iron, ResourceTransferKind.Oil
             };
-            string[] names =
-            {
-                L.T("Gold", "Gold", "Gold"),
-                L.T("Wood", "Wood", "Holz"),
-                L.T("Stone", "Stone", "Stein"),
-                L.T("Iron", "Iron", "Eisen"),
-                L.T("Oil", "Oil", "Öl")
-            };
+            string[] names = { L.T("金币 Gold", "Gold", "Gold"), L.T("木材 Wood", "Wood", "Wood"), L.T("石头 Stone", "Stone", "Stone"), L.T("铁矿 Iron", "Iron", "Iron"), L.T("石油 Oil", "Oil", "Oil") };
             for (int i = 0; i < 5; i++)
             {
                 if (_resRowLabels[i] == null) continue;
                 int mine = myLedger != null ? FactionContextManager.GetStockByResourceType(in myLedger.Economy, (int)kinds[i]) : 0;
                 int theirs = dstLedger != null ? FactionContextManager.GetStockByResourceType(in dstLedger.Economy, (int)kinds[i]) : 0;
-                SetDynamicText(_resRowLabels[i], L.T($"{names[i]}:  you {mine}  ->  P{SelectedRecipientPlayer} {theirs}", $"{names[i]}:  you {mine}  ->  P{SelectedRecipientPlayer} {theirs}", $"{names[i]}:  du {mine}  →  P{SelectedRecipientPlayer} {theirs}"),
-                    Color.WhiteSmoke, BorderDim, BgRow);
+                NativeUiToolkit.SetLabelText(_resRowLabels[i], L.T($"{names[i]}:  你 {mine} -> P{SelectedRecipientPlayer} {theirs}", $"{names[i]}:  You {mine} -> P{SelectedRecipientPlayer} {theirs}", $"{names[i]}:  You {mine} -> P{SelectedRecipientPlayer} {theirs}"),
+                    NativeUiToolkit.IvoryText);
             }
         }
 
@@ -275,21 +264,21 @@ namespace TABCoopMod.UI
             {
                 var k = (FunctionalWonderType)i;
                 var ws = WonderCrowdfundManager.GetState(k);
-                string shortName = i == 0
-                    ? L.T("1. Great Telescope", "1. Great Telescope", "1. Großes Teleskop")
-                    : (i == 1
-                        ? L.T("2. Academy of Immortals", "2. Academy of Immortals", "2. Akademie der Unsterblichen")
-                        : L.T("3. Lightning Spire", "3. Lightning Spire", "3. Blitzspitze"));
+                string shortName = i == 0 ? L.T("1.观星者望远镜", "1. Stargazer Telescope", "1. Stargazer Telescope") : (i == 1 ? L.T("2.不朽者学院", "2. Academy of Immortals", "2. Academy of Immortals") : L.T("3.闪电尖塔", "3. Lightning Spire", "3. Lightning Spire"));
                 string tag = "";
                 if (ws != null)
                 {
-                    if (ws.Phase == WonderPhase.ResearchFunding && !WonderCrowdfundManager.HasRequiredWorkshopBuilt(k)) tag = L.T(" [locked]", " [locked]", " [gesperrt]");
-                    else if (ws.Phase == WonderPhase.Researching) tag = L.T(" [researching]", " [researching]", " [in Forschung]");
-                    else if (ws.Phase == WonderPhase.ReadyVoucher) tag = L.T(" [ready]", " [ready]", " [bereit]");
-                    else if (ws.Phase == WonderPhase.Completed) tag = L.T(" [done]", " [done]", " [fertig]");
+                    if (ws.Phase == WonderPhase.ResearchFunding && !WonderCrowdfundManager.HasRequiredWorkshopBuilt(k)) tag = L.T(" [锁]", " [Locked]", " [Locked]");
+                    else if (ws.Phase == WonderPhase.Researching) tag = L.T(" [研究中]", " [Researching]", " [Researching]");
+                    else if (ws.Phase == WonderPhase.ReadyVoucher) tag = L.T(" [就绪]", " [Ready]", " [Ready]");
+                    else if (ws.Phase == WonderPhase.Completed) tag = L.T(" [完成]", " [Completed]", " [Completed]");
                 }
-                NativeHudButton.SetText(_wonderSubTabs[i], shortName + tag);
-                NativeHudButton.SetHue(_wonderSubTabs[i], SelectedWonder == k ? -30 : 0);
+                bool sel = SelectedWonder == k;
+                _wonderSubTabs[i]?.UpdateState(
+                    shortName + tag,
+                    sel ? NativeUiToolkit.GoldText : NativeUiToolkit.IvoryText,
+                    hueRotation: 0f,
+                    colorHue: sel ? Color.White : Color.FromArgb(255, 148, 152, 145));
             }
 
             var st = WonderCrowdfundManager.GetState(SelectedWonder);
@@ -299,64 +288,57 @@ namespace TABCoopMod.UI
             string reqWsName = WonderCrowdfundManager.GetRequiredWorkshopDisplayNameZh(SelectedWonder);
 
             string phaseTxt;
-            Color phaseColor = Color.Gold;
+            Color phaseColor = NativeUiToolkit.GoldText;
             switch (st.Phase)
             {
                 case WonderPhase.ResearchFunding:
                     if (!hasReqWorkshop)
                     {
-                        phaseTxt = L.T($"Locked: any teammate must build a [{reqWsName}] to start research crowdfunding", $"Locked: any teammate must build a [{reqWsName}] to start research crowdfunding", $"Gesperrt: Ein Teammitglied muss eine {reqWsName} bauen, bevor die gemeinsame Forschung finanziert werden kann.");
+                        phaseTxt = L.T($"未解锁：需队伍任一玩家建成【{reqWsName}】方可开启研究众筹", $"Locked: a teammate must build [{reqWsName}] to start research crowdfunding", $"Locked: a teammate must build [{reqWsName}] to start research crowdfunding");
                         phaseColor = Color.OrangeRed;
                     }
                     else
                     {
-                        phaseTxt = L.T($"Stage 1/2: joint research crowdfunding ([{reqWsName}] built, multiplier {(2 + WonderCrowdfundManager.PlayerCount - 1) * 0.5:0.0}x)", $"Stage 1/2: joint research crowdfunding ([{reqWsName}] built, multiplier {(2 + WonderCrowdfundManager.PlayerCount - 1) * 0.5:0.0}x)", $"Phase 1/2: Gemeinsame Forschungsfinanzierung ({reqWsName} gebaut, Multiplikator {(2 + WonderCrowdfundManager.PlayerCount - 1) * 0.5:0.0}x)");
+                        phaseTxt = L.T($"阶段 1/2：联合研究众筹 (已满足【{reqWsName}】，倍率 {(2 + WonderCrowdfundManager.PlayerCount - 1) * 0.5:0.0}x)", $"Stage 1/2: joint research crowdfunding (requires [{reqWsName}], multiplier {(2 + WonderCrowdfundManager.PlayerCount - 1) * 0.5:0.0}x)", $"Stage 1/2: joint research crowdfunding (requires [{reqWsName}], multiplier {(2 + WonderCrowdfundManager.PlayerCount - 1) * 0.5:0.0}x)");
                     }
                     break;
                 case WonderPhase.Researching:
                     if (!hasReqWorkshop)
                     {
-                        phaseTxt = L.T($"Research paused: team is missing a [{reqWsName}], continues after rebuilding ({(int)(st.ResearchProgress01 * 100f)}%)", $"Research paused: team is missing a [{reqWsName}], continues after rebuilding ({(int)(st.ResearchProgress01 * 100f)}%)", $"Forschung pausiert: Dem Team fehlt {reqWsName}. Nach dem Wiederaufbau geht es weiter ({(int)(st.ResearchProgress01 * 100f)}%).");
+                        phaseTxt = L.T($"研究暂停：队伍缺少【{reqWsName}】，重建后继续 ({(int)(st.ResearchProgress01 * 100f)}%)", $"Research paused: team is missing [{reqWsName}]. Progress resumes after rebuilding ({(int)(st.ResearchProgress01 * 100f)}%)", $"Research paused: team is missing [{reqWsName}]. Progress resumes after rebuilding ({(int)(st.ResearchProgress01 * 100f)}%)");
                         phaseColor = Color.OrangeRed;
                     }
                     else
                     {
-                        phaseTxt = L.T($"Stage 1/2: joint research... {(int)(st.ResearchProgress01 * 100f)}% ({st.ResearchRemainingSeconds}s left, unlocks for the whole team)", $"Stage 1/2: joint research... {(int)(st.ResearchProgress01 * 100f)}% ({st.ResearchRemainingSeconds}s left, unlocks for the whole team)", $"Phase 1/2: Gemeinsame Forschung ... {(int)(st.ResearchProgress01 * 100f)}% (noch {st.ResearchRemainingSeconds} s, schaltet für das ganze Team frei)");
+                        phaseTxt = L.T($"阶段 1/2：联合研究中... {(int)(st.ResearchProgress01 * 100f)}% (剩余 {st.ResearchRemainingSeconds}s，完成后全队解锁)", $"Stage 1/2: joint research... {(int)(st.ResearchProgress01 * 100f)}% ({st.ResearchRemainingSeconds}s remaining; unlocks for the team)", $"Stage 1/2: joint research... {(int)(st.ResearchProgress01 * 100f)}% ({st.ResearchRemainingSeconds}s remaining; unlocks for the team)");
                         phaseColor = Color.DeepSkyBlue;
                     }
                     break;
                 case WonderPhase.BuildFunding:
                     phaseTxt = SelectedWonder == FunctionalWonderType.Spire
-                        ? L.T($"Stage 2/2: construction crowdfunding (power {WonderCrowdfundManager.GetScaledSpireEnergy(800)} + shared global grid)", $"Stage 2/2: construction crowdfunding (power {WonderCrowdfundManager.GetScaledSpireEnergy(800)} + shared global grid)", $"Phase 2/2: Gemeinsame Baufinanzierung (Energie {WonderCrowdfundManager.GetScaledSpireEnergy(800)} + gemeinsames Stromnetz)")
-                        : L.T("Stage 2/2: construction crowdfunding (full refund of your share until funded)", "Stage 2/2: construction crowdfunding (full refund of your share until funded)", "Phase 2/2: Gemeinsame Baufinanzierung (dein Beitrag kann bis zur vollständigen Finanzierung zurückgezogen werden)");
+                        ? L.T($"阶段 2/2：建造众筹 (供电 {WonderCrowdfundManager.GetScaledSpireEnergy(800)} + 全局共享电网)", $"Stage 2/2: construction crowdfunding (energy {WonderCrowdfundManager.GetScaledSpireEnergy(800)} + shared team grid)", $"Stage 2/2: construction crowdfunding (energy {WonderCrowdfundManager.GetScaledSpireEnergy(800)} + shared team grid)")
+                        : L.T("阶段 2/2：建造众筹 (集齐前可全额撤回个人出资)", "Stage 2/2: construction crowdfunding (contributions refundable until fully funded)", "Stage 2/2: construction crowdfunding (contributions refundable until fully funded)");
                     break;
                 case WonderPhase.ReadyVoucher:
-                    phaseTxt = L.T("Construction funded! Any player can place this wonder for free (0-cost voucher)", "Construction funded! Any player can place this wonder for free (0-cost voucher)", "Baukosten vollständig finanziert! Jedes Teammitglied kann das Wunder kostenlos platzieren.");
-                    phaseColor = Color.LimeGreen;
+                    phaseTxt = L.T("已集齐建造款！任一玩家放置该奇观即可免资源动工 (0成本凭证)", "Fully funded! Any player can place this wonder to start construction for free (zero-cost voucher)", "Fully funded! Any player can place this wonder to start construction for free (zero-cost voucher)");
+                    phaseColor = NativeUiToolkit.MintText;
                     break;
                 case WonderPhase.Building:
-                    phaseTxt = L.T($"Under construction (by P{st.BuilderPlayerId}; cancel refunds by share)", $"Under construction (by P{st.BuilderPlayerId}; cancel refunds by share)", $"Im Bau (P{st.BuilderPlayerId} baut; bei Abbruch erfolgt die Erstattung anteilig)");
+                    phaseTxt = L.T($"施工中 (由 P{st.BuilderPlayerId} 承建，取消按出资比例退回)", $"Under construction (built by P{st.BuilderPlayerId}; refunds are proportional if canceled)", $"Under construction (built by P{st.BuilderPlayerId}; refunds are proportional if canceled)");
                     break;
                 default:
-                    phaseTxt = L.T("Completed! The whole team shares this wonder's bonus", "Completed! The whole team shares this wonder's bonus", "Abgeschlossen! Das gesamte Team profitiert von diesem Wunder.");
-                    phaseColor = Color.LightGreen;
+                    phaseTxt = L.T("全局已完成！全队共享该奇观加成", "Completed! Wonder bonuses are shared by the team", "Completed! Wonder bonuses are shared by the team");
+                    phaseColor = NativeUiToolkit.MintText;
                     break;
             }
-            SetDynamicText(_wonderPhaseLabel, phaseTxt, phaseColor, BorderDim, BgRow);
+            NativeUiToolkit.SetLabelText(_wonderPhaseLabel, phaseTxt, phaseColor);
 
             ResourceTransferKind[] kinds =
             {
                 ResourceTransferKind.Gold, ResourceTransferKind.Wood, ResourceTransferKind.Stone,
                 ResourceTransferKind.Iron, ResourceTransferKind.Oil
             };
-            string[] names =
-            {
-                L.T("Gold", "Gold", "Gold"),
-                L.T("Wood", "Wood", "Holz"),
-                L.T("Stone", "Stone", "Stein"),
-                L.T("Iron", "Iron", "Eisen"),
-                L.T("Oil", "Oil", "Öl")
-            };
+            string[] names = { L.T("金币 Gold", "Gold", "Gold"), L.T("木材 Wood", "Wood", "Wood"), L.T("石头 Stone", "Stone", "Stone"), L.T("铁矿 Iron", "Iron", "Iron"), L.T("石油 Oil", "Oil", "Oil") };
             var target = st.CurrentTarget;
             var contrib = st.CurrentContributed;
             var mine = st.CurrentPlayerContrib[localPid];
@@ -366,10 +348,10 @@ namespace TABCoopMod.UI
                 int cVal = contrib.Get(kinds[i]);
                 int mVal = mine.Get(kinds[i]);
                 string txt = tVal > 0
-                    ? L.T($"{names[i]}: {cVal} / {tVal}   (you: {mVal})", $"{names[i]}: {cVal} / {tVal}   (you: {mVal})", $"{names[i]}: {cVal} / {tVal}   (dein Beitrag: {mVal})")
-                    : L.T($"{names[i]}: not needed (0)", $"{names[i]}: not needed (0)", $"{names[i]}: nicht benötigt (0)");
-                Color fg = (tVal > 0 && cVal >= tVal) ? Color.LightGreen : Color.WhiteSmoke;
-                SetDynamicText(_wonderResLabels[i], txt, fg, BorderDim, BgRow);
+                    ? L.T($"{names[i]}: {cVal}/{tVal} (我:{mVal})", $"{names[i]}: {cVal}/{tVal} (mine: {mVal})", $"{names[i]}: {cVal}/{tVal} (mine: {mVal})")
+                    : L.T($"{names[i]}: 无需投入 (0)", $"{names[i]}: no contribution needed (0)", $"{names[i]}: no contribution needed (0)");
+                Color fg = (tVal > 0 && cVal >= tVal) ? NativeUiToolkit.MintText : NativeUiToolkit.IvoryText;
+                NativeUiToolkit.SetLabelText(_wonderResLabels[i], txt, fg);
             }
 
             if (_btnWithdrawAll != null)
@@ -378,88 +360,117 @@ namespace TABCoopMod.UI
                 _btnWithdrawAll.Visible = canW;
                 if (canW)
                 {
-                    NativeHudButton.SetText(_btnWithdrawAll,
-                        st.Phase == WonderPhase.ResearchFunding
-                            ? L.T("Withdraw my research contribution", "Withdraw my research contribution", "Meinen Forschungsbeitrag zurückziehen")
-                            : L.T("Withdraw my construction contribution", "Withdraw my construction contribution", "Meinen Baubeitrag zurückziehen"));
-                    NativeHudButton.SetHue(_btnWithdrawAll, -120);
+                    _btnWithdrawAll.UpdateState(
+                        st.Phase == WonderPhase.ResearchFunding ? L.T("撤回我当前阶段研究出资", "Withdraw my current-stage research contribution", "Withdraw my current-stage research contribution") : L.T("撤回我当前阶段建造出资", "Withdraw my current-stage construction contribution", "Withdraw my current-stage construction contribution"),
+                        Color.FromArgb(255, 255, 212, 186),
+                        hueRotation: -120f,
+                        colorHue: Color.FromArgb(255, 240, 210, 210));
                 }
             }
 
             bool showProg = IsOpen && ActiveTab == 1 && st.Phase == WonderPhase.Researching;
-            if (_wonderProgBg != null) _wonderProgBg.Visible = showProg;
             if (_wonderProgText != null) _wonderProgText.Visible = showProg;
-            if (_wonderProgFill != null)
+            _wonderProgressBar?.SetVisible(showProg);
+            if (showProg)
             {
-                if (showProg)
-                {
-                    float pct01 = st.ResearchProgress01;
-                    float fillW = _wonderProgFillFullRect.Width * pct01;
-                    _wonderProgFill.Visible = fillW >= 2f;
-                    if (fillW >= 2f)
-                    {
-                        _wonderProgFill.State.Area = new RectangleF(
-                            _wonderProgFillFullRect.X,
-                            _wonderProgFillFullRect.Y,
-                            fillW,
-                            _wonderProgFillFullRect.Height);
-                    }
-                    int pctInt = (int)(pct01 * 100f);
-                    string progLabel = hasReqWorkshop
-                        ? L.T($"Joint research: {pctInt}%   ({st.ResearchRemainingSeconds} s left)", $"Joint research: {pctInt}%   ({st.ResearchRemainingSeconds} s left)", $"Gemeinsame Forschung: {pctInt}%   (noch {st.ResearchRemainingSeconds} s)")
-                        : L.T($"Joint research paused (rebuild [{reqWsName}]): {pctInt}%", $"Joint research paused (rebuild [{reqWsName}]): {pctInt}%", $"Forschung pausiert (baue {reqWsName} wieder auf): {pctInt}%");
-                    SetDynamicText(_wonderProgText, progLabel, hasReqWorkshop ? Color.White : Color.Orange, null, null);
-                }
-                else
-                {
-                    _wonderProgFill.Visible = false;
-                }
+                float pct01 = st.ResearchProgress01;
+                _wonderProgressBar?.SetProgress(pct01, 2f);
+                int pctInt = (int)(pct01 * 100f);
+                string progLabel = hasReqWorkshop
+                    ? L.T($"联合研究进度：{pctInt}% (剩余 {st.ResearchRemainingSeconds} 秒)", $"Joint research progress: {pctInt}% ({st.ResearchRemainingSeconds} sec remaining)", $"Joint research progress: {pctInt}% ({st.ResearchRemainingSeconds} sec remaining)")
+                    : L.T($"联合研究已暂停（需重建【{reqWsName}】）：{pctInt}%", $"Joint research paused (requires rebuilding [{reqWsName}]): {pctInt}%", $"Joint research paused (requires rebuilding [{reqWsName}]): {pctInt}%");
+                NativeUiToolkit.SetLabelText(_wonderProgText, progLabel, hasReqWorkshop ? NativeUiToolkit.GoldText : Color.Orange);
             }
         }
 
-        private static void BuildUi(DXObject grid, float sw, float u)
+        private static void BuildUi(DXObject grid, float sw)
         {
+            float u = DXScene.Unit > 0f ? DXScene.Unit : 1f;
             _attachedParent = grid;
             _lastScreenW = sw;
-            _lastUnit = u;
 
-            float bx = (sw - 208f * u) * 0.5f;
-            _badgeBtn = MakeClickableBox(bx, 10f * u, 208f * u, 28f * u,
-                L.T("[F7] Ally Trade & Wonders", "[F7] Ally Trade & Wonders", "[F7] Handel mit Verbündeten & Wunder"), () => Toggle(), ZBase);
+            float bx = (sw - 232f * u) * 0.5f;
+            _badgeBtn = NativeUiToolkit.CreateButton(
+                NativeButtonStyle.RectangularSmall,
+                bx, 8f * u, 232f * u, 32f * u,
+                Math.Max(8.5f, 9.2f * u),
+                L.T("[F7] 盟友贸易 & 奇观", "[F7] Ally Market & Wonders", "[F7] Ally Market & Wonders"),
+                NativeUiToolkit.GoldText,
+                () => Toggle(),
+                ZBase,
+                areaInPixels: true,
+                iconCategory: "Icons",
+                iconName: "IconGold",
+                iconSizePx: 15f * u);
             grid.AddObject(_badgeBtn);
 
-            float pw = 548f * u;
-            float ph = 404f * u;
+            float pw = 604f * u;
+            float ph = 468f * u;
             float px = (sw - pw) * 0.5f;
-            float py = 48f * u;
+            float py = 46f * u;
 
-            _panelBg = AddPanelWidget(grid, _allPanelWidgets, MakeTextBox(px, py, pw, ph, 8f, FontStyle.Regular, Color.Transparent,
-                ContentAlignment.MiddleCenter, BgDark, BorderGold, 2f, ZBase + 1));
-            _panelBg.Text = " ";
+            _panelInnerBg = AddPanelWidget(grid, _allPanelWidgets, NativeUiToolkit.CreateCrystalBackdrop(
+                px + 18f * u, py + 24f * u, pw - 36f * u, ph - 40f * u,
+                ZBase + 1, areaInPixels: true, tint: NativeUiToolkit.CrystalPanelTint, borderColor: null, borderPx: 0));
 
-            _headerText = AddPanelWidget(grid, _allPanelWidgets, MakeTextBox(px + 12f * u, py + 8f * u, pw - 56f * u, 26f * u, 11f * u, FontStyle.Bold, Color.Gold,
-                ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f, ZBase + 10));
+            _panelBg = AddPanelWidget(grid, _allPanelWidgets, NativeUiToolkit.CreateSprite(
+                px, py, pw, ph, "Interface", "WindowBigFrame",
+                ZBase + 2, areaInPixels: true, fallbackBg: Color.Transparent, fallbackBorder: NativeUiToolkit.GoldBorder, fallbackBorderPx: 2));
 
-            _btnClose = AddPanelWidget(grid, _allPanelWidgets, MakeClickableBox(px + pw - 36f * u, py + 6f * u, 28f * u, 24f * u,
-                "X", () => SetOpen(false), ZBase + 10));
+            _titleBarBg = AddPanelWidget(grid, _allPanelWidgets, NativeUiToolkit.CreateSprite(
+                px + 16f * u, py - 8f * u, pw - 32f * u, 48f * u,
+                "Interface", "WindowBigBar", ZBase + 5, areaInPixels: true));
 
-            _btnTabMarket = AddPanelWidget(grid, _allPanelWidgets, MakeClickableBox(px + 12f * u, py + 38f * u, 256f * u, 28f * u,
-                L.T("1. Ally Resource Transfer (Market)", "1. Ally Resource Transfer (Market)", "1. Ressourcen an Verbündete senden (Markt)"), () => { ActiveTab = 0; RefreshNow(); }, ZBase + 10));
+            _headerText = AddPanelWidget(grid, _allPanelWidgets, NativeUiToolkit.CreateTransparentLabel(
+                px + 46f * u, py + 4f * u, pw - 92f * u, 28f * u,
+                Math.Max(10f, 11f * u), FontStyle.Bold, NativeUiToolkit.GoldText, ContentAlignment.MiddleCenter,
+                ZBase + 10, areaInPixels: true));
 
-            _btnTabWonder = AddPanelWidget(grid, _allPanelWidgets, MakeClickableBox(px + 280f * u, py + 38f * u, 256f * u, 28f * u,
-                L.T("2. Wonder Crowdfunding (Wonders)", "2. Wonder Crowdfunding (Wonders)", "2. Wunder gemeinsam finanzieren"), () => { ActiveTab = 1; RefreshNow(); }, ZBase + 10));
+            _btnClose = AddPanelWidget(grid, _allPanelWidgets, NativeUiToolkit.CreateButton(
+                NativeButtonStyle.SquareSmall,
+                px + pw - 44f * u, py + 2f * u, 28f * u, 28f * u,
+                Math.Max(9f, 10f * u), "X", NativeUiToolkit.GoldText, () => SetOpen(false),
+                ZBase + 12, areaInPixels: true));
+
+            float tabY = py + 44f * u;
+            _btnTabMarket = AddPanelWidget(grid, _allPanelWidgets, NativeUiToolkit.CreateButton(
+                NativeButtonStyle.Bar,
+                px + 26f * u, tabY, 272f * u, 36f * u,
+                Math.Max(9f, 10f * u), L.T("1. 盟友贸易传输 (Market)", "1. Ally Resource Transfer (Market)", "1. Ally Resource Transfer (Market)"), NativeUiToolkit.GoldText,
+                () => { ActiveTab = 0; RefreshNow(); },
+                ZBase + 10, areaInPixels: true,
+                iconCategory: "Icons", iconName: "IconGold", iconSizePx: 16f * u));
+
+            _btnTabWonder = AddPanelWidget(grid, _allPanelWidgets, NativeUiToolkit.CreateButton(
+                NativeButtonStyle.Bar,
+                px + 306f * u, tabY, 272f * u, 36f * u,
+                Math.Max(9f, 10f * u), L.T("2. 功能奇观众筹 (Wonders)", "2. Functional Wonder Crowdfunding (Wonders)", "2. Functional Wonder Crowdfunding (Wonders)"), NativeUiToolkit.MutedText,
+                () => { ActiveTab = 1; RefreshNow(); },
+                ZBase + 10, areaInPixels: true,
+                iconCategory: "Icons", iconName: "IconWonders", iconSizePx: 16f * u));
+
+            float cx = px + 26f * u;
+            float cw = pw - 52f * u; // 552u
+            float ty = py + 86f * u;
 
             // Tab 0 widgets
-            float ty = py + 72f * u;
-            _marketStatusLabel = AddPanelWidget(grid, _marketWidgets, MakeTextBox(px + 12f * u, ty + 2f * u, pw - 24f * u, 26f * u, 9.5f * u, FontStyle.Bold, Color.Gold,
-                ContentAlignment.MiddleLeft, BgRow, BorderDim, 1f, ZBase + 15));
+            AddPanelWidget(grid, _marketWidgets, NativeUiToolkit.CreateCrystalBackdrop(
+                cx, ty, cw, 28f * u, ZBase + 12, areaInPixels: true,
+                tint: NativeUiToolkit.CrystalRowTint, borderColor: NativeUiToolkit.BrassBorder, borderPx: 1));
+            _marketStatusLabel = AddPanelWidget(grid, _marketWidgets, NativeUiToolkit.CreateTransparentLabel(
+                cx + 10f * u, ty, cw - 20f * u, 28f * u,
+                Math.Max(8.5f, 9.2f * u), FontStyle.Bold, NativeUiToolkit.GoldText, ContentAlignment.MiddleLeft,
+                ZBase + 15, areaInPixels: true));
 
             for (int i = 0; i < 3; i++)
             {
                 byte pid = (byte)(i + 1);
-                _recipientButtons[i] = AddPanelWidget(grid, _marketWidgets, MakeClickableBox(
-                    px + 12f * u + i * 118f * u, ty + 34f * u, 110f * u, 26f * u,
-                    L.T($"Send to P{pid}", $"Send to P{pid}", $"An P{pid} senden"), () => { SelectedRecipientPlayer = pid; RefreshNow(); }, ZBase + 20));
+                _recipientButtons[i] = AddPanelWidget(grid, _marketWidgets, NativeUiToolkit.CreateButton(
+                    NativeButtonStyle.BarSmall,
+                    cx + i * 124f * u, ty + 34f * u, 118f * u, 30f * u,
+                    Math.Max(8.5f, 9.2f * u), L.T($"发送至 P{pid}", $"Send to P{pid}", $"Send to P{pid}"), NativeUiToolkit.IvoryText,
+                    () => { SelectedRecipientPlayer = pid; RefreshNow(); },
+                    ZBase + 20, areaInPixels: true));
             }
 
             ResourceTransferKind[] rKinds =
@@ -473,17 +484,28 @@ namespace TABCoopMod.UI
             {
                 var rKind = rKinds[row];
                 int[] rowSendAmounts = rKind == ResourceTransferKind.Gold ? sendGoldAmounts : sendMaterialAmounts;
-                float ry = ty + 68f * u + row * 46f * u;
-                _resRowLabels[row] = AddPanelWidget(grid, _marketWidgets, MakeTextBox(px + 12f * u, ry, 244f * u, 38f * u, 9.5f * u, FontStyle.Bold, Color.WhiteSmoke,
-                    ContentAlignment.MiddleLeft, BgRow, BorderDim, 1f, ZBase + 15));
+                float ry = ty + 70f * u + row * 48f * u;
+
+                AddPanelWidget(grid, _marketWidgets, NativeUiToolkit.CreateCrystalBackdrop(
+                    cx, ry, cw, 42f * u, ZBase + 12, areaInPixels: true,
+                    tint: NativeUiToolkit.CrystalRowTint, borderColor: NativeUiToolkit.DimBrassBorder, borderPx: 1));
+                AddPanelWidget(grid, _marketWidgets, NativeUiToolkit.CreateSprite(
+                    cx + 8f * u, ry + 9f * u, 24f * u, 24f * u,
+                    "Icons", ResourceIconNames[row], ZBase + 14, areaInPixels: true));
+                _resRowLabels[row] = AddPanelWidget(grid, _marketWidgets, NativeUiToolkit.CreateTransparentLabel(
+                    cx + 36f * u, ry, 232f * u, 42f * u,
+                    Math.Max(8.5f, 9.2f * u), FontStyle.Bold, NativeUiToolkit.IvoryText, ContentAlignment.MiddleLeft,
+                    ZBase + 15, areaInPixels: true));
 
                 for (int b = 0; b < rowSendAmounts.Length; b++)
                 {
                     int amt = rowSendAmounts[b];
-                    var amountButton = AddPanelWidget(grid, _marketWidgets, MakeClickableBox(
-                        px + 262f * u + b * 69f * u, ry + 5f * u, 64f * u, 28f * u,
-                        $"+{amt}", () => DispatchTransfer(rKind, amt), ZBase + 20));
-                    _marketAmountButtons.Add(Tuple.Create(amountButton, amt));
+                    AddPanelWidget(grid, _marketWidgets, NativeUiToolkit.CreateButton(
+                        NativeButtonStyle.RectangularSmall,
+                        cx + 272f * u + b * 69f * u, ry + 7f * u, 65f * u, 28f * u,
+                        Math.Max(8f, 8.8f * u), $"+{amt}", NativeUiToolkit.GoldText,
+                        () => DispatchTransfer(rKind, amt),
+                        ZBase + 20, areaInPixels: true));
                 }
             }
 
@@ -491,20 +513,21 @@ namespace TABCoopMod.UI
             for (int i = 0; i < 3; i++)
             {
                 var k = (FunctionalWonderType)i;
-                _wonderSubTabs[i] = AddPanelWidget(grid, _wonderWidgets, MakeClickableBox(
-                    px + 12f * u + i * 177f * u, ty + 2f * u, 170f * u, 26f * u,
-                    k.ToString(), () => { SelectedWonder = k; RefreshNow(); }, ZBase + 20));
+                _wonderSubTabs[i] = AddPanelWidget(grid, _wonderWidgets, NativeUiToolkit.CreateButton(
+                    NativeButtonStyle.BarSmall,
+                    cx + i * 186f * u, ty, 180f * u, 30f * u,
+                    Math.Max(8.5f, 8.8f * u), k.ToString(), NativeUiToolkit.IvoryText,
+                    () => { SelectedWonder = k; RefreshNow(); },
+                    ZBase + 20, areaInPixels: true));
             }
 
-            _wonderPhaseLabel = AddPanelWidget(grid, _wonderWidgets, MakeTextBox(px + 12f * u, ty + 34f * u, pw - 24f * u, 28f * u, 9f * u, FontStyle.Bold, Color.Gold,
-                ContentAlignment.MiddleLeft, BgRow, BorderDim, 1f, ZBase + 15));
-            _wonderHelpLabel = AddPanelWidget(grid, _wonderWidgets, MakeTextBox(
-                px + 12f * u, ty + 64f * u, pw - 24f * u, 18f * u, 8.5f * u, FontStyle.Regular, Color.LightSteelBlue,
-                ContentAlignment.MiddleLeft, Color.Transparent, Color.Transparent, 0f, ZBase + 15));
-            _wonderHelpLabel.Text = L.T(
-                "Fixed buttons add that amount; Max is capped by the remaining target and your stock.",
-                "Fixed buttons add that amount; Max is capped by the remaining target and your stock.",
-                "Die festen Schaltflächen zahlen den angegebenen Betrag ein. „Maximum“ ist durch den Restbedarf und deinen Vorrat begrenzt.");
+            AddPanelWidget(grid, _wonderWidgets, NativeUiToolkit.CreateCrystalBackdrop(
+                cx, ty + 35f * u, cw, 28f * u, ZBase + 12, areaInPixels: true,
+                tint: NativeUiToolkit.CrystalRowTint, borderColor: NativeUiToolkit.BrassBorder, borderPx: 1));
+            _wonderPhaseLabel = AddPanelWidget(grid, _wonderWidgets, NativeUiToolkit.CreateTransparentLabel(
+                cx + 10f * u, ty + 35f * u, cw - 20f * u, 28f * u,
+                Math.Max(8.5f, 9f * u), FontStyle.Bold, NativeUiToolkit.GoldText, ContentAlignment.MiddleLeft,
+                ZBase + 15, areaInPixels: true));
 
             int[] goldAmounts = { 50, 200, 500 };
             int[] resourceAmounts = { 10, 50, 100 };
@@ -512,52 +535,64 @@ namespace TABCoopMod.UI
             {
                 var rKind = rKinds[row];
                 int[] rowAmounts = rKind == ResourceTransferKind.Gold ? goldAmounts : resourceAmounts;
-                float ry = ty + 86f * u + row * 40f * u;
-                _wonderResLabels[row] = AddPanelWidget(grid, _wonderWidgets, MakeTextBox(px + 12f * u, ry, 244f * u, 34f * u, 9.5f * u, FontStyle.Bold, Color.WhiteSmoke,
-                    ContentAlignment.MiddleLeft, BgRow, BorderDim, 1f, ZBase + 15));
+                float ry = ty + 69f * u + row * 42f * u;
 
-                float btnX = px + 262f * u;
+                AddPanelWidget(grid, _wonderWidgets, NativeUiToolkit.CreateCrystalBackdrop(
+                    cx, ry, cw, 38f * u, ZBase + 12, areaInPixels: true,
+                    tint: NativeUiToolkit.CrystalRowTint, borderColor: NativeUiToolkit.DimBrassBorder, borderPx: 1));
+                AddPanelWidget(grid, _wonderWidgets, NativeUiToolkit.CreateSprite(
+                    cx + 8f * u, ry + 8f * u, 22f * u, 22f * u,
+                    "Icons", ResourceIconNames[row], ZBase + 14, areaInPixels: true));
+                _wonderResLabels[row] = AddPanelWidget(grid, _wonderWidgets, NativeUiToolkit.CreateTransparentLabel(
+                    cx + 34f * u, ry, 236f * u, 38f * u,
+                    Math.Max(8.5f, 9f * u), FontStyle.Bold, NativeUiToolkit.IvoryText, ContentAlignment.MiddleLeft,
+                    ZBase + 15, areaInPixels: true));
+
+                float btnX = cx + 274f * u;
                 for (int b = 0; b < rowAmounts.Length; b++)
                 {
                     int amt = rowAmounts[b];
-                    float btnW = 64f * u;
-                    AddPanelWidget(grid, _wonderWidgets, MakeClickableBox(
-                        btnX, ry + 3f * u, btnW, 28f * u,
-                        L.T($"Add +{amt}", $"Add +{amt}", $"+{amt} einzahlen"), () => DispatchWonderContribute(rKind, amt), ZBase + 20));
-                    btnX += btnW + 5f * u;
+                    float btnW = 63f * u;
+                    AddPanelWidget(grid, _wonderWidgets, NativeUiToolkit.CreateButton(
+                        NativeButtonStyle.RectangularSmall,
+                        btnX, ry + 5f * u, btnW, 28f * u,
+                        Math.Max(8f, 8.5f * u), L.T($"投+{amt}", $"Contribute +{amt}", $"Contribute +{amt}"), NativeUiToolkit.GoldText,
+                        () => DispatchWonderContribute(rKind, amt),
+                        ZBase + 20, areaInPixels: true));
+                    btnX += btnW + 4f * u;
                 }
-                AddPanelWidget(grid, _wonderWidgets, MakeClickableBox(
-                    btnX, ry + 3f * u, pw - (btnX - px) - 12f * u, 28f * u,
-                    L.T("Max", "Max", "Maximum"), () => DispatchWonderContribute(rKind, 100000), ZBase + 20));
+                AddPanelWidget(grid, _wonderWidgets, NativeUiToolkit.CreateButton(
+                    NativeButtonStyle.BarSmall,
+                    btnX, ry + 4f * u, (cx + cw - 6f * u) - btnX, 30f * u,
+                    Math.Max(8f, 8.5f * u), L.T("投满", "Max", "Max"), NativeUiToolkit.MintText,
+                    () => DispatchWonderContribute(rKind, 100000),
+                    ZBase + 20, areaInPixels: true));
             }
 
-            _btnWithdrawAll = AddPanelWidget(grid, _wonderWidgets, MakeClickableBox(
-                px + 12f * u, ty + 286f * u, pw - 24f * u, 30f * u,
-                L.T("Withdraw my contribution", "Withdraw my contribution", "Meinen Beitrag zurückziehen"), DispatchWonderWithdrawAll, ZBase + 20));
+            float footerY = ty + 286f * u;
+            float withdrawW = 248f * u;
+            _btnWithdrawAll = AddPanelWidget(grid, _wonderWidgets, NativeUiToolkit.CreateButton(
+                NativeButtonStyle.BarSmall,
+                cx + (cw - withdrawW) * 0.5f, footerY + 6f * u, withdrawW, 34f * u,
+                Math.Max(9f, 9.5f * u), L.T("撤回我当前阶段出资", "Withdraw my current-stage contribution", "Withdraw my current-stage contribution"), Color.FromArgb(255, 255, 212, 186),
+                DispatchWonderWithdrawAll,
+                ZBase + 20, areaInPixels: true,
+                hueRotation: -120f, colorHue: Color.FromArgb(255, 240, 210, 210)));
 
-            float progX = px + 12f * u;
-            float progW = pw - 24f * u;
-            float textY = ty + 280f * u;
-            float textH = 22f * u;
-            float barY = ty + 306f * u;
-            float barH = 14f * u;
+            _wonderProgText = AddPanelWidget(grid, _wonderWidgets, NativeUiToolkit.CreateTransparentLabel(
+                cx, footerY, cw, 22f * u,
+                Math.Max(8.8f, 9.5f * u), FontStyle.Bold, NativeUiToolkit.GoldText,
+                ContentAlignment.MiddleCenter, ZBase + 20, areaInPixels: true,
+                initialText: L.T("联合研究进度：0% (剩余 45 秒)", "Joint research progress: 0% (45 sec remaining)", "Joint research progress: 0% (45 sec remaining)")));
 
-            _wonderProgText = AddPanelWidget(grid, _wonderWidgets, MakeTextBox(
-                progX, textY, progW, textH, 9.5f * u, FontStyle.Bold, Color.White,
-                ContentAlignment.MiddleCenter, BgRow, BorderDim, 1f, ZBase + 20));
-            _wonderProgText.Text = L.T("Joint research: 0%   (45 s left)", "Joint research: 0%   (45 s left)", "Gemeinsame Forschung: 0%   (noch 45 s)");
-
-            _wonderProgBg = AddPanelWidget(grid, _wonderWidgets, MakeTextBox(
-                progX, barY, progW, barH, 8f, FontStyle.Regular, Color.Transparent,
-                ContentAlignment.MiddleCenter, Color.FromArgb(245, 14, 24, 34), Color.DeepSkyBlue, 1.5f, ZBase + 16));
-            _wonderProgBg.Text = " ";
-
-            _wonderProgFillFullRect = new RectangleF(progX + 2f * u, barY + 2f * u, progW - 4f * u, barH - 4f * u);
-            _wonderProgFill = AddPanelWidget(grid, _wonderWidgets, MakeTextBox(
-                _wonderProgFillFullRect.X, _wonderProgFillFullRect.Y, _wonderProgFillFullRect.Width, _wonderProgFillFullRect.Height,
-                8f, FontStyle.Regular, Color.Transparent,
-                ContentAlignment.MiddleCenter, Color.FromArgb(255, 42, 168, 224), Color.Transparent, 0f, ZBase + 18));
-            _wonderProgFill.Text = " ";
+            float progBarW = 360f * u;
+            float progBarH = 36f * u;
+            _wonderProgressBar = NativeUiToolkit.CreateProgressBar(
+                cx + (cw - progBarW) * 0.5f, footerY + 23f * u, progBarW, progBarH,
+                ZBase + 18, areaInPixels: true);
+            _wonderProgressBar.SetVisible(false);
+            grid.AddObject(_wonderProgressBar.Frame);
+            grid.AddObject(_wonderProgressBar.Fill);
         }
 
         private const int ZBase = 2147483580;
@@ -566,60 +601,8 @@ namespace TABCoopMod.UI
         {
             w.Visible = false;
             bucket.Add(w);
-            if (!ReferenceEquals(w.Parent, grid))
-                grid.AddObject(w);
+            grid.AddObject(w);
             return w;
-        }
-
-        private static DXTextObject MakeTextBox(float x, float y, float w, float h, float fontSize, FontStyle style,
-            Color fg, ContentAlignment align, Color bg, Color border, float borderW, int z)
-        {
-            var t = new DXTextObject { Z = z, InheritImageAttributes = false };
-            t.State.AreaStyle = DXObjectState.TAreaStyle.AreaInPixels;
-            t.State.Area = new RectangleF(x, y, w, h);
-            t.TextRenderer.Font = new Font("Microsoft YaHei", Math.Max(8f, fontSize), style);
-            t.TextRenderer.ColorText = fg;
-            t.TextRenderer.TextAlign = align;
-            t.TextRenderer.ColorBackground = bg;
-            t.TextRenderer.ColorAreaBorder = border;
-            t.TextRenderer.AreaBorderWidth = borderW;
-            t.TextRenderer.MakeTransparent = bg == Color.Transparent;
-            return t;
-        }
-
-        private static DXButton MakeClickableBox(float x, float y, float w, float h, string text, Action onClick, int z)
-        {
-            return NativeHudButton.Create(null, new RectangleF(x, y, w, h), text, z, onClick);
-        }
-
-        private static void SetDynamicText(DXTextObject obj, string text, Color? textColor, Color? borderColor, Color? bgColor)
-        {
-            if (obj == null) return;
-            string desired = text ?? string.Empty;
-            bool colorChanged =
-                (textColor.HasValue && obj.TextRenderer.ColorText != textColor.Value) ||
-                (borderColor.HasValue && obj.TextRenderer.ColorAreaBorder != borderColor.Value) ||
-                (bgColor.HasValue && obj.TextRenderer.ColorBackground != bgColor.Value);
-            bool textChanged = !string.Equals(obj.Text, desired, StringComparison.Ordinal);
-
-            if (!colorChanged && !textChanged) return;
-
-            if (textColor.HasValue) obj.TextRenderer.ColorText = textColor.Value;
-            if (borderColor.HasValue) obj.TextRenderer.ColorAreaBorder = borderColor.Value;
-            if (bgColor.HasValue)
-            {
-                obj.TextRenderer.ColorBackground = bgColor.Value;
-                obj.TextRenderer.MakeTransparent = bgColor.Value == Color.Transparent;
-            }
-
-            if (!textChanged)
-            {
-                if (obj.Image != null) { try { obj.Image.Dispose(); } catch { } obj.Image = null; }
-                obj.Text = desired == " " ? "  " : desired + " ";
-            }
-
-            if (obj.Image != null) { try { obj.Image.Dispose(); } catch { } obj.Image = null; }
-            obj.Text = desired;
         }
 
         private static void DispatchTransfer(ResourceTransferKind res, int amount)
@@ -641,7 +624,7 @@ namespace TABCoopMod.UI
             if (st != null && st.Phase == WonderPhase.ResearchFunding && !WonderCrowdfundManager.HasRequiredWorkshopBuilt(SelectedWonder))
             {
                 string wsName = WonderCrowdfundManager.GetRequiredWorkshopDisplayNameZh(SelectedWonder);
-                CommandExecutor.ShowBannerOutsideDet(L.T($"A teammate must build a [{wsName}] before funding this wonder's research", $"A teammate must build a [{wsName}] before funding this wonder's research", $"Ein Teammitglied muss zuerst {wsName} bauen, bevor die Forschung für dieses Wunder finanziert werden kann."), Color.OrangeRed, 2600);
+                CommandExecutor.ShowBannerOutsideDet(L.T($"需队伍任一玩家建成【{wsName}】后，方可投入该奇观研究", $"A teammate must build [{wsName}] before contributing to this wonder research", $"A teammate must build [{wsName}] before contributing to this wonder research"), Color.OrangeRed, 2600);
                 return;
             }
             CommandInterceptor.Dispatch(new NetCommand
@@ -679,26 +662,43 @@ namespace TABCoopMod.UI
 
         private static void DestroyUi()
         {
-            try { _badgeBtn?.RemoveFromParent(); } catch { }
-            _badgeBtn = null;
+            NativeUiToolkit.SafeRemove(ref _badgeBtn);
+            _wonderProgressBar?.DisposeAndClear();
+            _wonderProgressBar = null;
             for (int i = 0; i < _allPanelWidgets.Count; i++)
             {
-                try { _allPanelWidgets[i]?.RemoveFromParent(); } catch { }
+                var w = _allPanelWidgets[i];
+                NativeUiToolkit.SafeRemove(ref w);
             }
             for (int i = 0; i < _marketWidgets.Count; i++)
             {
-                try { _marketWidgets[i]?.RemoveFromParent(); } catch { }
+                var w = _marketWidgets[i];
+                NativeUiToolkit.SafeRemove(ref w);
             }
             for (int i = 0; i < _wonderWidgets.Count; i++)
             {
-                try { _wonderWidgets[i]?.RemoveFromParent(); } catch { }
+                var w = _wonderWidgets[i];
+                NativeUiToolkit.SafeRemove(ref w);
             }
             _allPanelWidgets.Clear();
             _marketWidgets.Clear();
             _wonderWidgets.Clear();
-            _marketAmountButtons.Clear();
+            _panelInnerBg = null;
+            _panelBg = null;
+            _titleBarBg = null;
+            _headerText = null;
+            _btnTabMarket = null;
+            _btnTabWonder = null;
+            _btnClose = null;
+            _marketStatusLabel = null;
+            Array.Clear(_recipientButtons, 0, _recipientButtons.Length);
+            Array.Clear(_resRowLabels, 0, _resRowLabels.Length);
+            Array.Clear(_wonderSubTabs, 0, _wonderSubTabs.Length);
+            _wonderPhaseLabel = null;
+            Array.Clear(_wonderResLabels, 0, _wonderResLabels.Length);
+            _btnWithdrawAll = null;
+            _wonderProgText = null;
             _attachedParent = null;
-            _lastUnit = -1f;
         }
     }
 }

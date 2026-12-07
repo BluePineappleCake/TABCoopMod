@@ -148,7 +148,8 @@ namespace TABCoopMod.Patches
             public GameBridge.PendingResourceCost Cost;
         }
 
-        private const double PendingBuildTimeoutMs = 1500.0;
+        private const double PendingBuildTimeoutMs = 2500.0;
+        private const double PendingBuildPausedTimeoutMs = 10000.0;
         private const int PendingBuildTimeoutTicks = 45;
         private static readonly List<PendingBuildFootprint> _recentLocalBuilds = new List<PendingBuildFootprint>();
         private static readonly object _pendingBuildsSync = new object();
@@ -159,22 +160,66 @@ namespace TABCoopMod.Patches
             long removedGhostId = 0;
             lock (_pendingBuildsSync)
             {
+                int matchIdx = -1;
                 for (int i = 0; i < _recentLocalBuilds.Count; i++)
                 {
                     var entry = _recentLocalBuilds[i];
-                    bool areaMatch = !footprint.IsEmpty && !entry.Area.IsEmpty && entry.Area == footprint;
-                    bool fallbackMatch = footprint.IsEmpty && entry.Area.IsEmpty
-                        && string.Equals(entry.TypeName, typeName, StringComparison.Ordinal);
-                    if (areaMatch || fallbackMatch)
+                    if (!footprint.IsEmpty && !entry.Area.IsEmpty && entry.Area == footprint)
                     {
-                        removedGhostId = entry.GhostId;
-                        _recentLocalBuilds.RemoveAt(i);
+                        matchIdx = i;
                         break;
                     }
+                }
+                if (matchIdx < 0 && !string.IsNullOrEmpty(typeName))
+                {
+                    for (int i = 0; i < _recentLocalBuilds.Count; i++)
+                    {
+                        if (string.Equals(_recentLocalBuilds[i].TypeName, typeName, StringComparison.Ordinal))
+                        {
+                            matchIdx = i;
+                            break;
+                        }
+                    }
+                }
+                if (matchIdx >= 0)
+                {
+                    removedGhostId = _recentLocalBuilds[matchIdx].GhostId;
+                    _recentLocalBuilds.RemoveAt(matchIdx);
                 }
             }
             if (removedGhostId > 0)
                 AllyOverlayRenderer.RemovePendingBuildGhost(removedGhostId);
+        }
+
+        internal static void PruneExpiredPendingBuilds()
+        {
+            List<long> expiredGhosts = null;
+            lock (_pendingBuildsSync)
+            {
+                if (_recentLocalBuilds.Count == 0)
+                    return;
+                double nowMs = DXHelper_Environment.Ticks;
+                int curTick = DXGame.Current?.IAIterationInt ?? 0;
+                bool isPaused = LockstepClock.PausedBySession || (DXGame.Current != null && DXGame.Current.Paused);
+                double timeoutMs = isPaused ? PendingBuildPausedTimeoutMs : PendingBuildTimeoutMs;
+                for (int i = _recentLocalBuilds.Count - 1; i >= 0; i--)
+                {
+                    var entry = _recentLocalBuilds[i];
+                    bool expiredByTime = nowMs - entry.TimestampMs > timeoutMs || nowMs < entry.TimestampMs;
+                    bool expiredByTick = !isPaused && (curTick < entry.Tick || (curTick - entry.Tick > PendingBuildTimeoutTicks));
+                    if (expiredByTime || expiredByTick)
+                    {
+                        if (entry.GhostId > 0)
+                            (expiredGhosts ?? (expiredGhosts = new List<long>())).Add(entry.GhostId);
+                        _recentLocalBuilds.RemoveAt(i);
+                    }
+                }
+            }
+            if (expiredGhosts != null)
+            {
+                for (int i = 0; i < expiredGhosts.Count; i++)
+                    AllyOverlayRenderer.RemovePendingBuildGhost(expiredGhosts[i]);
+            }
         }
 
         internal static void ClearPendingBuilds()
@@ -182,9 +227,13 @@ namespace TABCoopMod.Patches
             lock (_pendingBuildsSync)
             {
                 _recentLocalBuilds.Clear();
+                _recentLocalRepairsByEntity.Clear();
             }
             AllyOverlayRenderer.ClearPendingBuildGhosts();
         }
+
+        private static readonly Dictionary<ulong, (int Tick, double TimestampMs)> _recentLocalRepairsByEntity =
+            new Dictionary<ulong, (int Tick, double TimestampMs)>();
 
         public static MethodBase TargetMethod()
         {
@@ -243,11 +292,13 @@ namespace TABCoopMod.Patches
                     if (!isBonus && !GameBridge.CanExecuteCommandOnEntity(__instance, executor))
                         return false;
 
-                    if (!GameBridge.CanPlaceBuildingAtTarget(buildingType, targetPos, targetSize, targetOrigin))
+                    if (!GameBridge.CanPlaceBuildingAtTarget(buildingType, targetPos, targetSize, targetOrigin, CommandInterceptor.LocalPlayerId))
                         return false;
 
                     Rectangle footprint = GameBridge.ResolveBuildCellArea(null, targetPos, targetSize, targetOrigin);
                     double nowMs = DXHelper_Environment.Ticks;
+                    bool isPausedNow = LockstepClock.PausedBySession || (DXGame.Current != null && DXGame.Current.Paused);
+                    double timeoutMs = isPausedNow ? PendingBuildPausedTimeoutMs : PendingBuildTimeoutMs;
                     GameBridge.PendingResourceCost candidateCost = default;
                     if (!isBonus)
                         GameBridge.TryGetCommandResourceCost(__instance, executor, out candidateCost);
@@ -260,8 +311,8 @@ namespace TABCoopMod.Patches
                         for (int i = _recentLocalBuilds.Count - 1; i >= 0; i--)
                         {
                             var entry = _recentLocalBuilds[i];
-                            bool expiredByTime = nowMs - entry.TimestampMs > PendingBuildTimeoutMs || nowMs < entry.TimestampMs;
-                            bool expiredByTick = curTick < entry.Tick || (curTick - entry.Tick > PendingBuildTimeoutTicks);
+                            bool expiredByTime = nowMs - entry.TimestampMs > timeoutMs || nowMs < entry.TimestampMs;
+                            bool expiredByTick = !isPausedNow && (curTick < entry.Tick || (curTick - entry.Tick > PendingBuildTimeoutTicks));
                             if (expiredByTime || expiredByTick)
                             {
                                 if (entry.GhostId > 0)
@@ -338,7 +389,8 @@ namespace TABCoopMod.Patches
                         TargetEntityId = targetEntityId,
                         TargetPosition = targetPos,
                         TargetSize = targetSize,
-                        TargetOrigin = targetOrigin
+                        TargetOrigin = targetOrigin,
+                        BuildingCellArea = footprint
                     };
                     GameBridge.PlayLocalBuildOrOrderFeedback(buildingType, preferCreationSound: true, fallbackExecutor: executor);
                     CommandInterceptor.OnLocalCommandCaptured?.Invoke(netBuild);
@@ -388,6 +440,26 @@ namespace TABCoopMod.Patches
                 resolvedOrderEntityType = mercEntityType;
             }
 
+            if (GameBridge.IsRepairCommand(__instance) && TABCoopMod.Sync.CoopSessionManager.IsSessionActive && TABCoopMod.Sync.CoopSessionManager.IsInSyncedLevel)
+            {
+                double nowRepairMs = DXHelper_Environment.Ticks;
+                bool pausedRepair = LockstepClock.PausedBySession || (DXGame.Current != null && DXGame.Current.Paused);
+                int debounceTicks = Math.Max(3, TABCoopMod.Sync.CoopSessionManager.InputDelayTicks + 2);
+                lock (_pendingBuildsSync)
+                {
+                    if (_recentLocalRepairsByEntity.Count > 256)
+                        _recentLocalRepairsByEntity.Clear();
+                    if (_recentLocalRepairsByEntity.TryGetValue(executor.ID, out var prevRep))
+                    {
+                        bool recentByTick = !pausedRepair && curTick >= prevRep.Tick && (curTick - prevRep.Tick) <= debounceTicks;
+                        bool recentByWall = nowRepairMs >= prevRep.TimestampMs && (nowRepairMs - prevRep.TimestampMs) <= (pausedRepair ? 250.0 : debounceTicks * 36.0);
+                        if (recentByTick || recentByWall)
+                            return false;
+                    }
+                    _recentLocalRepairsByEntity[executor.ID] = (curTick, nowRepairMs);
+                }
+            }
+
             var netCmd = new NetCommand
             {
                 Type = NetCommandType.ExecuteCommand,
@@ -428,10 +500,10 @@ namespace TABCoopMod.Patches
             Type tCBehav = GameBridge.GameAssembly?.GetType("ZX.Components.CBehaviour");
             if (tCBehav == null) yield break;
 
-            var mResetMem = AccessTools.Method(tCBehav, "#=zXeRMQqKCGSFidmsp4w==", new[] { typeof(bool) });
+            var mResetMem = AccessTools.Method(tCBehav, ObfuscatedSymbols.Method_CBehaviour_SetPerformResetMem, new[] { typeof(bool) });
             if (mResetMem != null) yield return mResetMem;
 
-            var mResetState = AccessTools.Method(tCBehav, "#=zhPQK_m4yjl9wB_DGFw==", new[] { typeof(bool) });
+            var mResetState = AccessTools.Method(tCBehav, ObfuscatedSymbols.Method_CBehaviour_SetPerformFullReset, new[] { typeof(bool) });
             if (mResetState != null) yield return mResetState;
         }
 
@@ -550,6 +622,7 @@ namespace TABCoopMod.Patches
         {
             CommandInterceptor.SuppressIndividualMoveExecution = false;
             CommandInterceptor.InQueueAutoAdvance = false;
+            Patch_ZXCommand_Execute.PruneExpiredPendingBuilds();
             if (CommandExecutor.ConsumePendingCommandPanelRefresh()
                 && GameBridge.GetPendingCommandOnLevelSys() == null)
             {
@@ -652,10 +725,34 @@ namespace TABCoopMod.Patches
         [HarmonyPriority(Priority.Low)]
         public static bool Prefix(MethodBase __originalMethod, object[] __args, ref int __result)
         {
+            string mName = __originalMethod?.Name;
+
+            if (FactionSpawnContext.ActiveDyingLifeEntity != null)
+            {
+                int curSimTick = DXGame.Current?.IAIterationInt ?? -2;
+                if (FactionSpawnContext.ActiveDyingLifeSimTick != curSimTick)
+                {
+                    FactionSpawnContext.ActiveDyingLifeEntity = null;
+                }
+                else if (string.Equals(mName, ObfuscatedSymbols.Method_Audio_PlayUnique, StringComparison.Ordinal)
+                    && __args != null && __args.Length >= 2
+                    && __args[0] is ZXSoundCategory dCat && dCat == ZXSoundCategory.UnitVoices
+                    && __args[1] is ZXUniqueSoundType uType && uType == ZXUniqueSoundType.EntityVoice)
+                {
+                    DXEntity dyingEnt = FactionSpawnContext.ActiveDyingLifeEntity;
+                    FactionSpawnContext.ActiveDyingLifeEntity = null;
+                    if (LocalPreferencesStore.ShouldMuteAllyEntity(dyingEnt, keepCommandCenter: false))
+                    {
+                        LocalPreferencesStore.RecordSuppressedDeathVoice();
+                        __result = 0;
+                        return false;
+                    }
+                }
+            }
+
             if (!CommandExecutor.IsReplayingCommand)
                 return true;
 
-            string mName = __originalMethod?.Name;
             if (string.Equals(mName, ObfuscatedSymbols.Method_Audio_PickWeightedVoice, StringComparison.Ordinal))
             {
                 __result = 0;
@@ -691,6 +788,13 @@ namespace TABCoopMod.Patches
         [HarmonyPriority(Priority.Low)]
         public static bool Prefix(object[] __args)
         {
+            if (FactionSpawnContext.SuppressAllyCreationVoice
+                && __args != null && __args.Length >= 1
+                && __args[0] is ZXSoundCategory uCat && uCat == ZXSoundCategory.UnitVoices)
+            {
+                return false;
+            }
+
             if (!CommandExecutor.IsReplayingLocalBuild)
                 return true;
 

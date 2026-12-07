@@ -1,7 +1,6 @@
 using System;
 using System.Drawing;
 using DXVision;
-using DXVision.GUI;
 using TABCoopMod.Core;
 using TABCoopMod.Determinism;
 using TABCoopMod.Sync;
@@ -17,7 +16,7 @@ namespace TABCoopMod.UI
     public static class ManualSyncButton
     {
         private const int Z = 2147483600;
-        private static DXButton _button;
+        private static NativeUiToolkit.NativeActionButton _button;
         private static DXObject _parent;
         private static float _lastUnit = -1f;
         private static double _lastRefreshTicks = -1000.0;
@@ -45,7 +44,7 @@ namespace TABCoopMod.UI
                 return;
             }
 
-            float u = CoopHudSettings.GetEffectiveUnit();
+            float u = DXScene.Unit > 0f ? DXScene.Unit : 1f;
             bool unitChanged = Math.Abs(_lastUnit - u) > 0.02f;
 
             double now = DXHelper_Environment.Ticks;
@@ -80,15 +79,24 @@ namespace TABCoopMod.UI
             try
             {
                 _parent = grid;
-
-                float u = CoopHudSettings.GetEffectiveUnit();
+                float u = DXScene.Unit > 0f ? DXScene.Unit : 1f;
                 _lastUnit = u;
-                _button = NativeHudButton.Create(
-                    grid,
-                    new RectangleF(10f * u, 38f * u, 180f * u, 24f * u),
-                    L.T("Manual Sync (F9)", "Manual Sync (F9)", "Manueller Sync (F9)"),
+
+                _button = NativeUiToolkit.CreateButton(
+                    NativeButtonStyle.BarSmall,
+                    10f * u, 36f * u, 116f * u, 26f * u,
+                    Math.Max(8f, 8.8f * u),
+                    L.T("手动同步 (F9)", "Manual Sync (F9)", "Manueller Sync (F9)"),
+                    Color.FromArgb(255, 224, 248, 255),
+                    () => CoopSessionManager.RequestManualResync(),
                     Z,
-                    () => CoopSessionManager.RequestManualResync());
+                    areaInPixels: true,
+                    hueRotation: 52f,
+                    iconCategory: "Interface",
+                    iconName: "ArrowUpdateWhite",
+                    iconTint: Color.FromArgb(255, 200, 246, 255),
+                    iconSizePx: 13f * u);
+                grid.AddObject(_button);
             }
             catch (Exception ex)
             {
@@ -105,18 +113,13 @@ namespace TABCoopMod.UI
         private static void UpdateArea()
         {
             if (_button == null) return;
-            float u = CoopHudSettings.GetEffectiveUnit();
-            // Top-left, directly under the perf HUD (HUD is 24u tall at y=8u).
-            NativeHudButton.SetArea(_button, new RectangleF(10f * u, 38f * u, 180f * u, 24f * u));
+            float u = DXScene.Unit > 0f ? DXScene.Unit : 1f;
+            _button.State.Area = new RectangleF(10f * u, 36f * u, 116f * u, 26f * u);
         }
 
         private static void Destroy()
         {
-            if (_button != null)
-            {
-                NativeHudButton.Remove(_button);
-                _button = null;
-            }
+            NativeUiToolkit.SafeRemove(ref _button);
             _parent = null;
         }
     }
