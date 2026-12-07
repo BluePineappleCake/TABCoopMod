@@ -1,11 +1,14 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using HarmonyLib;
 using TABCoopMod.Bootstrap;
 using TABCoopMod.Core;
+using TABCoopMod.Patches;
 using Xunit;
 
 namespace TABCoopMod.Tests
@@ -207,6 +210,63 @@ namespace TABCoopMod.Tests
             AssertRegisteredBefore("ScopedLevelEventRngPatch", "FinalSwarmRoamerStaggerPatch");
             AssertRegisteredBefore("VisualVfxIsolationPatch", "CosmeticColonistSpawnThrottlePatch");
             AssertRegisteredBefore("DXPhysicWorldClearPatch", "PhysicWorldClear1uPatch");
+        }
+
+        [Fact]
+        public void WorldSpawnScheduler_ResolversAndSourceFiles_UseCentralObfuscatedSymbolsOnly()
+        {
+            TestRuntimeBootstrap.EnsureVanillaGameBridgeInitialized();
+
+            MethodInfo mNoise = WorldSpawnScheduler.ResolveGetNoiseActivityCellMethod();
+            Assert.NotNull(mNoise);
+            Assert.Equal(ObfuscatedSymbols.Method_ZXEntity_DetectCellWithActivity, mNoise.Name);
+
+            MethodInfo mSpawn = WorldSpawnScheduler.ResolveInfectionNestSpawnToSceneMethod();
+            Assert.NotNull(mSpawn);
+            Assert.Equal(ObfuscatedSymbols.Method_CInfectionNest_SpawnToScene, mSpawn.Name);
+
+            string dir = AppContext.BaseDirectory;
+            string srcRoot = null;
+            for (int depth = 0; depth < 8 && !string.IsNullOrEmpty(dir); depth++)
+            {
+                string candidate = Path.Combine(dir, "src", "TABCoopMod");
+                if (File.Exists(Path.Combine(candidate, "Core", "ObfuscatedSymbols.cs")))
+                {
+                    srcRoot = candidate;
+                    break;
+                }
+                dir = Path.GetDirectoryName(dir);
+            }
+            Assert.False(string.IsNullOrEmpty(srcRoot), "Could not locate src/TABCoopMod from test base directory.");
+
+            var rxObfString = new Regex(@"""(?:[^""\\]|\\.)*#=[zq][^""]*""", RegexOptions.Compiled);
+            var violations = new List<string>();
+            foreach (string file in Directory.GetFiles(srcRoot, "*.cs", SearchOption.AllDirectories))
+            {
+                if (file.IndexOf("\\obj\\", StringComparison.OrdinalIgnoreCase) >= 0
+                    || file.IndexOf("\\bin\\", StringComparison.OrdinalIgnoreCase) >= 0
+                    || string.Equals(Path.GetFileName(file), "ObfuscatedSymbols.cs", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                string[] lines = File.ReadAllLines(file);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string ln = lines[i];
+                    string trimmed = ln.TrimStart();
+                    if (trimmed.StartsWith("//", StringComparison.Ordinal) || trimmed.StartsWith("*", StringComparison.Ordinal))
+                        continue;
+
+                    int commentIdx = ln.IndexOf("//", StringComparison.Ordinal);
+                    string codePart = commentIdx >= 0 ? ln.Substring(0, commentIdx) : ln;
+                    if (rxObfString.IsMatch(codePart))
+                        violations.Add($"{Path.GetFileName(file)}:{i + 1}: {trimmed}");
+                }
+            }
+
+            Assert.True(violations.Count == 0,
+                "Found hardcoded obfuscated string literal(s) outside ObfuscatedSymbols.cs:\n" + string.Join("\n", violations));
         }
 
         private static void ValidateHookInstanceParameters(Type patchType, MethodBase target, List<string> failures)

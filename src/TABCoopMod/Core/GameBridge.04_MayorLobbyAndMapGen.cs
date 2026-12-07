@@ -1778,16 +1778,23 @@ namespace TABCoopMod.Core
 
             // ZXCampaign declares one 0-arg static List<ZXCampaign> getter and one 0-arg void loader.
             Type expectedListType = typeof(List<>).MakeGenericType(typeCampaign);
-            MethodInfo getCampaigns = null;
-            MethodInfo loadCampaigns = null;
-            foreach (MethodInfo m in typeCampaign.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly))
+            MethodInfo getCampaigns = AccessTools.DeclaredMethod(typeCampaign, ObfuscatedSymbols.Method_ZXCampaign_GetAll, Type.EmptyTypes);
+            if (getCampaigns != null && (!getCampaigns.IsStatic || getCampaigns.ReturnType != expectedListType))
+                getCampaigns = null;
+            MethodInfo loadCampaigns = AccessTools.DeclaredMethod(typeCampaign, ObfuscatedSymbols.Method_ZXCampaign_LoadAll, Type.EmptyTypes);
+            if (loadCampaigns != null && (!loadCampaigns.IsStatic || loadCampaigns.ReturnType != typeof(void)))
+                loadCampaigns = null;
+            if (getCampaigns == null || loadCampaigns == null)
             {
-                if (m.IsSpecialName || m.GetParameters().Length != 0)
-                    continue;
-                if (m.ReturnType == expectedListType && getCampaigns == null)
-                    getCampaigns = m;
-                else if (m.ReturnType == typeof(void) && loadCampaigns == null)
-                    loadCampaigns = m;
+                foreach (MethodInfo m in typeCampaign.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly))
+                {
+                    if (m.IsSpecialName || m.GetParameters().Length != 0)
+                        continue;
+                    if (m.ReturnType == expectedListType && getCampaigns == null)
+                        getCampaigns = m;
+                    else if (m.ReturnType == typeof(void) && loadCampaigns == null)
+                        loadCampaigns = m;
+                }
             }
 
             campaigns = getCampaigns?.Invoke(null, null) as IList;

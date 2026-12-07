@@ -188,6 +188,8 @@ namespace TABCoopMod.Core
             }
 
             record = PerformAudit(safeId, safeName, safeVer, isCampaign, safePath, diskDllCount, modAssemblies, ownedPatchedTargets);
+            bool shouldLog;
+            string logKey = $"{safeId}|{safeVer}|{record.Safety}|{record.Reason}";
             lock (_auditCacheLock)
             {
                 Cache[cacheKey] = record;
@@ -198,10 +200,10 @@ namespace TABCoopMod.Core
                     CheckedWallMs = nowMs,
                     Record = record
                 };
+                shouldLog = LoggedAuditKeys.Add(logKey);
             }
 
-            string logKey = $"{safeId}|{safeVer}|{record.Safety}|{record.Reason}";
-            if (LoggedAuditKeys.Add(logKey))
+            if (shouldLog)
             {
                 string tag = record.Safety == SubModSyncSafety.ClientSafe ? "ClientSafe (ALLOWED)" : "SyncAffecting (BLOCKED)";
                 ModLogger.Info($"[SubModAuditor] '{record.Name}' ({record.Id} v{record.Version}) -> {tag}: {record.Reason}");

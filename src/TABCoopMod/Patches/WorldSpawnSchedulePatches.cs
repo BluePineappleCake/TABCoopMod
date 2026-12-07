@@ -139,7 +139,8 @@ namespace TABCoopMod.Patches
 
                     _tInfectionNest = asm.GetType(ObfuscatedSymbols.Type_CInfectionNest);
                     _tInfectedHole = asm.GetType("ZX.Entities.InfectedHole");
-                    _tMsgEntityDamaged = asm.GetType("ZX.Messages.MsgEntityDamaged")
+                    _tMsgEntityDamaged = asm.GetType("ZX.MsgEntityDamaged")
+                        ?? asm.GetType("ZX.Messages.MsgEntityDamaged")
                         ?? FindTypeBySimpleName(asm, "MsgEntityDamaged");
 
                     if (_tInfectionNest != null)
@@ -217,6 +218,20 @@ namespace TABCoopMod.Patches
                 tNest = GameBridge.GameAssembly?.GetType(ObfuscatedSymbols.Type_CInfectionNest);
             if (tNest == null) return null;
 
+            var direct = AccessTools.DeclaredMethod(tNest, ObfuscatedSymbols.Method_CInfectionNest_SpawnToScene);
+            if (direct != null)
+            {
+                var dps = direct.GetParameters();
+                if (dps.Length == 3
+                    && direct.ReturnType == typeof(void)
+                    && typeof(IList).IsAssignableFrom(dps[0].ParameterType)
+                    && dps[1].ParameterType == typeof(bool)
+                    && dps[2].ParameterType == typeof(Point?))
+                {
+                    return direct;
+                }
+            }
+
             const BindingFlags F = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly;
             foreach (var m in tNest.GetMethods(F))
             {
@@ -239,8 +254,7 @@ namespace TABCoopMod.Patches
                 tZx = GameBridge.TypeZXEntity ?? GameBridge.GameAssembly?.GetType("ZX.Entities.ZXEntity");
             if (tZx == null) return null;
 
-            var direct = AccessTools.DeclaredMethod(tZx, "#=zNLBMDZtSEulr", Type.EmptyTypes)
-                ?? AccessTools.DeclaredMethod(tZx, "GetActivityCell", Type.EmptyTypes);
+            var direct = AccessTools.DeclaredMethod(tZx, ObfuscatedSymbols.Method_ZXEntity_DetectCellWithActivity, Type.EmptyTypes);
             if (direct != null && direct.ReturnType == typeof(Point?))
                 return direct;
 

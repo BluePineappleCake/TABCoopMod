@@ -147,6 +147,7 @@ namespace TABCoopMod.Core
         public static string Method_ZXEntity_GetSelectable      = "#=zTXZoQFXOaWH7";
         public static string Method_ZXEntity_Unselect           = "#=zIypU1vOCzKav";
         public static string Method_ZXEntity_SpawnInfectedUnits = "#=z_IXLMWUM6hFWp6KjLg==";
+        public static string Method_ZXEntity_DetectCellWithActivity = "#=zNLBMDZtSEulr";
         public static string Method_ZXEntity_IsOppositeNature   = "#=zyqIcAEeeAjQu";
         public static string Type_CUnitsHolder                  = "ZX.Components.CUnitsHolder";
         public static string Method_CUnitsHolder_LayoutUnits    = "#=z$u_Vq_TD1u1$HY7FEWzXbL0=";
@@ -458,6 +459,8 @@ namespace TABCoopMod.Core
         public static string Method_ZXCommand_CancelRefund          = "#=zTx92yEE=";
         public static string Method_ZXCommand_CancelProgress        = "#=z9whD4sw=";
         public static string Method_ZXMayor_LoadAll                 = "#=zl1IE4Os2suIF";
+        public static string Method_ZXCampaign_GetAll               = "#=zUztQ2Xi0BMya";
+        public static string Method_ZXCampaign_LoadAll              = "#=zl1IE4Os2suIF";
         public static string Field_ZXEntity_CachedMinimapColor      = "#=zK_R0cmV1aBjs";
         public static string Field_ZXEntity_BaseMinimapColor        = "#=zd_y1feWnG0usZCJzLQ==";
         public static string Field_Building_ResourceCost            = "#=zXbxJzH8=";
@@ -479,6 +482,7 @@ namespace TABCoopMod.Core
         public static string Type_CInfectionNest                    = "ZX.Components.CInfectionNest";
         public static string Method_CInfectionNest_OnUpdate         = "#=z5GPRaBw=";
         public static string Method_CInfectionNest_GenerateUnits    = "#=zhLBqOyoki5Mmzj47tAxLxu8=";
+        public static string Method_CInfectionNest_SpawnToScene     = "#=zt_YNhri1wPuadjceDA==";
         public static string Method_CRotatingEngine_OnUpdate        = "#=z5GPRaBw=";
         public static string Method_CBird_StartFlight               = "#=zxisWwAA=";
         public static string Method_CBird_GetRandomHeight           = "#=z4ZFInv$6iTpo";
@@ -751,6 +755,7 @@ namespace TABCoopMod.Core
             Method_ZXEntity_GetSelectable          = "get_CSelectable";
             Method_ZXEntity_Unselect               = "UpdateCategoryMask";
             Method_ZXEntity_SpawnInfectedUnits     = "RaiseZombies";
+            Method_ZXEntity_DetectCellWithActivity = "DetectCellWithActivity";
             Method_ZXEntity_IsOppositeNature       = "IsEnemy";
             Method_CUnitsHolder_LayoutUnits        = "DistributeUnits";
             Method_LevelState_SpawnOverflowPickable = "AddPickableItemToCommandCenter";
@@ -1003,6 +1008,8 @@ namespace TABCoopMod.Core
             Method_ZXCommand_CancelRefund          = "OnCancel";
             Method_ZXCommand_CancelProgress        = "Cancel";
             Method_ZXMayor_LoadAll                 = "LoadAll";
+            Method_ZXCampaign_GetAll               = "get_All";
+            Method_ZXCampaign_LoadAll              = "LoadAll";
             Field_ZXEntity_CachedMinimapColor      = "_MiniMapColor";
             Field_ZXEntity_BaseMinimapColor        = "_MiniMapColorDefaultValue";
             Field_Building_ResourceCost            = "_Resources";
@@ -1020,6 +1027,7 @@ namespace TABCoopMod.Core
             Method_GenerationRequest_SetTemplate   = "set_Template";
             Method_CInfectionNest_OnUpdate         = "OnUpdate";
             Method_CInfectionNest_GenerateUnits    = "GenerateInfectedUnits";
+            Method_CInfectionNest_SpawnToScene     = "AddZombiesToScene";
             Method_CRotatingEngine_OnUpdate        = "OnUpdate";
             Method_CBird_StartFlight               = "StartFlight";
             Method_CBird_GetRandomHeight           = "GetRandomHeight";

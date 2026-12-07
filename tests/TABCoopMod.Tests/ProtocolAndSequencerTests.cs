@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Threading.Tasks;
 using TABCoopMod.Commands;
+using TABCoopMod.Core;
 using TABCoopMod.Networking;
 using Xunit;
 
@@ -305,6 +307,46 @@ namespace TABCoopMod.Tests
             for (int i = 0; i < transports.Length; i++)
                 transports[i]?.PollEvents();
             Assert.True(condition(), $"Transport condition timed out after {timeoutMs} ms.");
+        }
+
+        [Fact]
+        public void ModLoaderSubModAuditor_ConcurrentAuditMod_IsThreadSafe()
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "TABCoopMod_AuditorConcTests_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempRoot);
+            try
+            {
+                string safeDir = Path.Combine(tempRoot, "SafeQoL");
+                string unsafeDir = Path.Combine(tempRoot, "RulesMod");
+                Directory.CreateDirectory(safeDir);
+                Directory.CreateDirectory(unsafeDir);
+                File.WriteAllText(Path.Combine(safeDir, "notes.txt"), "safe");
+                File.WriteAllText(Path.Combine(unsafeDir, "ZXRules.dat"), "rules");
+
+                const int workerCount = 8;
+                const int iterationsPerWorker = 40;
+                Parallel.For(0, workerCount, w =>
+                {
+                    for (int i = 0; i < iterationsPerWorker; i++)
+                    {
+                        // Vary id slightly so multiple threads race through cache-miss + LoggedAuditKeys.Add simultaneously.
+                        string id = $"conc.mod.{i % 12}";
+                        bool rules = (i & 1) == 1;
+                        SubModAuditRecord rec = ModLoaderSubModAuditor.AuditMod(
+                            id,
+                            "ConcMod-" + (i % 12),
+                            "1.0." + (i % 4),
+                            isCampaign: false,
+                            modPath: rules ? unsafeDir : safeDir,
+                            primaryModAssembly: null);
+                        Assert.Equal(rules ? SubModSyncSafety.SyncAffecting : SubModSyncSafety.ClientSafe, rec.Safety);
+                    }
+                });
+            }
+            finally
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            }
         }
     }
 }

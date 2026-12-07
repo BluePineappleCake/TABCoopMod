@@ -1783,6 +1783,23 @@ namespace TABCoopMod.Core
                 Check(tUnitGenCheck != null ? AccessTools.Method(tUnitGenCheck, ObfuscatedSymbols.Method_CUnitGenerator_OnUpdate, Type.EmptyTypes) : null, "CUnitGenerator.OnUpdate");
                 Check(tLevelEventCheck != null ? AccessTools.Method(tLevelEventCheck, ObfuscatedSymbols.Method_ZXLevelEvent_Trigger, Type.EmptyTypes) : null, "ZXLevelEvent.Trigger");
 
+                // 28. WorldSpawnScheduler & Campaign Helpers (Dual-Runtime Verification)
+                Type tInfectionNestCheck = GameAssembly.GetType(ObfuscatedSymbols.Type_CInfectionNest);
+                Type tInfectedHoleCheck = GameAssembly.GetType("ZX.Entities.InfectedHole");
+                Type tCampaignCheck = GameAssembly.GetType("ZX.ZXCampaign");
+                Check(TypeZXEntity != null ? AccessTools.DeclaredMethod(TypeZXEntity, ObfuscatedSymbols.Method_ZXEntity_SpawnInfectedUnits, Type.EmptyTypes) : null, "ZXEntity.SpawnInfectedUnits");
+                Check(TypeZXEntity != null ? AccessTools.DeclaredMethod(TypeZXEntity, ObfuscatedSymbols.Method_ZXEntity_DetectCellWithActivity, Type.EmptyTypes) : null, "ZXEntity.DetectCellWithActivity");
+                Check(tInfectionNestCheck, "Type ZX.Components.CInfectionNest");
+                Check(tInfectionNestCheck != null ? AccessTools.DeclaredMethod(tInfectionNestCheck, ObfuscatedSymbols.Method_CInfectionNest_OnUpdate, Type.EmptyTypes) : null, "CInfectionNest.OnUpdate");
+                Check(tInfectionNestCheck != null ? AccessTools.DeclaredMethod(tInfectionNestCheck, ObfuscatedSymbols.Method_CInfectionNest_GenerateUnits, new[] { typeof(float) }) : null, "CInfectionNest.GenerateUnits");
+                Check(tInfectionNestCheck != null ? AccessTools.DeclaredMethod(tInfectionNestCheck, ObfuscatedSymbols.Method_CInfectionNest_SpawnToScene) : null, "CInfectionNest.SpawnToScene");
+                Check(tInfectedHoleCheck, "Type ZX.Entities.InfectedHole");
+                Check(tInfectedHoleCheck != null ? AccessTools.DeclaredMethod(tInfectedHoleCheck, ObfuscatedSymbols.Method_InfectedHole_GenerateInfected, Type.EmptyTypes) : null, "InfectedHole.GenerateInfected");
+                Check(GameAssembly.GetType("ZX.MsgEntityDamaged"), "Type ZX.MsgEntityDamaged");
+                Check(tCampaignCheck, "Type ZX.ZXCampaign");
+                Check(tCampaignCheck != null ? AccessTools.DeclaredMethod(tCampaignCheck, ObfuscatedSymbols.Method_ZXCampaign_GetAll, Type.EmptyTypes) : null, "ZXCampaign.GetAll");
+                Check(tCampaignCheck != null ? AccessTools.DeclaredMethod(tCampaignCheck, ObfuscatedSymbols.Method_ZXCampaign_LoadAll, Type.EmptyTypes) : null, "ZXCampaign.LoadAll");
+
                 if (missingCount == 0)
                 {
                     TryCompileFastCommandDelegates();
